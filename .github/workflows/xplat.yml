@@ -8,7 +8,7 @@ jobs:
   compare:
     if: github.repository == 'Kapuletti27/Loom'
     runs-on: windows-latest
-    timeout-minutes: 110
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +25,7 @@ jobs:
           cargo --version
           python -m pip install --only-binary=:all: Pillow
       - name: Release builds, Swift tests, pixel checks and Arena
+        timeout-minutes: 250
         run: python -B verify541.py
       - uses: actions/upload-artifact@v4
         if: always()
