@@ -1,0 +1,15 @@
+title "Story ring consistency"
+VStack(spacing: 20) {
+    HStack(spacing: 12) {
+        StoryRing(count: 3, unseen: 1, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 2, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 3, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 0, loading: false).frame(width: 60, height: 60)
+    }
+    HStack(spacing: 12) {
+        StoryRing(count: 6, unseen: 2, loading: false).frame(width: 64, height: 64)
+        StoryRing(count: 6, unseen: 5, loading: false).frame(width: 64, height: 64)
+        StoryRing(count: 3, unseen: 1, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 2, loading: false).frame(width: 60, height: 60)
+    }
+}.padding(16)

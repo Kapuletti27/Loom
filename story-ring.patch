@@ -1,0 +1,323 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 680251d..c5b6b0d 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -46,6 +46,7 @@ final class Painter {
+     var embed: ((String, Element, Canvas, CGRect, Radii) -> Bool)?
+     private(set) var wake: Double?
+     private var stands: [String: Stand] = [:]
++    private lazy var storyPlans = StoryRingPlans()
+     var voiceBlobs: UInt64 = 0
+     var reducesMotion = false
+     var trusted = true
+@@ -1204,7 +1205,7 @@ final class Painter {
+             state = StoryRingState(e, look, palette: palette, at: time)
+             e.renderObject = state
+         }
+-        if state.draw(e, look, c, in: bounds, palette: palette, at: time, reducesMotion: reducesMotion) { again(1.0 / 60) }
++        if state.draw(e, look, c, in: bounds, palette: palette, at: time, reducesMotion: reducesMotion, plans: storyPlans) { again(1.0 / 60) }
+     }
+ 
+     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+diff --git a/Devkit/desktop/Sources/LoomDesktop/StoryRing.swift b/Devkit/desktop/Sources/LoomDesktop/StoryRing.swift
+index 574ea66..3908c9d 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/StoryRing.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/StoryRing.swift
+@@ -26,7 +26,7 @@ final class StoryRingState {
+         opacity = Track(paint.model.showsProgress ? 1 : 0)
+     }
+ 
+-    func draw(_ e: Element, _ look: Look, _ c: Canvas, in bounds: CGRect, palette: Palette, at time: Double, reducesMotion: Bool) -> Bool {
++    func draw(_ e: Element, _ look: Look, _ c: Canvas, in bounds: CGRect, palette: Palette, at time: Double, reducesMotion: Bool, plans: StoryRingPlans) -> Bool {
+         let wasShowing = paint.model.showsProgress
+         if self.look !== look {
+             self.look = look
+@@ -52,12 +52,12 @@ final class StoryRingState {
+             var base = paint, canvas = c
+             base.model = paint.model.drawing
+             canvas.alpha *= 1 - alpha
+-            base.draw(canvas, in: bounds, at: 0)
++            base.draw(canvas, in: bounds, at: 0, plans: plans)
+         }
+         if alpha > 0, let overlay {
+             var canvas = c
+             canvas.alpha *= alpha
+-            overlay.draw(canvas, in: bounds, at: time - started)
++            overlay.draw(canvas, in: bounds, at: time - started, plans: plans)
+         }
+         return !reducesMotion && (shows || opacity.running)
+     }
+@@ -74,7 +74,7 @@ struct StoryRingPaint {
+ 
+     var progressColors: [Ink] { model.progressColors(Self.defaults) }
+ 
+-    func draw(_ c: Canvas, in bounds: CGRect, at time: Double) {
++    func draw(_ c: Canvas, in bounds: CGRect, at time: Double, plans: StoryRingPlans) {
+         let side = Double(bounds.width), height = Double(bounds.height)
+         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+         let width = Double(model.ringWidth)
+@@ -87,11 +87,16 @@ struct StoryRingPaint {
+             model.progressArcs(elapsed: time) { start, sweep in stroke.arc(c, from: start, sweep: sweep) }
+             stroke.paint(c, colors: progressColors, height: side)
+         } else if let arcs = model.arcs(diameter: bounds.width) {
++            let plan = plans.plan(for: arcs)
+             func segments(_ range: Range<Int>, _ colors: [Ink]) {
+                 guard !range.isEmpty else { return }
+                 var stroke = StoryStroke(center: center, radius: Double(arcs.radius), width: width)
+                 for index in range {
+-                    stroke.arc(c, from: Double(arcs.start(index)), sweep: Double(arcs.angle))
++                    if let plan {
++                        stroke.arc(c, segment: plan.segments[index])
++                    } else {
++                        stroke.arc(c, from: Double(arcs.start(index)), sweep: Double(arcs.angle))
++                    }
+                 }
+                 stroke.paint(c, colors: colors, height: height)
+             }
+@@ -120,6 +125,81 @@ struct StoryRingPaint {
+     }
+ }
+ 
++struct StoryArcExtent {
++    let top, bottom: Double
++
++    init(_ start: Double, _ end: Double) {
++        let first = sin(start), last = sin(end)
++        let turn = 2 * Double.pi
++        let crossesTop = ceil((start + .pi / 2) / turn) * turn - .pi / 2 <= end
++        let crossesBottom = ceil((start - .pi / 2) / turn) * turn + .pi / 2 <= end
++        top = crossesTop ? -1 : min(first, last)
++        bottom = crossesBottom ? 1 : max(first, last)
++    }
++}
++
++final class StoryRingPlan {
++    struct Segment {
++        let x, y: Double
++        let extent: StoryArcExtent
++        let curves: [Canvas.ArcCubic]
++
++        init(_ radius: Double, _ start: Double, _ end: Double) {
++            x = cos(start) * radius
++            y = sin(start) * radius
++            extent = StoryArcExtent(start, end)
++            var parts: [Canvas.ArcCubic] = []
++            Canvas.ArcCubic.each(radius, start, end) { parts.append($0) }
++            curves = parts
++        }
++    }
++
++    struct Key: Equatable {
++        let radius, gap, angle: CGFloat
++        let count: Int
++
++        init(_ arcs: LoomStoryRing<Ink>.Arcs) {
++            radius = arcs.radius
++            gap = arcs.gap
++            angle = arcs.angle
++            count = arcs.unseen.upperBound
++        }
++    }
++
++    let key: Key
++    let segments: [Segment]
++
++    init(_ arcs: LoomStoryRing<Ink>.Arcs) {
++        key = Key(arcs)
++        segments = (0..<arcs.unseen.upperBound).map { index in
++            let start = Double(arcs.start(index))
++            return Segment(Double(arcs.radius), start, start + Double(arcs.angle))
++        }
++    }
++}
++
++final class StoryRingPlans {
++    private var recent, previous: StoryRingPlan?
++    private var candidate, earlier: StoryRingPlan.Key?
++
++    func plan(for arcs: LoomStoryRing<Ink>.Arcs) -> StoryRingPlan? {
++        let key = StoryRingPlan.Key(arcs)
++        if let recent, recent.key == key { return recent }
++        if let previous, previous.key == key { return previous }
++        guard candidate == key || earlier == key else {
++            earlier = candidate
++            candidate = key
++            return nil
++        }
++        if candidate == key { candidate = nil }
++        if earlier == key { earlier = nil }
++        let next = StoryRingPlan(arcs)
++        previous = recent
++        recent = next
++        return next
++    }
++}
++
+ private struct StoryStroke {
+     let center: CGPoint
+     let radius, width: Double
+@@ -131,12 +211,20 @@ private struct StoryStroke {
+         if top.isInfinite { loom_path_begin() }
+         let end = start + sweep
+         c.addArc(center, radius, start, end)
+-        let first = sin(start), last = sin(end)
+-        let turn = 2 * Double.pi
+-        let crossesTop = ceil((start + .pi / 2) / turn) * turn - .pi / 2 <= end
+-        let crossesBottom = ceil((start - .pi / 2) / turn) * turn + .pi / 2 <= end
+-        top = min(top, crossesTop ? -1 : min(first, last))
+-        bottom = max(bottom, crossesBottom ? 1 : max(first, last))
++        include(StoryArcExtent(start, end))
++    }
++
++    mutating func arc(_ c: Canvas, segment: StoryRingPlan.Segment) {
++        if top.isInfinite { loom_path_begin() }
++        let x = Double(center.x), y = Double(center.y)
++        c.move(x + segment.x, y + segment.y)
++        for curve in segment.curves { curve.draw(c, x, y) }
++        include(segment.extent)
++    }
++
++    private mutating func include(_ extent: StoryArcExtent) {
++        top = min(top, extent.top)
++        bottom = max(bottom, extent.bottom)
+     }
+ 
+     func paint(_ c: Canvas, colors: [Ink], height: Double) {
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Vector.swift b/Devkit/desktop/Sources/LoomDesktop/Vector.swift
+index 5c8d754..a5dee83 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Vector.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Vector.swift
+@@ -188,14 +188,29 @@ extension Canvas {
+         loom_path_stroke(ink.faded(alpha).packed, Float(width * t.magnitude), round ? 1 : 0, 1)
+     }
+ 
++    struct ArcCubic {
++        let ax, ay, bx, by: Double
++        let sinAK, cosAK, sinBK, cosBK: Double
++
++        static func each(_ radius: Double, _ from: Double, _ to: Double, _ visit: (ArcCubic) -> Void) {
++            let count = max(1, Int((abs(to - from) / (.pi / 4)).rounded(.up)))
++            let step = (to - from) / Double(count), k = 4.0 / 3 * tan(step / 4) * radius
++            for i in 0..<count {
++                let a = from + Double(i) * step, b = a + step
++                let ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b)
++                visit(ArcCubic(ax: ca * radius, ay: sa * radius, bx: cb * radius, by: sb * radius,
++                               sinAK: sa * k, cosAK: ca * k, sinBK: sb * k, cosBK: cb * k))
++            }
++        }
++
++        func draw(_ c: Canvas, _ cx: Double, _ cy: Double) {
++            c.cubic(cx + ax - sinAK, cy + ay + cosAK, cx + bx + sinBK, cy + by - cosBK, cx + bx, cy + by)
++        }
++    }
++
+     func addArc(_ center: CGPoint, _ radius: Double, _ from: Double, _ to: Double) {
+-        let count = max(1, Int((abs(to - from) / (.pi / 4)).rounded(.up)))
+-        let step = (to - from) / Double(count), k = 4.0 / 3 * tan(step / 4) * radius
+         let cx = Double(center.x), cy = Double(center.y)
+         move(cx + cos(from) * radius, cy + sin(from) * radius)
+-        for i in 0..<count {
+-            let a = from + Double(i) * step, b = a + step
+-            cubic(cx + cos(a) * radius - sin(a) * k, cy + sin(a) * radius + cos(a) * k, cx + cos(b) * radius + sin(b) * k, cy + sin(b) * radius - cos(b) * k, cx + cos(b) * radius, cy + sin(b) * radius)
+-        }
++        ArcCubic.each(radius, from, to) { $0.draw(self, cx, cy) }
+     }
+ }
+diff --git a/Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift
+index c6e6867..57becd9 100644
+--- a/Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift
++++ b/Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift
+@@ -1,4 +1,5 @@
+ @testable import LoomDesktop
++import Foundation
+ import LoomCompiler
+ import LoomCore
+ import XCTest
+@@ -8,6 +9,87 @@ final class StoryRingPaintTests: XCTestCase {
+         StoryRingPaint(.record(fields), palette: try Palette(file: nil, name: theme))
+     }
+ 
++    func testSegmentPlansReuseGeometryAcrossThemesAndTrackOnlyTwoShapes() throws {
++        let cache = StoryRingPlans()
++        let day = try ring(["count": .int(3), "unseen": .int(1)])
++        let night = try ring(["count": .int(3), "unseen": .int(2)], theme: "Night")
++        let seen = try ring(["count": .int(3), "unseen": .int(0)])
++        let arcs = try XCTUnwrap(day.model.arcs(diameter: 60))
++        XCTAssertNil(cache.plan(for: arcs))
++        let plan = try XCTUnwrap(cache.plan(for: arcs))
++        XCTAssertEqual(plan.segments.count, 3)
++        let inactive = try XCTUnwrap(seen.model.arcs(diameter: 60))
++        XCTAssertNil(cache.plan(for: inactive))
++        let alternate = try XCTUnwrap(cache.plan(for: inactive))
++        XCTAssertFalse(alternate === plan)
++        XCTAssertTrue(cache.plan(for: try XCTUnwrap(night.model.arcs(diameter: 60))) === plan)
++        let large = try XCTUnwrap(day.model.arcs(diameter: 64))
++        XCTAssertNil(cache.plan(for: large))
++        let resized = try XCTUnwrap(cache.plan(for: large))
++        XCTAssertFalse(resized === plan)
++        XCTAssertNil(cache.plan(for: arcs))
++    }
++
++    func testSegmentPlanRebuildsForCountAndSpacing() throws {
++        let cache = StoryRingPlans()
++        var model = try ring(["count": .int(3), "unseen": .int(1)]).model
++        let originalArcs = try XCTUnwrap(model.arcs(diameter: 60))
++        XCTAssertNil(cache.plan(for: originalArcs))
++        let original = try XCTUnwrap(cache.plan(for: originalArcs))
++        model.spacing = 0.8
++        let spacedArcs = try XCTUnwrap(model.arcs(diameter: 60))
++        XCTAssertNil(cache.plan(for: spacedArcs))
++        let spaced = try XCTUnwrap(cache.plan(for: spacedArcs))
++        XCTAssertFalse(original === spaced)
++        model.count = 6
++        let changedArcs = try XCTUnwrap(model.arcs(diameter: 60))
++        XCTAssertNil(cache.plan(for: changedArcs))
++        let changed = try XCTUnwrap(cache.plan(for: changedArcs))
++        XCTAssertFalse(spaced === changed)
++        XCTAssertEqual(changed.segments.count, 6)
++    }
++
++    func testCachedArcControlPointsAndGradientBounds() throws {
++        for count in [2, 3, 7, 49] {
++            let paint = try ring(["count": .int(count), "unseen": .int(1)])
++            let arcs = try XCTUnwrap(paint.model.arcs(diameter: 84))
++            let plan = StoryRingPlan(arcs)
++            let radius = Double(arcs.radius)
++            for (index, segment) in plan.segments.enumerated() {
++                let from = Double(arcs.start(index)), to = from + Double(arcs.angle)
++                let n = Int(ceil((to - from) / (.pi / 4)))
++                let step = (to - from) / Double(n)
++                let scale = 4.0 / 3 * tan(step / 4) * radius
++                XCTAssertEqual(segment.x, cos(from) * radius, accuracy: 1e-10)
++                XCTAssertEqual(segment.y, sin(from) * radius, accuracy: 1e-10)
++                XCTAssertEqual(segment.curves.count, n)
++                for (i, curve) in segment.curves.enumerated() {
++                    let a = from + step * Double(i), b = a + step
++                    XCTAssertEqual(curve.ax - curve.sinAK, radius * cos(a) - scale * sin(a), accuracy: 1e-10)
++                    XCTAssertEqual(curve.ay + curve.cosAK, radius * sin(a) + scale * cos(a), accuracy: 1e-10)
++                    XCTAssertEqual(curve.bx + curve.sinBK, radius * cos(b) + scale * sin(b), accuracy: 1e-10)
++                    XCTAssertEqual(curve.by - curve.cosBK, radius * sin(b) - scale * cos(b), accuracy: 1e-10)
++                    XCTAssertEqual(curve.bx, radius * cos(b), accuracy: 1e-10)
++                    XCTAssertEqual(curve.by, radius * sin(b), accuracy: 1e-10)
++                }
++                let bottom = (from...to).contains(.pi / 2) ? 1.0 : max(sin(from), sin(to))
++                XCTAssertEqual(segment.extent.top, min(sin(from), sin(to)), accuracy: 1e-10)
++                XCTAssertEqual(segment.extent.bottom, bottom, accuracy: 1e-10)
++            }
++        }
++    }
++
++    func testDifferentDiametersDoNotBuildPlansOnEveryFrame() throws {
++        let plans = StoryRingPlans()
++        let paint = try ring(["count": .int(3), "unseen": .int(2)])
++        for _ in 0..<20 {
++            for size in [60, 62, 64] {
++                let arcs = try XCTUnwrap(paint.model.arcs(diameter: CGFloat(size)))
++                XCTAssertNil(plans.plan(for: arcs))
++            }
++        }
++    }
++
+     func testLiveRingHasOneOutlineAndUsesItsOwnGradient() throws {
+         let paint = try ring(["count": .int(3), "unseen": .int(1), "live": .bool(true), "close": .bool(true),
+                               "liveColors": .list([.string("#ff0000"), .string("#0000ff")])])
