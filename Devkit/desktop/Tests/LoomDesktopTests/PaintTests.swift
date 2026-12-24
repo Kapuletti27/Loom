@@ -199,6 +199,36 @@ final class PaintTests: XCTestCase {
         return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images, document: runtime.document))
     }
 
+    func testPathOutlineFitsSourceBoundsWhileDrawingTheAnimatedPath() throws {
+        let (_, element, _, painter) = try label(#"ZStack { Path("M0 0 H80 V40 Z").contentMode("fit").id("label") }"#)
+        let frame = try XCTUnwrap(PathFrame("M0 0 H40 V40 Z"))
+        let bounds = CGRect(x: 0, y: 0, width: 160, height: 160)
+        let (source, _, first) = try XCTUnwrap(painter.outline(element, Canvas(), bounds))
+        let (animated, _, next) = try XCTUnwrap(painter.outline(element, Canvas(), bounds, frame: frame))
+        XCTAssertNotEqual(source.points, animated.points)
+        XCTAssertEqual(animated.points, frame.content.points)
+        XCTAssertEqual(first.t.a, 2)
+        XCTAssertEqual(next.t.a, first.t.a)
+        let (again, _, resized) = try XCTUnwrap(painter.outline(element, Canvas(), CGRect(x: 0, y: 0, width: 80, height: 80)))
+        XCTAssertEqual(again.points, source.points)
+        XCTAssertEqual(resized.t.a, 1)
+    }
+
+    func testMaskUsesAnimatedBoundsWithoutChangingTheCachedPath() throws {
+        let (_, element, _, painter) = try label(#"ZStack { Rect().mask(path: "M0 0 H80 V40 Z", stroke: 2).id("label") }"#)
+        let frame = PathMaskFrame(path: try XCTUnwrap(PathFrame("M10 5 H50 V20 Z")), width: 4, trim: StrokeTrim(start: 0, end: 0.5))
+        func check(_ sample: PathMaskFrame?, _ expected: CGRect, _ width: Double) throws {
+            let mask = try XCTUnwrap(painter.mask(element, CGRect(origin: .zero, size: size), sample))
+            guard case let .path(_, _, box, strokes, _) = mask else { return XCTFail("Expected a path mask") }
+            XCTAssertEqual(box, expected)
+            XCTAssertEqual(strokes.first?.width, width)
+        }
+        let original = CGRect(x: 0, y: 0, width: 80, height: 40)
+        try check(nil, original, 2)
+        try check(frame, CGRect(x: 10, y: 5, width: 40, height: 15), 4)
+        try check(nil, original, 2)
+    }
+
     func testARevealedSpoilerIsNotKept() throws {
         let (_, label, type, painter) = try label("VStack { Text(spans: [[\"text\": \"open \"], [\"text\": \"secret\", \"spoiler\": true]]).id(\"label\") }")
         func shown() -> [Double] { painter.look(label).text(label, type, width: 100).content.marks.map(\.shown) }

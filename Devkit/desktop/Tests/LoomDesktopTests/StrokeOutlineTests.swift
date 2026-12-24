@@ -65,6 +65,20 @@ final class StrokeOutlineTests: XCTestCase {
         }
     }
 
+    func testMovingStartReusesOnlyTheMatchingTrimEnd() throws {
+        let content = try XCTUnwrap(Images.compilePath("M0 0C0 0 0 0 64 0C128 0 128 0 128 0")?.content)
+        let node = try XCTUnwrap(content.nodes.first { $0.verbCount > 0 })
+        let known = StrokeOutlines()
+        for end in [0.25, 0.75, 0.625, 0.25, 0.5, 0.75] {
+            for step in 0...30 {
+                let trim = StrokeTrim(start: end * Double(step) / 31, end: end)
+                let fresh = commands(content, node, trim, nil, StrokeOutlines())
+                XCTAssertEqual(commands(content, node, trim, nil, known), fresh)
+            }
+        }
+        XCTAssertEqual(known.count, 1)
+    }
+
     func testSimilarPathsKeepTheirOwnOutlines() throws {
         let known = StrokeOutlines(), half = StrokeTrim(start: 0, end: 0.5)
         let paths = ["M0 0L60 0L60 60L0 60", "M0 0C60 0 60 60 0 60", "M0 0C60 0 60 60 0 61", "M0 1C60 0 60 60 0 60"]
