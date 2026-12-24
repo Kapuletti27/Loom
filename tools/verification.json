@@ -1,0 +1,194 @@
+{
+  "screen": {
+    "width": 480,
+    "height": 360,
+    "count": 100,
+    "duration_us": 3950000,
+    "bytes": 64752,
+    "packed_words": [
+      326402,
+      326402
+    ],
+    "stream_sha256": "2cf153ad40e992402855ff5ef5875c99ab4989ef493c3c80a26469f35e937de4"
+  },
+  "sticker": {
+    "width": 256,
+    "height": 256,
+    "count": 90,
+    "duration_us": 3570000,
+    "bytes": 93932,
+    "packed_words": [
+      185130,
+      185130
+    ],
+    "stream_sha256": "470141fde72b2066d224e3e2bae9fa215bff6bf2d44bf04fb26241cd11ebf963"
+  },
+  "wide": {
+    "width": 512,
+    "height": 300,
+    "count": 80,
+    "duration_us": 3140000,
+    "bytes": 232082,
+    "packed_words": [
+      1382629,
+      1382629
+    ],
+    "stream_sha256": "26bb1287589a64b735eed8dcf69858bd158fcb7ed680d8a726146619717c5827"
+  },
+  "large": {
+    "width": 2048,
+    "height": 1536,
+    "count": 10,
+    "duration_us": 340000,
+    "bytes": 376168,
+    "packed_words": [
+      609992,
+      609992
+    ],
+    "stream_sha256": "fd0b6989ca8dafe04f79fcfe2872267630dd77e85bdb990cbbb4ffd794db36a9"
+  },
+  "flat": {
+    "width": 511,
+    "height": 257,
+    "count": 90,
+    "duration_us": 3570000,
+    "bytes": 28523,
+    "packed_words": [
+      135177,
+      135177
+    ],
+    "stream_sha256": "c94f7dd633b05b582eecb9317c3b50e53c6821d96d777f2c7dfd5b49b5062857"
+  },
+  "full": {
+    "width": 480,
+    "height": 270,
+    "count": 80,
+    "duration_us": 3140000,
+    "bytes": 1945822,
+    "packed_words": [
+      10368080,
+      10368080
+    ],
+    "stream_sha256": "cc8ec7de19f95ed6b7bea3300960550af38186fda55369061f1efd695a6580ef"
+  },
+  "noise": {
+    "width": 480,
+    "height": 360,
+    "count": 24,
+    "duration_us": 900000,
+    "bytes": 5702741,
+    "packed_words": [
+      4147222,
+      4147222
+    ],
+    "stream_sha256": "ffc8e6b87ca122cdbd23078a207b419ef4348d3caaf037a4dd80d052eadbf398"
+  },
+  "tiny": {
+    "width": 16,
+    "height": 16,
+    "count": 200,
+    "duration_us": 7940000,
+    "bytes": 29855,
+    "packed_words": [
+      51400,
+      51400
+    ],
+    "stream_sha256": "53a9d77e4fd5e81f47eaa6b2de81674f9f8f3ba7b3603eee8d488209bcbb0c03"
+  },
+  "single": {
+    "width": 480,
+    "height": 270,
+    "count": 1,
+    "duration_us": 10000,
+    "bytes": 25095,
+    "packed_words": [
+      129601,
+      129601
+    ],
+    "stream_sha256": "c61519ca07896145c23311edc1e1a282fdf7912c23ed2c626f89ecd112f03c9d"
+  },
+  "limits": {
+    "width": 33,
+    "height": 73,
+    "count": 600,
+    "duration_us": 23950000,
+    "bytes": 20748,
+    "packed_words": [
+      17380,
+      17380
+    ],
+    "stream_sha256": "c8f44af3de19da83868eb1f76c3a5de6b93b258cd3ca3fab8a85f2210cae1557"
+  },
+  "edges": {
+    "width": 205,
+    "height": 157,
+    "count": 150,
+    "duration_us": 5940000,
+    "bytes": 12803,
+    "packed_words": [
+      37220,
+      37220
+    ],
+    "stream_sha256": "fb6d346a34180cb951e17334e91481ab47c2082ed0e7c8ce4dc53645b82fb2f9"
+  },
+  "sample": {
+    "width": 64,
+    "height": 48,
+    "count": 4,
+    "duration_us": 1000000,
+    "bytes": 3284,
+    "packed_words": [
+      4076,
+      4076
+    ],
+    "stream_sha256": "0994508d86ad17cd6bf07a219f3bbae0430901701b245cfa729cad73c0cb3b5a"
+  },
+  "badge": {
+    "width": 256,
+    "height": 256,
+    "count": 90,
+    "duration_us": 3570000,
+    "bytes": 38492,
+    "packed_words": [
+      58140,
+      58140
+    ],
+    "stream_sha256": "a6c6f033e4d7593bd51fa51ca1a708b7f770ce32fd040fa0cf253df3d37f0ed7"
+  },
+  "quarter": {
+    "width": 512,
+    "height": 256,
+    "count": 80,
+    "duration_us": 3140000,
+    "bytes": 121216,
+    "packed_words": [
+      718544,
+      718544
+    ],
+    "stream_sha256": "315ad7e2bdbffa9a833d30435d0a83bb78968dedd29cf84df4398d76cdd90911"
+  },
+  "still": {
+    "width": 320,
+    "height": 180,
+    "count": 110,
+    "duration_us": 4350000,
+    "bytes": 4507,
+    "packed_words": [
+      147,
+      147
+    ],
+    "stream_sha256": "5554cfa713c0a42233a471900b32a1b69c48dd5f25a781ca4199d4f6c1f02cca"
+  },
+  "mixed": {
+    "width": 173,
+    "height": 177,
+    "count": 120,
+    "duration_us": 4770000,
+    "bytes": 19023,
+    "packed_words": [
+      56423,
+      56423
+    ],
+    "stream_sha256": "df7d34ba1b9cb297d1c527a407253f70b03cdc686bac845b8f5fcb905b8bdf29"
+  }
+}

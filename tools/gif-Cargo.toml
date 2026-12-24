@@ -1,0 +1,11 @@
+[package]
+name = "gif-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gif = "=0.14.2"
+image = { version = "=0.25.10", default-features = false, features = ["gif"] }
+
+[workspace]

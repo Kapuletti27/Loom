@@ -1,0 +1,14 @@
+[package]
+name = "loom-video-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+windows = { version = "=0.62.2", features = [
+    "Foundation", "Foundation_Collections", "Graphics_Imaging", "Media_Core", "Media_Editing",
+    "Media_MediaProperties", "Media_Transcoding", "Storage_Streams",
+    "Win32_Foundation", "Win32_Media_MediaFoundation"
+] }
+
+[workspace]
