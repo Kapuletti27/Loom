@@ -454,23 +454,28 @@ jobs:
               # rejects any short client before it starts taking measurements.
               api.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
               api.FindWindowW.restype = W.HWND
-              recorded = set()
+              recorded = {}
               while not stop.wait(0.025):
                   for title in ("chatlist-animated-rows", "stories-collapse"):
                       handle = api.FindWindowW(None, title)
-                      if not handle or handle in recorded:
+                      if not handle:
                           continue
                       window, client = W.RECT(), W.RECT()
                       h = W.HWND(handle)
                       if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
                           continue
-                      if client.right < 400 or not api.IsWindowVisible(h):
+                      if client.right < 400 or client.bottom >= 1360 or not api.IsWindowVisible(h):
+                          continue
+                      if recorded.get(handle, 0) >= 3:
                           continue
                       want = 1360 + (window.bottom-window.top-client.bottom)
-                      ok = api.SetWindowPos(h, None, 0, 0, window.right-window.left, want, 0x14)
+                      # Keep the original width and position. Ask for a real 1360px
+                      # client even if the outer frame will extend below the monitor.
+                      flags = 0x0002 | 0x0004 | 0x0010 | 0x0400
+                      ok = api.SetWindowPos(h, None, 0, 0, window.right-window.left, want, flags)
                       api.GetClientRect(h, C.byref(client))
                       print("Requested client height", title, ok, client.right, client.bottom, flush=True)
-                      recorded.add(handle)
+                      recorded[handle] = recorded.get(handle, 0) + 1
           try:
               targets = [(m, False) for m in modes if m.height >= 1440 and m.width >= 800]
               targets += [(m, True) for m in modes if m.width >= 1440 and m.height >= 800]
