@@ -1,0 +1,8 @@
+[workspace]
+[package]
+name = "alpha-check"
+edition = "2024"
+version = "0.1.0"
+publish = false
+[dependencies]
+image = { version = "=0.25.10", default-features=false, features=["png","webp"] }
