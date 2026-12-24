@@ -1,53 +1,257 @@
-name: Windows GPUI Typography visual comparison
+name: File-backed media opening on Windows and Linux
 on:
   push:
-    branches: [experiment/directwrite-color-buffers]
+    branches: [experiment/media-file-buffer]
 permissions:
   contents: read
 env:
-  CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_RELEASE_DEBUG: '0'
-  CARGO_PROFILE_RELEASE_LTO: 'false'
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  PYTHONUTF8: '1'
   VSCMD_SKIP_SENDTELEMETRY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 jobs:
-  typography:
+  media:
     if: github.repository == 'Kapuletti27/Loom'
-    runs-on: windows-2022
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
-          repository: Kapuletti27/gpui
-          ref: a6379a37c2bc6052a6e50a2dba459ecc41a6b5d0
-          fetch-depth: 2
+          repository: TelegramMessenger/Loom
+          ref: c957ea693ab4bfddf856e1a6d380f5a730d21562
           persist-credentials: false
-      - name: Build both versions of Typography for a manual Windows comparison
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Build unchanged library
+        working-directory: Devkit/media
+        shell: bash
+        run: |
+          set -eu
+          rustc -Vv
+          test "$(git rev-parse HEAD:Devkit/media)" = 73c4da39d74596b899f9f637013314770425162e
+          cargo build --release --locked
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/loom_media.dll before.dll
+          else
+            cp target/release/libloom_media.so before.so
+          fi
+      - name: Apply and verify bounded reader change
+        shell: python
+        run: |
+          import subprocess as sp
+          patch = r"""diff --git a/Devkit/media/src/lib.rs b/Devkit/media/src/lib.rs
+          index 7585aeb..09bb437 100644
+          --- a/Devkit/media/src/lib.rs
+          +++ b/Devkit/media/src/lib.rs
+          @@ -36,8 +36,13 @@ const MAX_FRAMES: usize = 600;
+           const SECOND: u64 = 1_000_000;
+           const MAX_DURATION: u64 = 300 * SECOND;
+           
+          -fn read_bounded(mut input: impl Read, limit: usize) -> Option<Vec<u8>> {
+          +fn read_bounded(input: impl Read, limit: usize) -> Option<Vec<u8>> {
+          +    read_bounded_with_hint(input, limit, 0)
+          +}
+          +
+          +fn read_bounded_with_hint(mut input: impl Read, limit: usize, hint: usize) -> Option<Vec<u8>> {
+               let mut data = Vec::new();
+          +    data.try_reserve_exact(hint.min(limit)).ok()?;
+               input
+                   .by_ref()
+                   .take(limit as u64)
+          @@ -350,7 +355,8 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
+                   if !meta.is_file() || meta.len() > MAX_INPUT as u64 {
+                       return None;
+                   }
+          -        Media::open(&read_bounded(file, MAX_INPUT)?)
+          +        let data = read_bounded_with_hint(file, MAX_INPUT, meta.len() as usize)?;
+          +        Media::open(&data)
+               })
+           }
+           
+          diff --git a/Devkit/media/src/malformed.rs b/Devkit/media/src/malformed.rs
+          index 96d6501..4c57cc7 100644
+          --- a/Devkit/media/src/malformed.rs
+          +++ b/Devkit/media/src/malformed.rs
+          @@ -83,6 +83,28 @@ fn bounded_read_distinguishes_exact_fit_from_overflow() {
+               assert!(read_bounded(&data[..1], 0).is_none());
+           }
+           
+          +#[test]
+          +fn the_size_hint_never_decides_how_many_bytes_to_read() {
+          +    for hint in [0, 2, 4, 7, usize::MAX] {
+          +        let read = |data: &[u8]| read_bounded_with_hint(data, 4, hint);
+          +        assert_eq!(read(b"ab").unwrap(), b"ab");
+          +        assert_eq!(read(b"abcd").unwrap(), b"abcd");
+          +        assert!(read(b"abcde").is_none());
+          +    }
+          +}
+          +
+          +#[test]
+          +fn an_error_checking_for_more_bytes_fails_the_read() {
+          +    struct Broken;
+          +    impl Read for Broken {
+          +        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+          +            Err(std::io::ErrorKind::Other.into())
+          +        }
+          +    }
+          +    let input = b"abcd".as_slice().chain(Broken);
+          +    assert!(read_bounded_with_hint(input, 4, 4).is_none());
+          +}
+          +
+           #[test]
+           fn registered_lottie_json_uses_the_same_limits_and_pixels_as_a_sticker() {
+               let sticker = include_bytes!("../fixtures/plane.tgs");
+          """
+          sp.run(["git", "apply", "--whitespace=error", "-"], input=patch.encode(), check=True)
+          sp.run(["git", "diff", "--check"], check=True)
+          for path, expect in [("lib.rs", "09bb437ab544b3d558593825c3ae003d96b232a2"),
+                               ("malformed.rs", "4c57cc72ce652ebfd6c099e43ba2fd561e74867e")]:
+              path = "Devkit/media/src/" + path
+              got = sp.check_output(["git","hash-object","--path="+path,path], text=True).strip()
+              print(path,got)
+              assert got == expect
+      - name: Build candidate and check diff
+        shell: bash
+        run: |
+          set -eo pipefail
+          git diff | bash scripts/unsafe-diff.sh -
+          cd Devkit/media
+          cargo build --release --locked
+      - name: Run the Windows C ABI test
+        if: runner.os == 'Windows'
+        working-directory: Devkit/media
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $file = "crates/gpui_platform_windows/src/direct_write.rs"
-          $before = "3d279f4ee36a066ef08e1fd2f775cc0df51e5777"
-          $after = "a6379a37c2bc6052a6e50a2dba459ecc41a6b5d0"
-          if ((git rev-parse HEAD) -ne $after -or (git rev-parse HEAD~1) -ne $before) { throw "unexpected source" }
-          if ((git diff --name-only $before $after) -ne $file) { throw "unexpected change" }
-          if ((git rev-parse "HEAD:$file") -ne "93b30c9f522cf3a02d119f7c97af418019747544") { throw "unexpected DirectWrite version" }
-          New-Item -ItemType Directory -Path target/typography -Force | Out-Null
-          foreach ($commit in @($before, $after)) {
-            git switch --detach $commit
-            if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $commit) { throw "checkout failed" }
-            cargo build --locked --release -p gpui --example text
-            if ($LASTEXITCODE) { throw "build failed" }
-            $out = "target/typography/text-$commit.exe"
-            Copy-Item -LiteralPath target/release/examples/text.exe -Destination $out
-            Write-Output "$commit $((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash)"
-          }
-          $files = @(Get-ChildItem target/typography -Filter '*.exe')
-          if ($files.Count -ne 2 -or @($files | Get-FileHash | Select-Object -ExpandProperty Hash -Unique).Count -ne 2) { throw "expected distinct builds" }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: typography-comparison
-          path: target/typography/text-*.exe
-          retention-days: 1
-          if-no-files-found: error
+          clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
+          if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
+          ./target/release/abi.exe
+      - name: Run the Linux C ABI test
+        if: runner.os == 'Linux'
+        working-directory: Devkit/media
+        shell: bash
+        run: |
+          cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+          LD_LIBRARY_PATH="$PWD/target/release" target/abi
+      - name: Compare decoded frames and timed paired opens
+        working-directory: Devkit/media
+        shell: python
+        run: |
+          import sys
+          sys.argv[1:] = (["before.dll", "target/release/loom_media.dll"] if sys.platform == "win32"
+                          else ["before.so", "target/release/libloom_media.so"])
+          """Run from Devkit/media with python compare.py BASE_LIBRARY HEAD_LIBRARY."""
+          import ctypes as c
+          import json
+          import random
+          import struct
+          import sys
+          import tempfile
+          import zlib
+          from pathlib import Path
+          from statistics import median
+          from time import perf_counter_ns
+
+
+          class Buffer(c.Structure):
+              _fields_ = [("ptr", c.c_void_p), ("len", c.c_size_t)]
+
+
+          def library(path):
+              lib = c.CDLL(str(Path(path).resolve(strict=True)))
+              handle = c.c_uint64
+              for name, result, *args in [
+                  ("open_path", handle, Buffer), ("open_bytes", handle, Buffer),
+                  ("close", None, handle), ("width", c.c_uint32, handle),
+                  ("height", c.c_uint32, handle), ("frame_count", c.c_uint32, handle),
+                  ("frame_start", c.c_double, handle, c.c_uint32), ("duration", c.c_double, handle),
+                  ("frame_at", c.c_bool, handle, c.c_double, Buffer),
+              ]:
+                  fn = getattr(lib, "loom_media_" + name)
+                  fn.restype, fn.argtypes = result, args
+                  setattr(lib, name, fn)
+              return lib
+
+
+          def png(width, height):
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+              rng = random.Random(24)
+              rows = b"".join(b"\0" + rng.randbytes(width * 3) for _ in range(height))
+              header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+              return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                      + chunk(b"IDAT", zlib.compress(rows, 2)) + chunk(b"IEND", b""))
+
+
+          def compare(libs, path, width, height, count):
+              name, data = str(path).encode("utf8"), path.read_bytes()
+              assert 0 < len(data) <= 32 << 20
+              args = [Buffer(c.cast(c.c_char_p(x), c.c_void_p), len(x)) for x in (name, data)]
+              pixels = c.create_string_buffer(width * height * 4)
+              out = Buffer(c.addressof(pixels), len(pixels))
+              opened = []
+              try:
+                  for lib in libs:
+                      for fn, arg in zip((lib.open_path, lib.open_bytes), args):
+                          h = fn(arg)
+                          assert h, path
+                          opened.append((lib, h))
+                          assert (lib.width(h), lib.height(h), lib.frame_count(h)) == (width, height, count)
+                  for i in range(count):
+                      frames = []
+                      for lib, h in opened:
+                          start = lib.frame_start(h, i)
+                          end = lib.frame_start(h, i + 1) if i + 1 < count else lib.duration(h)
+                          assert lib.frame_at(h, (start + end) / 2, out), (path, i)
+                          frames.append((start, end, pixels.raw))
+                      assert all(f == frames[0] for f in frames[1:]), (path, i)
+                      frames.clear()
+              finally:
+                  for lib, h in opened:
+                      lib.close(h)
+              print("verified", path.name, len(data), width, height, count, flush=True)
+              for mode in ("path", "bytes", "path_frame"):
+                  batch = 16 if len(data) < 10_000 and count < 10 else 1
+                  pairs = []
+                  for i in range(-2, 24):
+                      elapsed = [0, 0]
+                      for side in ([0, 1] if i % 2 == 0 else [1, 0]):
+                          lib = libs[side]
+                          fn, arg = (lib.open_bytes, args[1]) if mode == "bytes" else (lib.open_path, args[0])
+                          start = perf_counter_ns()
+                          for _ in range(batch):
+                              h = fn(arg)
+                              assert h
+                              if mode == "path_frame":
+                                  assert lib.frame_at(h, 0.0, out)
+                              lib.close(h)
+                          elapsed[side] = perf_counter_ns() - start
+                      if i >= 0:
+                          pairs.append(elapsed)
+                  print(json.dumps(dict(file=path.name, mode=mode, batch=batch, pairs_ns=pairs,
+                        median_ms=[median(xs) / batch / 1e6 for xs in zip(*pairs)],
+                        p95_ms=[sorted(xs)[22] / batch / 1e6 for xs in zip(*pairs)],
+                        paired_pct=median(100 * (1 - b / a) for a, b in pairs),
+                        wins=sum(a > b for a, b in pairs))), flush=True)
+
+
+          if __name__ == "__main__":
+              if not __debug__:
+                  raise SystemExit("Run without -O so verification stays enabled")
+              assert len(sys.argv) == 3 and not Path(sys.argv[1]).samefile(sys.argv[2])
+              libs = list(map(library, sys.argv[1:]))
+              assert libs[0]._handle != libs[1]._handle
+              for name, w, h, n in [("sample.png", 64, 48, 1), ("sample.gif", 64, 48, 4),
+                                    ("plane.tgs", 512, 512, 54)]:
+                  compare(libs, Path("fixtures") / name, w, h, n)
+              with tempfile.TemporaryDirectory(dir=".") as root:
+                  for w, h in [(960, 640), (1920, 1080), (3072, 2048)]:
+                      path = Path(root) / f"noise-{w}x{h}.png"
+                      path.write_bytes(png(w, h))
+                      compare(libs, path, w, h, 1)
+      - name: Run complete media suite
+        if: always() && !cancelled()
+        shell: bash
+        working-directory: Devkit/media
+        run: cargo test --release --locked -- --nocapture --test-threads=1
