@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -128,7 +128,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   updated-windows:
-    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
+    if: github.repository == 'Kapuletti27/Loom' && (contains(github.event.head_commit.message, '[compatibility]') || contains(github.event.head_commit.message, '[portable retry]'))
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 120
@@ -162,7 +162,20 @@ jobs:
         working-directory: updated
         shell: bash
         run: |
-          MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
+            swift build -j 2 --target "$target"
+          done
+          result=0
+          MSYS2_ARG_CONV_EXCL=/STACK: swift test -j 2 -v -Xlinker /STACK:8388608 > ../portable.log 2>&1 || result=$?
+          grep -E 'error:|failed |[Ss]tack dump|^PLEASE|fatalError|testDateTimeNamesTheDaysAroundAClockChangeThatSkipsMidnight|ScreenResolverTests.testAChangedModuleReachesTheScreensThatImportIt' ../portable.log | cut -c 1-400 | tail -40
+          tail -20 ../portable.log | cut -c 1-400
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-portable-verbose
+          path: portable.log
+          retention-days: 7
   original-macos:
     if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
     needs: validate
