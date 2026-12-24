@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]') && !contains(github.event.head_commit.message, '[x11]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]') && !contains(github.event.head_commit.message, '[x11]') && !contains(github.event.head_commit.message, '[profile]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -682,5 +682,55 @@ jobs:
         if: always()
         with:
           name: evidence-541-text
+          path: evidence/
+          retention-days: 7
+  linux-profile:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[profile]')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51533267962
+          name: desktop-541-linux-base
+          path: original
+      - name: Inspect the original Linux package and prepare software sampling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb xauth binutils linux-tools-generic
+          tar -xzf original/LoomDesktop.tar.gz
+          file LoomDesktop/LoomDesktop
+          sha256sum LoomDesktop/LoomDesktop
+          mkdir evidence
+      - name: Sample the unmodified application outside the timed comparison
+        shell: bash
+        run: |
+          export LC_ALL=C.UTF-8
+          perf_tool=$(find /usr/lib/linux-tools -name perf -type f | head -n1)
+          program="$PWD/LoomDesktop/LoomDesktop"
+          args=(--bench chatlist-animated-rows --json "$PWD/evidence/probe.json")
+          if [ -n "$perf_tool" ] && "$perf_tool" record -e cpu-clock:u -o allowed.data -- true; then
+            xvfb-run -a -s '-screen 0 1920x1600x24' "$perf_tool" record -F 199 -e cpu-clock:u --call-graph dwarf,4096 -o sample.data -- "$program" "${args[@]}"
+            "$perf_tool" report --stdio -i sample.data --no-children -g none --percent-limit 0.04 --sort dso,symbol > evidence/functions.txt
+            "$perf_tool" report --stdio -i sample.data --children -g none --percent-limit 0.1 --sort dso,symbol > evidence/inclusive.txt
+          else
+            command -v gprofng
+            xvfb-run -a -s '-screen 0 1920x1600x24' gprofng collect app -o original.er "$program" "${args[@]}"
+            gprofng display text -limit 600 -functions original.er > evidence/functions.txt
+          fi
+          test -s evidence/probe.json
+          test -s evidence/functions.txt
+          head -55 evidence/functions.txt | cut -c 1-250
+          if [ -s evidence/inclusive.txt ]; then head -35 evidence/inclusive.txt | cut -c 1-250; fi
+          grep -iE 'LoomDesktop.*(Stroke|Painter|Mask|pathOutline|CompiledPath|outline|VectorContent)|LoomLineGrid' evidence/*.txt | cut -c 1-250 | head -35 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-sample
           path: evidence/
           retention-days: 7
