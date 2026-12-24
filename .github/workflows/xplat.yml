@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -180,3 +180,86 @@ jobs:
           xcodebuild -downloadComponent MetalToolchain
           git diff --exit-code HEAD
           swift build --target Loom3D -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+  linux-comparison:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[linux comparison]')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install GPUI Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - name: Build unmodified upstream on Linux
+        working-directory: Devkit/desktop
+        run: ./package.sh
+      - name: Retrieve the same patch build from the native workflow on b1a7dc7
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51523658752
+          name: LoomDesktop-ubuntu-24.04
+          path: changed
+      - name: Check Linux screenshots on both releases
+        run: |
+          mkdir -p evidence
+          tar -xzf changed/LoomDesktop.tar.gz -C changed
+          cp harness/path-rings.loom Benchmarks/LoomLayoutBench/Scenes/Scenarios/kit.loom evidence/
+          for theme in Day Night; do
+            Devkit/desktop/dist/LoomDesktop/LoomDesktop evidence/path-rings.loom --theme "$theme" --shot "evidence/base-$theme.png"
+            changed/LoomDesktop/LoomDesktop evidence/path-rings.loom --theme "$theme" --shot "evidence/head-$theme.png"
+            identify -format '%f %wx%h %k colors %#\n' "evidence/base-$theme.png" "evidence/head-$theme.png"
+            test "$(identify -format '%k' "evidence/base-$theme.png")" -ge 32
+            compare -metric AE "evidence/base-$theme.png" "evidence/head-$theme.png" null:
+          done
+          test "$(identify -format '%#' evidence/base-Day.png)" != "$(identify -format '%#' evidence/base-Night.png)"
+      - name: Test drop and selection on both releases
+        if: "!cancelled()"
+        working-directory: Devkit/desktop
+        run: |
+          for app in dist/LoomDesktop ../../changed/LoomDesktop; do
+            python3 Tests/drop/check.py "$app"
+            python3 Tests/selection/check.py "$app"
+          done
+      - name: Replay IME at four scales and preserve both exit codes
+        if: "!cancelled()"
+        working-directory: Devkit/desktop
+        run: |
+          output=../../evidence
+          base=0
+          head=0
+          python3 Tests/ime/check.py replay dist/LoomDesktop > "$output/base.txt" || base=$?
+          python3 Tests/ime/check.py replay ../../changed/LoomDesktop > "$output/head.txt" || head=$?
+          echo "base exit $base, head exit $head"
+          cat "$output/base.txt"
+          diff -u "$output/base.txt" "$output/head.txt"
+          echo "Identical IME replay logs"
+          test "$base" = 0 && test "$head" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-linux
+          path: evidence/
+          retention-days: 7
