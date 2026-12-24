@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]') && !contains(github.event.head_commit.message, '[x11]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -521,5 +521,161 @@ jobs:
         if: always()
         with:
           name: evidence-541-arena
+          path: evidence/
+          retention-days: 7
+  linux-arena:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[x11]')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          path: upstream
+          persist-credentials: false
+      - name: Prepare a full-height X11 display and the pinned worktrees
+        working-directory: upstream
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb xauth
+          python3 -B ../paths541.py prepare
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51533267962
+          name: desktop-541-linux-base
+          path: releases/base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51523658752
+          name: LoomDesktop-ubuntu-24.04
+          path: releases/head
+      - name: Validate both builds on a 1920 by 1600 virtual display
+        run: |
+          root="$RUNNER_TEMP/run541"
+          for side in base head; do
+            dist="$root/$side/Devkit/desktop/dist"
+            mkdir -p "$dist"
+            tar -xzf "releases/$side/LoomDesktop.tar.gz" -C "$dist"
+            sha256sum "$dist/LoomDesktop/LoomDesktop" | tee "evidence/$side-build.txt"
+            xvfb-run -a -s '-screen 0 1920x1600x24' "$dist/LoomDesktop/LoomDesktop" --bench chatlist-animated-rows --frames 8 --json "$PWD/evidence/$side-probe.json"
+          done
+          test "$(cut -d' ' -f1 evidence/base-build.txt)" != "$(cut -d' ' -f1 evidence/head-build.txt)"
+      - name: Run unmodified X11 Arena in ABBA order
+        run: |
+          root="$RUNNER_TEMP/run541"
+          xvfb-run -a -s '-screen 0 1920x1600x24' python3 -B "$root/head/tools/arena/arena" duel --backend desktop --base "$root/base" --head "$root/head" --runs 5 --keep "$PWD/evidence/reports" --json "$PWD/evidence/verdict.json" chatlist-animated-rows stories-collapse | tee evidence/arena.txt
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path("evidence/verdict.json").read_text())
+          rev = json.loads(pathlib.Path("evidence/versions.json").read_text())
+          assert data["platform"] == "linux-x11" and all(data[s] == rev[s] for s in rev)
+          for s in rev:
+              reports = json.loads(pathlib.Path("evidence/reports/"+s+".json").read_text())
+              for bench, result in reports["benches"].items():
+                  print(s, bench, result["failed"])
+                  assert not result["failed"] and not result.get("unread") and not result.get("busy")
+          for row in data["rows"]:
+              print(row["bench"], row["track"], row["before"], row["after"], row["gain"], row["result"])
+          print("Gates", data["gates"], "regressions", data["worse"])
+          assert {(r["bench"],r["track"]) for r in data["rows"]} == {(b,t) for b in ("chatlist-animated-rows","stories-collapse") for t in ("time","memory","settled-memory")}
+          assert not data["gates"] and not data["worse"]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-x11
+          path: evidence/
+          retention-days: 7
+  windows-text:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[x11]')
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51522027639
+          name: desktop-541-windows
+          path: builds
+      - run: python -m pip install --only-binary=:all: Pillow
+      - name: Repeated text-only comparison for the 16 sizes in LineHeightTests
+        shell: python
+        run: |
+          from pathlib import Path
+          from PIL import Image
+          import hashlib, json, subprocess
+          out = Path("evidence").resolve()
+          out.mkdir(exist_ok=True)
+          programs = {s: Path("builds",s,"Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe").resolve() for s in ("base","head")}
+          def document(name, shifts=None):
+              path = out/(name+".loom")
+              lines = ["ZStack(alignment: .topLeading) {"]
+              for i in range(16):
+                  y = 16 + i*56
+                  extra = ""
+                  if shifts is not None:
+                      extra = ".lineHeight(points: 48)"
+                      y += shifts[i]
+                  lines.append(f'Text("ÅẾgj Ḧỳ ñ Ḑş").font(size: {11+i}).color("#000000"){extra}.offset(x: 12, y: {y})')
+              lines.append('}.fillWidth().fillHeight().background("#ffffff")')
+              path.write_text("\n".join(lines), encoding="utf-8")
+              return path
+          def draw(side, doc, scale, tag):
+              png = out/f"{side}-{doc.stem}-{scale}-{tag}.png"
+              subprocess.run([programs[side],doc,"--size","240x900","--scale",str(scale),"--shot",png],check=True,timeout=60)
+              with Image.open(png) as im:
+                  assert im.size == (240*scale, 900*scale)
+                  return im.convert("RGBA"), hashlib.sha256(png.read_bytes()).hexdigest()
+          plain = document("normal")
+          grid = document("grid",[0]*16)
+          # Derive one shared set of half-point offsets from the original executable.
+          # Compare all unadjusted and adjusted inputs across binaries as well.
+          def tops(im):
+              vals = []
+              for i in range(16):
+                  y = 2*(16+56*i)
+                  rows = [r for r in range(y, min(y+112, im.height)) if any(im.getpixel((x,r))[0] < 200 for x in range(12,440))]
+                  vals.append(min(rows))
+              return vals
+          normal = tops(draw("base",plain,2,"control")[0])
+          fixed = tops(draw("base",grid,2,"control")[0])
+          shifts = [(a-b)/2 for a,b in zip(normal, fixed)]
+          print("Offsets measured on original",shifts)
+          aligned = document("aligned",shifts)
+          outputs = {}
+          same = True
+          for scale in (1,2):
+              for doc in (plain, grid, aligned):
+                  key = doc.stem + str(scale)
+                  group = {"base": [], "head": []}
+                  for idx, side in enumerate(("base","head","head","base")*3):
+                      im, png = draw(side,doc,scale,idx)
+                      group[side].append([hashlib.sha256(im.tobytes()).hexdigest(),png])
+                  outputs[key] = group
+                  for field in (0,1):
+                      a,b = ({el[field] for el in samples} for samples in group.values())
+                      print(key, "PNG" if field else "RGBA", "unique",len(a),len(b),"common",len(a&b))
+                      same &= len(a|b)==1
+          (out/"text.json").write_text(json.dumps(dict(shifts=shifts, outputs=outputs),indent=2))
+          if not same:
+              raise SystemExit("Text output varied on identical inputs")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-text
           path: evidence/
           retention-days: 7
