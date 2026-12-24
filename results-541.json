@@ -1,0 +1,788 @@
+{
+  "issue": "https://github.com/TelegramMessenger/Loom/issues/541",
+  "date": "2026-12-24",
+  "upstream": "14a8058f32553d16a95929cb90b4d496f57cd159",
+  "patch_tree": "b1a7dc748db8206ccdc83d757640f1db05402f5a",
+  "desktop_xctest": {
+    "focused": {
+      "head": {
+        "passed": 36,
+        "failed": 0,
+        "skipped": 0,
+        "executed": 36,
+        "assertion_and_other_failures": 0
+      },
+      "base": {
+        "passed": 33,
+        "failed": 0,
+        "skipped": 0,
+        "executed": 33,
+        "assertion_and_other_failures": 0
+      }
+    },
+    "full": {
+      "base": {
+        "passed": 2204,
+        "failed": 66,
+        "skipped": 11,
+        "executed": 2281,
+        "assertion_and_other_failures": 275
+      },
+      "head": {
+        "passed": 2206,
+        "failed": 67,
+        "skipped": 11,
+        "executed": 2284,
+        "assertion_and_other_failures": 276
+      },
+      "only_failed_in_head": [
+        "LineHeightTests.testTheSystemLineGridKeepsTheInkOfEachSizeAtBothScales"
+      ],
+      "only_failed_in_base": [],
+      "failed_in_both": [
+        "BlendTests.testACutoutLeavesAHoleOfItsShape",
+        "BlendTests.testAGradientIsMixed",
+        "BlendTests.testAMixedViewIsCutByTheCornersOfItsParent",
+        "BlendTests.testAViewIsMixedWithWhatIsBehindIt",
+        "BlendTests.testAViewWithAnotherBlendInsideMixesOnlyItsFill",
+        "CardMotionTests.testADocumentOpenedAgainLiesAboveItsFadingCard",
+        "CardMotionTests.testAnOpeningCardTakesClicksAndKeysAtItsFinalPlace",
+        "CardTests.testAHeaderWithNothingToShowTakesNoClicks",
+        "CardTests.testAMenuInAPopoverComesFirst",
+        "CardTests.testAModalFindsAViewWhereItsMatrixDrawsIt",
+        "CardTests.testAModalWithoutAListStartsBelowItsHeader",
+        "CardTests.testAPopoverAndThePageDoNotTakeTheKeyboardFromEachOther",
+        "CardTests.testAPopoverIsAsHighAsTheLargerSideOfItsControl",
+        "CardTests.testAPopoverLeavesTheKeyboardToThePage",
+        "CardTests.testAPopoverOpensAtItsControlInsideTheWindow",
+        "CardTests.testAPopoverReportsAClickedStepWhenItCloses",
+        "CardTests.testAPressBesideAPopoverClosesItAndReachesThePage",
+        "CardTests.testAScreenReaderSetsAMenuSliderWithoutLeavingTheFieldOfACard",
+        "CardTests.testAViewFliesFromThePageIntoTheDocumentThatOpens",
+        "CardTests.testAnAnimatedUpdateMovesInsideAModal",
+        "CardTests.testAssistiveTechnologySeesOnlyTheEditMenuOfACard",
+        "CardTests.testAssistiveTechnologySeesOnlyTheModal",
+        "CardTests.testDocumentsMayOpenAndCloseWhileTheStackChanges",
+        "CardTests.testEscapeEndsACompositionBeforeThePopover",
+        "CardTests.testEscapeLeavesAFieldAndThenClosesTheModal",
+        "CardTests.testOnlyTheDocumentWithTheKeyboardTakesTheFocus",
+        "CardTests.testOnlyTheUpperModalDimsThePage",
+        "CardTests.testReturnRunsTheReturnKeyOfAModalAndStopsThere",
+        "CardTests.testTheListScrollsUnderTheHeaderAndShowsItsEdge",
+        "CornerTests.testFillAndCenterImagesRoundCornersWithoutExplicitClip",
+        "DocumentTests.testJournalRecordsScenarioAndWritesVersionOneJSON",
+        "DocumentTests.testJournalWritesErrorEntryWhenScenarioFails",
+        "DocumentTests.testRecipesRunThroughQueryValidateAndJournal",
+        "FlightTests.testADocumentThatIsNotInTheWindowLaunchesNothing",
+        "FlightTests.testAFlightFromACardLandsInTheDocumentBelowAfterTheCardCloses",
+        "FlightTests.testAFlightIntoAnOpeningCardIsAtItsFinalPlaceAtOnce",
+        "GameTests.testAGameAtRestAsksForNoFrameAndLeavesNothingBehind",
+        "GameTests.testAMapShowsItsTilesUnderTheCamera",
+        "GameTests.testAPannedMapIsNotDrawnAgain",
+        "GameTests.testASpriteShowsItsFrameInWholePixels",
+        "GlassContentTests.testAnimatedChildrenReuseTheStillFrameAndMoveInsideTheLens",
+        "GlassContentTests.testContentLensingDrawsTheChildrenRefractedIntoTheGlassAboveThem",
+        "GlassContentTests.testContinuousChildCornersKeepTheirShapeInsideTheGlass",
+        "GlassContentTests.testFadingGlassFadesItsTintAndAppliesOpacityToItsChildrenOnce",
+        "GlassContentTests.testForegroundClipsToTheGlassWithItsOwnAlphaAndBelowTheNextSibling",
+        "GlassContentTests.testGlassContentUpdatesWithoutChangingTheGlass",
+        "GlassContentTests.testTheChildScrollsWithItsGlass",
+        "GlassWaveTests.testHalfOpacityMatchesHalfOfOpaqueWaveAndTurnsGradient",
+        "GlyphRangeTests.testMixedDirectionPieces",
+        "GlyphRangeTests.testStackedClustersMatchWholeTextAtEveryScale",
+        "ImageMaskTests.testVectorImageMaskUsesTheAssetAlphaOverTheWholeGroup",
+        "ImageShotTests.testSpriteAdditiveBlendsEachParticleAgainstThePreviousOne",
+        "ImageShotTests.testSpriteParticlesUseTheirDeclaredSizeAndRotateBitmapTextures",
+        "MovingMaskTests.testKeyframesMoveAPathMask",
+        "MovingMaskTests.testStrokeTracksMoveAPathMaskAndTheStrokesBehindIt",
+        "PathMiterTests.testAMaskThatIsScaledOnOneAxisKeepsItsPoint",
+        "PathMiterTests.testAPathKeepsItsPointUpToTheLimitOfLoomUI",
+        "SceneTests.testALetterReachesTheSceneOfAModal",
+        "SceneTests.testTheSceneKeepsToItsClipAndOpacity",
+        "ShaderFillTests.testBlurredBlobKeepsTransparencyAndRotatesWithItsView",
+        "ShaderFillTests.testGradientRotatesAndMirrorsWithItsView",
+        "ShaderFillTests.testShaderFillsClipToARoundedParent",
+        "TransformMatrixTests.testDayAndNightPicturesOfSlantedContentsAndClips",
+        "TurnedTests.testAGradientTurnsWithItsView",
+        "TurnedTests.testARoundedClipTurnsWithItsChildren",
+        "WallpaperTests.testThePatternFollowsItsOptions"
+      ],
+      "skipped_same": true,
+      "newly_passing": [
+        "PaintTests.testMaskUsesAnimatedBoundsWithoutChangingTheCachedPath",
+        "PaintTests.testPathOutlineFitsSourceBoundsWhileDrawingTheAnimatedPath",
+        "StrokeOutlineTests.testMovingStartReusesOnlyTheMatchingTrimEnd"
+      ]
+    },
+    "inputs": {
+      "files": {
+        "Devkit/desktop/Sources/LoomDesktop/Images.swift": [
+          "ffc4d105b673cd6dd7f00ac7448df6e28797e79c",
+          "c5d30ae428d0f2f4f7c21e53e5a5fdf41a6a4e2d"
+        ],
+        "Devkit/desktop/Sources/LoomDesktop/Masks.swift": [
+          "ac1c53af205806b3f12fd452f0ed5def8175bf62",
+          "56c6d9fb493c721902f72d158c3391330a9657a9"
+        ],
+        "Devkit/desktop/Sources/LoomDesktop/Painter.swift": [
+          "1331d7cdc0110ed717807f2570c26bfee06a8148",
+          "c31b82eef653cd0285b36852444d674d0f5db79b"
+        ],
+        "Devkit/desktop/Sources/LoomDesktop/Stroke.swift": [
+          "4621b7987e29bdb3b9cce1f93583053ed0e64e8b",
+          "0ba26bcd7079b1235ffdf337d93179e47d9913c2"
+        ],
+        "Devkit/desktop/Tests/LoomDesktopTests/PaintTests.swift": [
+          "e6150d2525246e4a8b8cd666e08ec5ca2766be9b",
+          "8466cf43b4e012f619ddaad7e363d41ac8996371"
+        ],
+        "Devkit/desktop/Tests/LoomDesktopTests/StrokeOutlineTests.swift": [
+          "adc3b44817fe0cc5084bb28b17e47f8a6d6e6f41",
+          "22a35e842ae2a462f601f3b120b2006586cc3d73"
+        ]
+      },
+      "fixed": {
+        "tools/arena/arena": "ade4f50abc2d09fa1444bd986874254d198a4e97",
+        "tools/arena/records.json": "53ad89afcd3f17a9ab7d5605b6b06978ba72a513",
+        "Benchmarks\\LoomLayoutBench\\Scenes\\Scenarios\\kit.loom": "a6db1d9148ccb45bfad34aadac1485e19a5e14b0",
+        "Benchmarks\\LoomLayoutBench\\Scenes\\Scenarios\\chatlist-animated-rows.loom": "f7e8450fd1b59fe7dcf7bb1dc297747b0882026b",
+        "Benchmarks\\LoomLayoutBench\\Scenes\\Scenarios\\stories-collapse.loom": "58f700e7669632db422fadfc2954808f3903884c"
+      },
+      "patch": "1bc546dcafb8de31dd3a43cc2c353e94f73d53b8ebddab80b16e8e2fb1178ccc"
+    },
+    "zip_sha256": "16f18aa2452ae1583c97578179e62a1b0a4a1eaabbf74cc88ca49d9f3bce4f90"
+  },
+  "portable_windows": {
+    "upstream": "9ff2d4291b8ea513ab4ddf9e4815062c52f4fa8d",
+    "patch_applied": true,
+    "passed": 7576,
+    "skipped": 3,
+    "failed": 1,
+    "failure": "ScreenResolverTests.testAChangedModuleReachesTheScreensThatImportIt",
+    "clock_change_case": "passed"
+  },
+  "integration": {
+    "same_ime_failures_on_both_platforms_on_both_versions": [
+      "commit",
+      "cancel",
+      "escape",
+      "combining",
+      "emoji"
+    ],
+    "both_passed": [
+      "drop",
+      "selection"
+    ],
+    "macos_same_compile_errors": [
+      "AsciiCells3D.swift:146:13",
+      "AsciiCells3D.swift:147:13",
+      "RasterWater3D.swift:100:13"
+    ]
+  },
+  "picture_comparisons": {
+    "notation": "a = upstream, b = patched. Each pair reports differing RGBA pixel count and bounds. Wait times do not guarantee animation advancement.",
+    "windows": {
+      "fixed-Day": {
+        "first_base_sha256": "4defddae943bf6545b0ac7ab3ff45e2f2c441c06814cfc0c4084d8be5045da46",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "fixed-Night": {
+        "first_base_sha256": "80ea3c29b21f88e1bbd6232f5bdf5a85af9dc47b3d68af7e242168164871b39d",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "live-Day": {
+        "first_base_sha256": "aef225b4c86d81a4a11a74d78c5509be4e70b6a7c630f23ce7d1b9c1db96ec23",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "live-Night": {
+        "first_base_sha256": "f9ca7c97f7856395a5ee1ea0ca1285073bf03002c047a170ed32ae9d4a33740a",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "250ms-Day": {
+        "first_base_sha256": "aef225b4c86d81a4a11a74d78c5509be4e70b6a7c630f23ce7d1b9c1db96ec23",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "250ms-Night": {
+        "first_base_sha256": "f9ca7c97f7856395a5ee1ea0ca1285073bf03002c047a170ed32ae9d4a33740a",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "1250ms-Day": {
+        "first_base_sha256": "aef225b4c86d81a4a11a74d78c5509be4e70b6a7c630f23ce7d1b9c1db96ec23",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "1250ms-Night": {
+        "first_base_sha256": "f9ca7c97f7856395a5ee1ea0ca1285073bf03002c047a170ed32ae9d4a33740a",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      }
+    },
+    "linux": {
+      "fixed-Day": {
+        "first_base_sha256": "f8b3d30751e8694f5607728460926438a63c87879d532555f9becdc670d87d47",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "fixed-Night": {
+        "first_base_sha256": "0255f7ef0387fbfb2fbda1aa1b076611687401e5312e00895edde82e0ac1b395",
+        "a1a2": {
+          "count": 0,
+          "box": null
+        },
+        "b1b2": {
+          "count": 0,
+          "box": null
+        },
+        "a1b1": {
+          "count": 0,
+          "box": null
+        },
+        "a2b2": {
+          "count": 0,
+          "box": null
+        }
+      },
+      "live-Day": {
+        "first_base_sha256": "4b45e423d062bbec9d4f49a14f1e5cdcb759127efce24c598a353f1783ac6882",
+        "a1a2": {
+          "count": 54,
+          "box": [
+            214,
+            800,
+            484,
+            921
+          ]
+        },
+        "b1b2": {
+          "count": 31,
+          "box": [
+            216,
+            800,
+            483,
+            920
+          ]
+        },
+        "a1b1": {
+          "count": 24,
+          "box": [
+            216,
+            800,
+            484,
+            920
+          ]
+        },
+        "a2b2": {
+          "count": 45,
+          "box": [
+            214,
+            800,
+            484,
+            921
+          ]
+        }
+      },
+      "live-Night": {
+        "first_base_sha256": "afb536f571f9161279d6db73e45309ddd90f3340cd398ef09b60cb95ac8e30e0",
+        "a1a2": {
+          "count": 32,
+          "box": [
+            214,
+            800,
+            479,
+            921
+          ]
+        },
+        "b1b2": {
+          "count": 102,
+          "box": [
+            212,
+            800,
+            484,
+            923
+          ]
+        },
+        "a1b1": {
+          "count": 30,
+          "box": [
+            216,
+            800,
+            450,
+            921
+          ]
+        },
+        "a2b2": {
+          "count": 117,
+          "box": [
+            212,
+            800,
+            484,
+            923
+          ]
+        }
+      },
+      "250ms-Day": {
+        "first_base_sha256": "bf062c523f1234c29146b35026561e4ace2464bc46d72d67c2e85b6a95b35251",
+        "a1a2": {
+          "count": 65,
+          "box": [
+            212,
+            804,
+            484,
+            925
+          ]
+        },
+        "b1b2": {
+          "count": 43,
+          "box": [
+            212,
+            805,
+            481,
+            925
+          ]
+        },
+        "a1b1": {
+          "count": 41,
+          "box": [
+            212,
+            804,
+            481,
+            925
+          ]
+        },
+        "a2b2": {
+          "count": 70,
+          "box": [
+            212,
+            805,
+            484,
+            925
+          ]
+        }
+      },
+      "250ms-Night": {
+        "first_base_sha256": "02dabc551ad52d517c9aab764a527f6539a723bfabdb485ea50e55dcadfe34ff",
+        "a1a2": {
+          "count": 41,
+          "box": [
+            212,
+            805,
+            484,
+            925
+          ]
+        },
+        "b1b2": {
+          "count": 16,
+          "box": [
+            212,
+            808,
+            484,
+            925
+          ]
+        },
+        "a1b1": {
+          "count": 35,
+          "box": [
+            219,
+            805,
+            481,
+            925
+          ]
+        },
+        "a2b2": {
+          "count": 13,
+          "box": [
+            225,
+            808,
+            480,
+            925
+          ]
+        }
+      },
+      "1250ms-Day": {
+        "first_base_sha256": "98eb721d15ead6b3aff535701ab06abace4d341c4b9f1198180eb459f39db5ba",
+        "a1a2": {
+          "count": 104,
+          "box": [
+            212,
+            803,
+            441,
+            922
+          ]
+        },
+        "b1b2": {
+          "count": 59,
+          "box": [
+            213,
+            804,
+            440,
+            920
+          ]
+        },
+        "a1b1": {
+          "count": 196,
+          "box": [
+            212,
+            803,
+            441,
+            922
+          ]
+        },
+        "a2b2": {
+          "count": 236,
+          "box": [
+            212,
+            803,
+            441,
+            922
+          ]
+        }
+      },
+      "1250ms-Night": {
+        "first_base_sha256": "367ccb6e3845b8614bd3c7ded5ba71a1c8ec41a1f7abf79061ce492d4f46f479",
+        "a1a2": {
+          "count": 323,
+          "box": [
+            212,
+            802,
+            441,
+            922
+          ]
+        },
+        "b1b2": {
+          "count": 273,
+          "box": [
+            212,
+            803,
+            441,
+            922
+          ]
+        },
+        "a1b1": {
+          "count": 312,
+          "box": [
+            212,
+            802,
+            441,
+            922
+          ]
+        },
+        "a2b2": {
+          "count": 243,
+          "box": [
+            212,
+            803,
+            441,
+            922
+          ]
+        }
+      }
+    }
+  },
+  "windows_text_repeat": [
+    "normal1 RGBA unique 2 2 common 2",
+    "normal1 PNG unique 2 2 common 2",
+    "grid1 RGBA unique 1 1 common 1",
+    "grid1 PNG unique 1 1 common 1",
+    "aligned1 RGBA unique 1 1 common 1",
+    "aligned1 PNG unique 1 1 common 1",
+    "normal2 RGBA unique 1 1 common 1",
+    "normal2 PNG unique 1 1 common 1",
+    "grid2 RGBA unique 1 1 common 1",
+    "grid2 PNG unique 1 1 common 1",
+    "aligned2 RGBA unique 1 1 common 1",
+    "aligned2 PNG unique 1 1 common 1"
+  ],
+  "arena": {
+    "windows": {
+      "run": 51537915912,
+      "job": 159279686597,
+      "display": [
+        1600,
+        1200
+      ],
+      "actual_client_heights": 1360,
+      "note": "The 520×1360 and 460×1360 client areas extended below the 1600×1200 virtual display. Both builds rendered all eight probe frames in each scenario. The full Arena command used the published scene dimensions and frame counts.",
+      "rows": [
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "time",
+          "before": {
+            "median": 14.4206,
+            "noise": 0.1463,
+            "p95": 3.6973
+          },
+          "after": {
+            "median": 13.6068,
+            "noise": 0.1014,
+            "p95": 3.4972
+          },
+          "gain": 0.05643315812102134,
+          "noise": 0.1463,
+          "result": "same"
+        },
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "memory",
+          "before": {
+            "median": 139.8,
+            "noise": 0.0079,
+            "p95": 140.1
+          },
+          "after": {
+            "median": 139.5,
+            "noise": 0.0063,
+            "p95": 140.4
+          },
+          "gain": 0.0021459227467811592,
+          "noise": 0.0079,
+          "result": "same"
+        },
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "cycles",
+          "before": {
+            "median": 7686.345,
+            "noise": 0.006,
+            "p95": 7740.8
+          },
+          "after": {
+            "median": 7589.62,
+            "noise": 0.0131,
+            "p95": 8021.71
+          },
+          "gain": 0.012584004491081324,
+          "noise": 0.0131,
+          "result": "same"
+        },
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "settled-memory",
+          "before": {
+            "median": 141.05,
+            "noise": 0.0078,
+            "p95": 141.3
+          },
+          "after": {
+            "median": 140.3,
+            "noise": 0.008,
+            "p95": 141.1
+          },
+          "gain": 0.005317263381779513,
+          "noise": 0.008,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "time",
+          "before": {
+            "median": 9.1797,
+            "noise": 0.1503,
+            "p95": 1.8276
+          },
+          "after": {
+            "median": 8.1706,
+            "noise": 0.3079,
+            "p95": 1.8185
+          },
+          "gain": 0.10992733967340984,
+          "noise": 0.3079,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "memory",
+          "before": {
+            "median": 75.7,
+            "noise": 0.0033,
+            "p95": 77.1
+          },
+          "after": {
+            "median": 76.55,
+            "noise": 0.0228,
+            "p95": 77.3
+          },
+          "gain": -0.011228533685601061,
+          "noise": 0.0228,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "cycles",
+          "before": {
+            "median": 4622.15,
+            "noise": 0.0056,
+            "p95": 4672.14
+          },
+          "after": {
+            "median": 4588.275,
+            "noise": 0.0074,
+            "p95": 4662.01
+          },
+          "gain": 0.007328840474670861,
+          "noise": 0.0074,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "settled-memory",
+          "before": {
+            "median": 72.9,
+            "noise": 0.0085,
+            "p95": 73.6
+          },
+          "after": {
+            "median": 72.9,
+            "noise": 0.0051,
+            "p95": 73.2
+          },
+          "gain": 0,
+          "noise": 0.0085,
+          "result": "same"
+        }
+      ],
+      "artifact_sha256": "sha256:20f2bd8592d025cc49f7ea3db2d85ca3741edb63f23334c71f9af95347dfbb02",
+      "binaries": {
+        "base": {
+          "LoomDesktop.exe": "bbeae70a453e5c0d726ea6ecf2a397d293de448d0d2e8fb331aff73a45a5857d",
+          "loom_gpui.dll": "06dabe3cbb3787dced82c79b8de9dc70f427fbc75602f52d1f64fcd6255f5dd9"
+        },
+        "head": {
+          "LoomDesktop.exe": "3e55c7f24f5351b7eb73b2e391e12399eafd5d1ade8146a0af4b0a8389cca5de",
+          "loom_gpui.dll": "6b057b3e5199900887a54e26c5ee11ea77045f67d7c439e5fa6bfcd1e3b12673"
+        }
+      }
+    }
+  }
+}
