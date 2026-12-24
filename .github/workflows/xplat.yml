@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]') && !contains(github.event.head_commit.message, '[x11]') && !contains(github.event.head_commit.message, '[profile]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]') && !contains(github.event.head_commit.message, '[x11]') && !contains(github.event.head_commit.message, '[profile]') && !contains(github.event.head_commit.message, '[phases]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -773,5 +773,98 @@ jobs:
         if: always()
         with:
           name: evidence-541-sample
+          path: evidence/
+          retention-days: 7
+  fixed-phases:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[phases]')
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51522027639
+          name: desktop-541-windows
+          path: builds
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51533267962
+          name: desktop-541-linux-base
+          path: builds/base
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51523658752
+          name: LoomDesktop-ubuntu-24.04
+          path: builds/head
+      - name: Extract the matching Linux builds
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers
+          for side in base head; do
+            tar -xzf "builds/$side/LoomDesktop.tar.gz" -C "builds/$side"
+          done
+      - run: |
+          python -m pip install --only-binary=:all: Pillow
+      - name: Compare fixed end positions, rotations and moving starts in both themes
+        shell: python
+        run: |
+          import os, pathlib, json, hashlib, subprocess
+          from PIL import Image
+          out = pathlib.Path("evidence").resolve()
+          out.mkdir(exist_ok=True)
+          suffix = "Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe" if os.name=="nt" else "LoomDesktop/LoomDesktop"
+          programs = {s:pathlib.Path("builds",s,suffix).resolve() for s in ("base","head")}
+          def arc(start,end,angle):
+              return ('Path("M30 1A29 29 0 1 1 30 59A29 29 0 1 1 30 1").contentMode("original")'
+                      '.border("#FFFFFFFF", 2).lineCap("round")'
+                      f'.stroke(start: {start:.9f}, end: {end:.9f}).frame(width: 60, height: 60).rotation({angle:.5f})')
+          def layer(paths):
+              return ('Rect().gradient(colors: ["#34C76F", "#3DA1FD"], angle: 90).frame(width: 60, height: 60).mask {\n'
+                      'ZStack(alignment: .topLeading) {\n' + "\n".join(paths) + '\n}.frame(width: 60, height: 60)\n}')
+          def document(time):
+              parts = []
+              for i in range(30):
+                  u = ((time-i*0.025) % 2.5)/2.5
+                  start = 0.0333 * min(1,u/0.45,(1-u)/0.45)
+                  parts.append(arc(start,0.0333,i*12+time*90))
+              upload = arc(0,0.42,time*180)
+              return ('HStack(spacing: 16) {\n' + layer(parts) + '\n' + layer([upload]) +
+                      '\n}.padding(16).background(.background)')
+          results = {}
+          for i,time in enumerate((0,0.125,0.25,0.5,0.875,1.125,1.25,2.375)):
+              doc = out/f"phase-{i}.loom"
+              doc.write_text(document(time), encoding="utf-8")
+              for theme in ("Day","Night"):
+                  key = f"{theme}-{time}"
+                  group = []
+                  for index,side in enumerate(("base","head","head","base")):
+                      shot = out/f"{key}-{side}-{index}.png"
+                      subprocess.run([programs[side],doc,"--size","220x120","--scale","2","--theme",theme,"--shot",shot],timeout=90,check=True)
+                      with Image.open(shot) as img:
+                          assert img.size==(440,240) and img.getcolors(32) is None
+                          group.append(hashlib.sha256(img.convert("RGBA").tobytes()).hexdigest())
+                  print("phase",key,"distinct",len(set(group)),group[0],flush=True)
+                  results[key] = group
+                  (out/"phases.json").write_text(json.dumps(results,indent=2))
+          assert len(results)==16 and all(len(set(v))==1 for v in results.values())
+          assert len({v[0] for v in results.values()})==16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-phases-${{ runner.os }}
           path: evidence/
           retention-days: 7
