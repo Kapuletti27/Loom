@@ -611,7 +611,8 @@ jobs:
           run-id: 51522027639
           name: desktop-541-windows
           path: builds
-      - run: python -m pip install --only-binary=:all: Pillow
+      - run: |
+          python -m pip install --only-binary=:all: Pillow
       - name: Repeated text-only comparison for the 16 sizes in LineHeightTests
         shell: python
         run: |
