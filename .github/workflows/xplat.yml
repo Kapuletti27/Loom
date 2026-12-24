@@ -444,25 +444,73 @@ jobs:
               if m.bits == old.bits:
                   modes.append(m)
           print("Initial display", old.width, old.height, "supported", sorted({(m.width, m.height) for m in modes}), flush=True)
+          import threading
+          stop = threading.Event()
           changed = False
-          try:
-              if old.height < 1440 or old.width < 800:
-                  for m in sorted(modes, key=lambda v: (abs(v.height-1600), v.width)):
-                      if m.height < 1440 or m.width < 800:
+          monitor = None
+          def fit_windows():
+              # Only the two benchmark windows on this isolated GitHub runner.
+              # Request their full client size during warmup. The app independently
+              # rejects any short client before it starts taking measurements.
+              api.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
+              api.FindWindowW.restype = W.HWND
+              recorded = set()
+              while not stop.wait(0.025):
+                  for title in ("chatlist-animated-rows", "stories-collapse"):
+                      handle = api.FindWindowW(None, title)
+                      if not handle or handle in recorded:
                           continue
-                      m.fields = 0x180000
-                      if api.ChangeDisplaySettingsW(C.byref(m), 2) == 0 and api.ChangeDisplaySettingsW(C.byref(m), 4) == 0:
-                          changed = True
+                      window, client = W.RECT(), W.RECT()
+                      h = W.HWND(handle)
+                      if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
+                          continue
+                      if client.right < 400 or not api.IsWindowVisible(h):
+                          continue
+                      want = 1360 + (window.bottom-window.top-client.bottom)
+                      ok = api.SetWindowPos(h, None, 0, 0, window.right-window.left, want, 0x14)
+                      api.GetClientRect(h, C.byref(client))
+                      print("Requested client height", title, ok, client.right, client.bottom, flush=True)
+                      recorded.add(handle)
+          try:
+              targets = [(m, False) for m in modes if m.height >= 1440 and m.width >= 800]
+              targets += [(m, True) for m in modes if m.width >= 1440 and m.height >= 800]
+              targets += [(max(modes, key=lambda m: m.height), False)]
+              for source, rotate in targets:
+                  m = Mode.from_buffer_copy(source)
+                  m.fields = 0x180000
+                  if rotate:
+                      m.width, m.height = m.height, m.width
+                      m.rotation = 1
+                      m.fields |= 0x80
+                  status = api.ChangeDisplaySettingsW(C.byref(m), 2)
+                  print("Display test", m.width, m.height, m.rotation, status, flush=True)
+                  if status == 0 and api.ChangeDisplaySettingsW(C.byref(m), 4) == 0:
+                      changed = True
+                      if mode(-1).height >= 1440 or not rotate:
                           break
               actual = mode(-1)
               print("Arena display", actual.width, actual.height, flush=True)
               (out/"display.json").write_text(json.dumps([actual.width, actual.height]))
               if actual.height < 1440:
-                  raise RuntimeError("No full-height virtual display mode on this runner")
+                  monitor = threading.Thread(target=fit_windows, daemon=True)
+                  monitor.start()
+              for side in pinned:
+                  app = root/side/"Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe"
+                  for scene in ("chatlist-animated-rows", "stories-collapse"):
+                      report = (out/(side+"-"+scene+"-probe.json")).resolve()
+                      subprocess.run([app, "--bench", scene, "--frames", "8", "--json", report],
+                                     cwd=root/side, timeout=150, check=True)
+                      probe = json.loads(report.read_text())
+                      print("Warmup check", side, scene, probe["frames"], probe["painted"], flush=True)
+                      if probe["frames"] != 8 or probe["painted"] != 8:
+                          raise ValueError("Incomplete probe")
               subprocess.run([sys.executable, "-B", "../paths541.py", "duel"], check=True)
           finally:
+              stop.set()
+              if monitor:
+                  monitor.join(2)
               if changed:
-                  old.fields = 0x180000
+                  old.fields = 0x180080
                   print("Display restore result", api.ChangeDisplaySettingsW(C.byref(old), 4))
       - uses: actions/upload-artifact@v4
         if: always()
