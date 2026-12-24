@@ -1,36 +1,129 @@
-name: Windows story ring comparison
+name: Windows desktop paths 541
 on:
   push:
     branches: [experiment/story-ring-541-windows]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8:backslashreplace"
 jobs:
-  compare:
+  validate:
     if: github.repository == 'Kapuletti27/Loom'
-    runs-on: windows-latest
-    timeout-minutes: 270
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 20
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          path: upstream
+          persist-credentials: false
+      - name: Verify patch, benchmark sources and safety
+        working-directory: upstream
+        run: |
+          python3 -B ../paths541.py preflight
+          bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
+          python3 -B -m unittest discover -s tools/arena -p test_arena.py
+  windows:
+    if: github.repository == 'Kapuletti27/Loom'
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 310
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [release, tests, portable]
+    defaults:
+      run:
+        working-directory: upstream
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          path: upstream
+          persist-credentials: false
+      - name: Create isolated worktrees with LF line endings
+        run: python -B ../paths541.py prepare
       - uses: ./.github/actions/setup-ffmpeg
+        if: matrix.lane != 'portable'
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
-      - name: Check tools and image support
+      - name: Record tools
         run: |
           swift --version
           cargo --version
+          python --version
+          Get-PSDrive -PSProvider FileSystem
+      - name: Windows portable Swift tests
+        if: matrix.lane == 'portable'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/run541/head"
+          MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+      - name: Build the Windows host library for both test suites
+        id: host
+        if: matrix.lane == 'tests'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/run541/base/Devkit/gpui"
+          export CARGO_TARGET_DIR="$(cygpath -m "$RUNNER_TEMP/run541/cargo")"
+          export CARGO_PROFILE_RELEASE_LTO=thin
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          cp "$CARGO_TARGET_DIR/release/loom_gpui.dll.lib" "$CARGO_TARGET_DIR/release/loom_gpui.lib"
+      - name: Patched desktop XCTest
+        id: patched
+        if: matrix.lane == 'tests'
+        run: python -B ../paths541.py tests head
+      - name: Original desktop XCTest
+        id: original
+        if: "!cancelled() && steps.host.outcome == 'success'"
+        run: python -B ../paths541.py tests base
+      - name: Full patched desktop suite
+        if: "!cancelled() && steps.patched.outcome == 'success'"
+        run: python -B ../paths541.py full head
+      - name: Full original desktop suite
+        if: "!cancelled() && steps.original.outcome == 'success'"
+        run: python -B ../paths541.py full base
+      - name: Build original Release
+        if: matrix.lane == 'release'
+        run: python -B ../paths541.py build base
+      - name: Build changed Release
+        id: built
+        if: matrix.lane == 'release'
+        run: python -B ../paths541.py build head
+      - name: Preserve both packages
+        if: steps.built.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-541-windows
+          path: |
+            ${{ runner.temp }}/run541/base/Devkit/desktop/dist/LoomDesktop/
+            ${{ runner.temp }}/run541/head/Devkit/desktop/dist/LoomDesktop/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Compare Day and Night pixels
+        if: "!cancelled() && steps.built.outcome == 'success'"
+        run: |
           python -m pip install --only-binary=:all: Pillow
-      - name: Release builds, Swift tests, pixel checks and Arena
-        timeout-minutes: 250
-        run: python -B verify541.py
+          python -B ../paths541.py pictures
+      - name: Arena ABBA on the same runner, five samples per batch
+        if: "!cancelled() && steps.built.outcome == 'success'"
+        timeout-minutes: 110
+        run: python -B ../paths541.py duel
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: story-ring-evidence
+          name: evidence-541-${{ matrix.lane }}
           path: evidence/
-          retention-days: 7
           if-no-files-found: warn
+          retention-days: 7
