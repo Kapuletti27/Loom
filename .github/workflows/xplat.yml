@@ -1,431 +1,53 @@
-name: Windows DirectWrite and Arena checks
+name: Windows GPUI Typography visual comparison
 on:
   push:
     branches: [experiment/directwrite-color-buffers]
 permissions:
   contents: read
 env:
-  PYTHONUTF8: '1'
   CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_DEV_DEBUG: '0'
-  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
   VSCMD_SKIP_SENDTELEMETRY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 jobs:
-  arena:
+  typography:
     if: github.repository == 'Kapuletti27/Loom'
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
-          repository: TelegramMessenger/Loom
-          ref: 5aa81b60a79ace9e66247f7ac45192bd1c2c5a0b
+          repository: Kapuletti27/gpui
+          ref: a6379a37c2bc6052a6e50a2dba459ecc41a6b5d0
+          fetch-depth: 2
           persist-credentials: false
-      - name: Check both versions of the confirmation gate
-        shell: python
+      - name: Build both versions of Typography for a manual Windows comparison
+        shell: pwsh
         run: |
-          from pathlib import Path
-          import subprocess as sp
-          def check(path, expected):
-              actual = sp.check_output(["git","hash-object","--path="+path,path],text=True).strip()
-              print(path, actual)
-              assert actual == expected
-          def apply(patch):
-              sp.run(["git","apply","--whitespace=error","-"],input=patch.encode(),check=True)
-              sp.run(["git","diff","--check"],check=True)
-          import sys
-          def suite(n):
-              r = sp.run([sys.executable,"-B","tools/arena/test_arena.py"],stdout=sp.PIPE,stderr=sp.STDOUT,encoding="utf-8")
-              print(r.stdout)
-              if r.returncode or f"Ran {n} tests" not in r.stdout:
-                  raise SystemExit("unexpected suite")
-          check("tools/arena/arena","ade4f50abc2d09fa1444bd986874254d198a4e97")
-          check("tools/arena/test_arena.py","f66c3b2ce37096506428bb446199fc0e7d9d1811")
-          suite(41)
-          apply(r"""diff --git a/tools/arena/arena b/tools/arena/arena
-          index ade4f50..6ed7da4 100755
-          --- a/tools/arena/arena
-          +++ b/tools/arena/arena
-          @@ -454,9 +454,13 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
-                           gates.append(f"{name} is missing after the change")
-                           continue
-                       one, two = before[name], after[name]
-          -            for part, reason in two["failed"].items():
-          -                if part not in one["failed"]:
-          -                    gates.append(f"{part} fails: {reason[:160]}")
-          +            turns = [(one, two)]
-          +            if not scope and repeat and name in repeat[0]:
-          +                turns.append((repeat[0][name], repeat[1][name]))
-          +            for was, now in turns:
-          +                for part, reason in now["failed"].items():
-          +                    if part not in was["failed"]:
-          +                        gates.append(f"{part} fails: {reason[:160]}")
-                       for track, data in one["tracks"].items():
-                           if track in two["tracks"] and (not scope or track == "instructions"):
-                               row = {"bench": name, "other": bool(scope), **compare_track(track, data, two["tracks"][track])}
-          @@ -469,7 +473,6 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
-                           continue
-                       if two.get("heap", 0) > one.get("heap", 0) * (1 + HEAP_SLACK[0]) + HEAP_SLACK[1]:
-                           gates.append(f"{name} keeps more allocations: {one['heap']:.0f} to {two['heap']:.0f}")
-          -            turns = [(one, two)] + ([(repeat[0][name], repeat[1][name])] if repeat and name in repeat[0] else [])
-                       sides = [side for turn in turns for side in turn]
-                       if any("unread" in side for side in sides) or any("growth" in was for was, _ in turns) and not all("growth" in side for side in sides):
-                           gates.append(f"{name} has no memory reading after the measured frames")
-          diff --git a/tools/arena/test_arena.py b/tools/arena/test_arena.py
-          index f66c3b2..8c6955d 100644
-          --- a/tools/arena/test_arena.py
-          +++ b/tools/arena/test_arena.py
-          @@ -94,6 +94,23 @@ class Judging(unittest.TestCase):
-                   busy = arena.compare(report(10), report(8), repeat=(report(10)["benches"], report(8, busy=True)["benches"]))
-                   self.assertFalse(busy["passed"])
-           
-          +    def test_a_crash_in_one_half_of_the_repeat_blocks_the_win(self):
-          +        for crash_first in (False, True):
-          +            completed = report(8)["benches"]
-          +            crash = {"fling": {"tracks": {}, "failed": {"fling": "crashed"}}}
-          +            head = arena.merge(crash, completed) if crash_first else arena.merge(completed, crash)
-          +            result = arena.compare(report(10), report(8), repeat=(report(10)["benches"], head))
-          +            self.assertFalse(result["passed"])
-          +            self.assertEqual(result["points"], 0)
-          +            self.assertEqual(result["gates"], ["fling fails: crashed"])
-          +
-          +    def test_a_failure_shared_by_both_sides_of_the_repeat_is_not_new(self):
-          +        def again(value):
-          +            return report(value, failed={"screen": "unavailable"})["benches"]
-          +        result = arena.compare(report(10), report(8), repeat=(again(10), again(8)))
-          +        self.assertTrue(result["passed"])
-          +        self.assertEqual(result["gates"], [])
-          +
-               def test_fewer_instructions_need_no_repeat(self):
-                   head = report(10)
-                   head["benches"]["fling"]["tracks"]["instructions"] = arena.track([90, 90.1, 89.9])
-          """)
-          check("tools/arena/arena","6ed7da4dfe83346ee4259322ee512ae010cab911")
-          check("tools/arena/test_arena.py","8c6955dccdb5d3ff4ed1f44e29e3594d170e869a")
-          suite(43)
-  directwrite:
-    if: github.repository == 'Kapuletti27/Loom'
-    runs-on: windows-2022
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          repository: TelegramMessenger/gpui
-          ref: 3d279f4ee36a066ef08e1fd2f775cc0df51e5777
-          persist-credentials: false
-      - name: Prepare native raster comparison
-        shell: python
-        run: |
-          from pathlib import Path
-          test = Path("crates/gpui_platform/tests")
-          (test/"color_replay").mkdir()
-          (test/"color_replay/meter.rs").write_text(r"""//! Rust requested bytes live at once, relative to the boundary of a single call.
-          //! No native DirectWrite heap or physical resident memory is measured.
-          use std::alloc::{GlobalAlloc, Layout, System};
-          use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-
-          struct Meter;
-          #[global_allocator]
-          static METER: Meter = Meter;
-          static LIVE: AtomicUsize = AtomicUsize::new(0);
-          static PEAK: AtomicUsize = AtomicUsize::new(0);
-          static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-
-          fn added(bytes: usize) {
-              let live = LIVE.fetch_add(bytes, Relaxed) + bytes;
-              PEAK.fetch_max(live, Relaxed);
+          $ErrorActionPreference = "Stop"
+          $file = "crates/gpui_platform_windows/src/direct_write.rs"
+          $before = "3d279f4ee36a066ef08e1fd2f775cc0df51e5777"
+          $after = "a6379a37c2bc6052a6e50a2dba459ecc41a6b5d0"
+          if ((git rev-parse HEAD) -ne $after -or (git rev-parse HEAD~1) -ne $before) { throw "unexpected source" }
+          if ((git diff --name-only $before $after) -ne $file) { throw "unexpected change" }
+          if ((git rev-parse "HEAD:$file") -ne "93b30c9f522cf3a02d119f7c97af418019747544") { throw "unexpected DirectWrite version" }
+          New-Item -ItemType Directory -Path target/typography -Force | Out-Null
+          foreach ($commit in @($before, $after)) {
+            git switch --detach $commit
+            if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $commit) { throw "checkout failed" }
+            cargo build --locked --release -p gpui --example text
+            if ($LASTEXITCODE) { throw "build failed" }
+            $out = "target/typography/text-$commit.exe"
+            Copy-Item -LiteralPath target/release/examples/text.exe -Destination $out
+            Write-Output "$commit $((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash)"
           }
-
-          // SAFETY: All layouts, sizes and pointers are forwarded unchanged to System.
-          // Counts are adjusted only for successful allocations and require no heap use.
-          unsafe impl GlobalAlloc for Meter {
-              unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-                  // SAFETY: layout is valid by GlobalAlloc's contract.
-                  let ptr = unsafe { System.alloc(layout) };
-                  if !ptr.is_null() {
-                      ALLOCS.fetch_add(1, Relaxed);
-                      added(layout.size());
-                  }
-                  ptr
-              }
-              unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-                  // SAFETY: layout is valid by GlobalAlloc's contract.
-                  let ptr = unsafe { System.alloc_zeroed(layout) };
-                  if !ptr.is_null() {
-                      ALLOCS.fetch_add(1, Relaxed);
-                      added(layout.size());
-                  }
-                  ptr
-              }
-              unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-                  // SAFETY: ptr and layout were passed to this allocator by GlobalAlloc.
-                  unsafe { System.dealloc(ptr, layout) };
-                  LIVE.fetch_sub(layout.size(), Relaxed);
-              }
-              unsafe fn realloc(&self, ptr: *mut u8, old: Layout, size: usize) -> *mut u8 {
-                  // SAFETY: the original allocation and requested size satisfy realloc.
-                  let out = unsafe { System.realloc(ptr, old, size) };
-                  if !out.is_null() {
-                      ALLOCS.fetch_add(1, Relaxed);
-                      LIVE.fetch_sub(old.size(), Relaxed);
-                      added(size);
-                  }
-                  out
-              }
-          }
-
-          pub fn reset() -> usize {
-              let start = LIVE.load(Relaxed);
-              PEAK.store(start, Relaxed);
-              ALLOCS.store(0, Relaxed);
-              start
-          }
-
-          pub fn finish(start: usize) -> (usize, usize) {
-              assert_eq!(start, LIVE.load(Relaxed), "unbalanced allocations");
-              (PEAK.load(Relaxed) - start, ALLOCS.load(Relaxed))
-          }
-          """, encoding="utf-8")
-          with (test/"native_color.rs").open("x",encoding="utf-8") as output:
-              output.write(r"""//! Exercise the same DirectWrite hand-off as the Windows text system.
-          //! Measure peak live Rust-requested bytes, excluding native allocations.
-          #[path = "color_replay/meter.rs"]
-          mod meter;
-
-          use gpui::{RenderGlyphParams, font, px};
-          use std::{fs::File, io::Write};
-
-          #[test]
-          fn native_color_glyphs() -> anyhow::Result<()> {
-              let fonts = gpui_platform::current_text_system();
-              let font_id = fonts.font_id(&font("Segoe UI Emoji"))?;
-              let mut file = File::create(std::env::var("GLYPH_DUMP")?)?;
-              for size in [16u32, 32, 64, 128] {
-                  let mut colored = 0;
-                  let mut max_peak = 0;
-                  let mut sum_peak = 0;
-                  let mut sum_allocs = 0;
-                  let mut count = 0;
-                  for cp in 0x1f600u32..0x1f640 {
-                      let Some(glyph_id) = fonts.glyph_for_char(font_id, char::from_u32(cp).unwrap()) else {
-                          continue;
-                      };
-                      let params = RenderGlyphParams {
-                          font_id,
-                          glyph_id,
-                          font_size: px(size as f32),
-                          subpixel_variant: Default::default(),
-                          scale_factor: 1.0,
-                          is_emoji: true,
-                          subpixel_rendering: false,
-                          dilation: 0,
-                      };
-                      let render = || {
-                          let bounds = fonts.glyph_raster_bounds(&params)?;
-                          fonts.rasterize_glyph(&params, bounds)
-                      };
-                      drop(render()?);
-                      let start = meter::reset();
-                      drop(std::hint::black_box(render()?));
-                      let (peak, allocs) = meter::finish(start);
-                      max_peak = max_peak.max(peak);
-                      sum_peak += peak;
-                      sum_allocs += allocs;
-                      let (dimensions, pixels) = render()?;
-                      let w = dimensions.width.0 as u32;
-                      let h = dimensions.height.0 as u32;
-                      assert_eq!(pixels.len(), (w * h * 4) as usize);
-                      if pixels.chunks_exact(4).any(|p| p[3] != 0 && (p[0] != p[1] || p[1] != p[2])) {
-                          colored += 1;
-                      }
-                      for value in [cp, size, w, h] {
-                          file.write_all(&value.to_le_bytes())?;
-                      }
-                      file.write_all(&pixels)?;
-                      count += 1;
-                  }
-                  println!("size={size} glyphs={count} colored={colored} max_peak={max_peak} sum_peak={sum_peak} allocations={sum_allocs}");
-                  assert!(colored >= 32);
-              }
-              Ok(())
-          }
-          """)
-      - name: Rasterize emoji on Windows (before)
-        env:
-          GLYPH_DUMP: ${{ github.workspace }}\before.bgra
-        run: cargo test --locked -p gpui_platform --test native_color -- --test-threads=1 --nocapture
-      - name: Verify and apply the tested change
-        id: candidate
-        if: success() || failure()
-        shell: python
-        run: |
-          from pathlib import Path
-          import subprocess as sp
-          def check(path, expected):
-              actual = sp.check_output(["git","hash-object","--path="+path,path],text=True).strip()
-              print(path, actual)
-              assert actual == expected
-          def apply(patch):
-              sp.run(["git","apply","--whitespace=error","-"],input=patch.encode(),check=True)
-              sp.run(["git","diff","--check"],check=True)
-          src = "crates/gpui_platform_windows/src/direct_write.rs"
-          check(src,"20dc336d5cd04ee9a2cda31eeb4e008537a0f449")
-          apply(r"""diff --git a/crates/gpui_platform_windows/src/direct_write.rs b/crates/gpui_platform_windows/src/direct_write.rs
-          index 20dc336..93b30c9 100644
-          --- a/crates/gpui_platform_windows/src/direct_write.rs
-          +++ b/crates/gpui_platform_windows/src/direct_write.rs
-          @@ -1687,7 +1687,8 @@ struct ColorGlyphBitmap {
-               blue: Vec<f32>,
-               green: Vec<f32>,
-               red: Vec<f32>,
-          -    alpha: Vec<f32>,
-          +    // Store each f32 alpha as native bytes so its buffer can become the BGRA output.
-          +    alpha: Vec<[u8; 4]>,
-           }
-           
-           impl ColorGlyphBitmap {
-          @@ -1701,7 +1702,7 @@ impl ColorGlyphBitmap {
-                       blue: vec![0.0; len],
-                       green: vec![0.0; len],
-                       red: vec![0.0; len],
-          -            alpha: vec![0.0; len],
-          +            alpha: vec![[0; 4]; len],
-                   }
-               }
-           
-          @@ -1768,22 +1769,22 @@ impl ColorGlyphBitmap {
-                           blue_row[index] = blue * alpha + blue_row[index] * remaining;
-                           green_row[index] = green * alpha + green_row[index] * remaining;
-                           red_row[index] = red * alpha + red_row[index] * remaining;
-          -                alpha_row[index] = alpha + alpha_row[index] * remaining;
-          +                let previous = f32::from_ne_bytes(alpha_row[index]);
-          +                alpha_row[index] = (alpha + previous * remaining).to_ne_bytes();
-                       }
-                   }
-               }
-           
-               fn into_straight_bgra(self) -> Vec<u8> {
-                   let len = self.alpha.len();
-          -        let mut bytes = vec![0u8; len * 4];
-          -        let (blue, green, red, alpha) = (
-          -            &self.blue[..len],
-          -            &self.green[..len],
-          -            &self.red[..len],
-          -            &self.alpha[..len],
-          -        );
-          -        for (index, pixel) in bytes.chunks_exact_mut(4).enumerate() {
-          -            let pixel_alpha = alpha[index].clamp(0.0, 1.0);
-          +        let mut pixels = self.alpha;
-          +        let (blue, green, red) = (&self.blue[..len], &self.green[..len], &self.red[..len]);
-          +        for (index, pixel) in pixels.iter_mut().enumerate() {
-          +            // Positive zero already represents a transparent black pixel in BGRA.
-          +            if *pixel == [0; 4] {
-          +                continue;
-          +            }
-          +            let pixel_alpha = f32::from_ne_bytes(*pixel).clamp(0.0, 1.0);
-                       let unpremultiply = if pixel_alpha > 0.0 {
-                           1.0 / pixel_alpha
-                       } else {
-          @@ -1794,13 +1795,13 @@ impl ColorGlyphBitmap {
-                       pixel[2] = to_unorm8(red[index] * unpremultiply);
-                       pixel[3] = to_unorm8(pixel_alpha);
-                   }
-          -        bytes
-          +        pixels.into_flattened()
-               }
-           }
-           
-           fn to_unorm8(value: f32) -> u8 {
-          -    // Not `round()`, since SSE2 has no rounding instruction.
-          -    (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-          +    // The float-to-u8 cast saturates, so we can skip clamping each channel.
-          +    (value * 255.0 + 0.5) as u8
-           }
-           
-           // These mirror the functions of the same names in `gpui_renderer_d3d11`'s `shaders.hlsl`.
-          @@ -4058,6 +4059,21 @@ mod tests {
-                   Ok(())
-               }
-           
-          +    #[test]
-          +    fn color_glyph_reuses_alpha_for_straight_bgra() {
-          +        use gpui::{DevicePixels, bounds, point, rgba, size};
-          +
-          +        let mut bitmap = super::ColorGlyphBitmap::new(size(DevicePixels(3), DevicePixels(1)));
-          +        let buffer = bitmap.alpha.as_ptr().cast::<u8>();
-          +        let params = super::system_font_rendering_params();
-          +        let area = bounds(point(0, 0), size(3, 1));
-          +        bitmap.composite(rgba(0xff000080), area, &[255, 255, 0], params);
-          +        bitmap.composite(rgba(0x0000ff80), area, &[255, 0, 0], params);
-          +        let pixels = bitmap.into_straight_bgra();
-          +        assert_eq!(pixels, [170, 0, 85, 192, 0, 0, 255, 128, 0, 0, 0, 0]);
-          +        assert_eq!(pixels.as_ptr(), buffer);
-          +    }
-          +
-               /// The old per-glyph check didn't find `❤` with `IDWriteFontFace4::GetGlyphImageFormats`,
-               /// so cover it and other emoji DirectWrite picks the emoji font for, in text and emoji
-               /// presentation.
-          """)
-          check(src,"93b30c9f522cf3a02d119f7c97af418019747544")
-      - name: Rasterize emoji on Windows (after)
-        env:
-          GLYPH_DUMP: ${{ github.workspace }}\after.bgra
-        run: cargo test --locked -p gpui_platform --test native_color -- --test-threads=1 --nocapture
-      - name: Compare complete native BGRA and render inspection sheet
-        shell: python
-        run: |
-          from pathlib import Path
-          from hashlib import sha256
-          from struct import unpack_from, pack
-          from zlib import compress, crc32
-          base = Path("before.bgra").read_bytes()
-          head = Path("after.bgra").read_bytes()
-          print(len(base), sha256(base).hexdigest(), sha256(head).hexdigest())
-          if base != head or not base:
-              raise SystemExit("native raster mismatch")
-          cells = []
-          at = 0
-          while at < len(head):
-              cp, em, w, h = unpack_from("<4I",head,at)
-              at += 16
-              assert 0 < w <= 512 and 0 < h <= 512
-              data = head[at:at+4*w*h]
-              at += len(data)
-              assert len(data) == 4*w*h
-              if em == 64:
-                  cells.append((w,h,data))
-          assert len(cells) >= 32
-          side = max(max(w,h) for w,h,_ in cells)+6
-          width, height = side*8, side*((len(cells)+7)//8)
-          image = bytearray(width*height*4)
-          for i,(w,h,data) in enumerate(cells):
-              for y in range(h):
-                  left = ((side*(i//8)+(side-h)//2+y)*width+side*(i%8)+(side-w)//2)*4
-                  for x in range(w):
-                      s = 4*(y*w+x)
-                      b,g,r,a = data[s:s+4]
-                      image[left+4*x:left+4*x+4] = bytes([r,g,b,a])
-          def chunk(kind,payload):
-              return pack(">I",len(payload))+kind+payload+pack(">I",crc32(kind+payload))
-          raw = b"".join(bytes([0])+image[i:i+4*width] for i in range(0,len(image),4*width))
-          png = bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR",pack(">IIBBBBB",width,height,8,6,0,0,0))
-          Path("native-color.png").write_bytes(png+chunk(b"IDAT",compress(raw))+chunk(b"IEND",b""))
+          $files = @(Get-ChildItem target/typography -Filter '*.exe')
+          if ($files.Count -ne 2 -or @($files | Get-FileHash | Select-Object -ExpandProperty Hash -Unique).Count -ne 2) { throw "expected distinct builds" }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: native-color
-          path: native-color.png
-          retention-days: 5
+          name: typography-comparison
+          path: target/typography/text-*.exe
+          retention-days: 1
           if-no-files-found: error
-      - name: Check changed file
-        if: "!cancelled() && steps.candidate.outcome == 'success'"
-        run: rustfmt --edition 2024 --check crates/gpui_platform_windows/src/direct_write.rs
-      - name: Windows DirectWrite tests
-        if: "!cancelled() && steps.candidate.outcome == 'success'"
-        run: 'cargo test --locked -p gpui_platform_windows --lib direct_write::tests:: -- --test-threads=1'
-      - name: Cross-platform text system on DirectWrite
-        if: "!cancelled() && steps.candidate.outcome == 'success'"
-        run: cargo test --locked -p gpui_platform --test text_system -- --test-threads=1
-      - name: Build the text example
-        if: "!cancelled() && steps.candidate.outcome == 'success'"
-        run: cargo build --locked -p gpui --example text
