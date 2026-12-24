@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [release, tests, portable]
+        lane: ${{ fromJSON(contains(github.event.head_commit.message, '[release only]') && '["release"]' || contains(github.event.head_commit.message, '[tests only]') && '["tests"]' || '["release","tests","portable"]') }}
     defaults:
       run:
         working-directory: upstream
