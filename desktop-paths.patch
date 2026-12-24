@@ -1,0 +1,181 @@
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Images.swift b/Devkit/desktop/Sources/LoomDesktop/Images.swift
+index ffc4d105b673cd6dd7f00ac7448df6e28797e79c..c5d30ae428d0f2f4f7c21e53e5a5fdf41a6a4e2d 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Images.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Images.swift
+@@ -44,7 +44,19 @@ final class Images {
+     private let media: [String: String]
+     private var arts: [String: Art?] = [:]
+     private(set) var handles: [String: UInt32] = [:]
+-    private var paths: [String: LoomVector?] = [:]
++    private struct CompiledPath {
++        let vector: LoomVector
++        let outline: (node: VectorNode, box: CGRect)?
++
++        init(_ vector: LoomVector) {
++            self.vector = vector
++            outline = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }).flatMap { node in
++                vector.content.box(node).map { (node, $0) }
++            }
++        }
++    }
++
++    private var paths: [String: CompiledPath?] = [:]
+     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
+     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
+     private var registryObserver: NSObjectProtocol?
+@@ -222,11 +234,22 @@ final class Images {
+         return try? LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\"><path d=\"\(clean)\"/></svg>").vector
+     }
+ 
+-    func path(_ data: String) -> LoomVector? {
++    private func compiledPath(_ data: String) -> CompiledPath? {
+         if let known = paths[data] { return known }
+-        let made = Self.compilePath(data)
++        let made = Self.compilePath(data).map(CompiledPath.init)
+         if paths.count > 512 { paths.removeAll() }
+         paths[data] = .some(made)
+         return made
+     }
++
++    func path(_ data: String) -> LoomVector? { compiledPath(data)?.vector }
++
++    func pathOutline(_ data: String, mask: PathFrame? = nil) -> (VectorContent, VectorNode, CGRect)? {
++        if let mask {
++            guard let box = mask.content.box(mask.node) else { return nil }
++            return (mask.content, mask.node, box)
++        }
++        guard let path = compiledPath(data), let outline = path.outline else { return nil }
++        return (path.vector.content, outline.node, outline.box)
++    }
+ }
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Masks.swift b/Devkit/desktop/Sources/LoomDesktop/Masks.swift
+index ac1c53af205806b3f12fd452f0ed5def8175bf62..56c6d9fb493c721902f72d158c3391330a9657a9 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Masks.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Masks.swift
+@@ -64,7 +64,7 @@ extension Painter {
+         }
+         let fields = value.fields
+         if let fields, let data = fields["path"]?.asString {
+-            guard let content = frame?.path?.content ?? images.path(data)?.content, let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = content.box(node) else {
++            guard let (content, node, box) = images.pathOutline(data, mask: frame?.path) else {
+                 return .shape(CGRect(origin: bounds.origin, size: .zero), radius: 0)
+             }
+             return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+index 1331d7cdc0110ed717807f2570c26bfee06a8148..c31b82eef653cd0285b36852444d674d0f5db79b 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+@@ -1191,10 +1191,10 @@ final class Painter {
+ 
+     func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame? = nil) -> (VectorContent, VectorNode, Canvas)? {
+         let s = e.style
+-        guard let vector = images.path(s.pathData), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else { return nil }
++        guard let (content, node, box) = images.pathOutline(s.pathData) else { return nil }
+         var inner = c
+         if s.contentMode != "original" { inner.t = PathFrame.fit(box, in: bounds.size).then(c.t) }
+-        return (frame?.content ?? vector.content, frame?.node ?? node, inner)
++        return (frame?.content ?? content, frame?.node ?? node, inner)
+     }
+ 
+     private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
+diff --git a/Devkit/desktop/Sources/LoomDesktop/Stroke.swift b/Devkit/desktop/Sources/LoomDesktop/Stroke.swift
+index 4621b7987e29bdb3b9cce1f93583053ed0e64e8b..0ba26bcd7079b1235ffdf337d93179e47d9913c2 100644
+--- a/Devkit/desktop/Sources/LoomDesktop/Stroke.swift
++++ b/Devkit/desktop/Sources/LoomDesktop/Stroke.swift
+@@ -112,6 +112,7 @@ private final class StrokeOutline {
+     let edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)]
+     let length: Double
+     private var halves: [StrokeHalves]
++    private var lastEnd: (index: Int, distance: Double, parameter: Double)?
+ 
+     init(_ content: VectorContent, _ node: VectorNode) {
+         var edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)] = []
+@@ -156,6 +157,13 @@ private final class StrokeOutline {
+         guard edge.controls != nil else { return distance / length }
+         return edge.parameter(distance, &halves[index])
+     }
++
++    func endParameter(_ index: Int, at distance: Double) -> Double {
++        if let lastEnd, lastEnd.index == index, lastEnd.distance == distance { return lastEnd.parameter }
++        let value = parameter(index, at: distance)
++        lastEnd = (index, distance, value)
++        return value
++    }
+ }
+ 
+ final class StrokeOutlines {
+@@ -206,7 +214,7 @@ extension VectorContent {
+         func draw(_ index: Int, offset: Double, lower: Double, upper: Double, move: Bool) {
+             let (edge, length, _, _) = outline.edges[index]
+             let t0 = lower > offset ? outline.parameter(index, at: lower - offset) : 0
+-            let t1 = upper < offset + length ? outline.parameter(index, at: upper - offset) : 1
++            let t1 = upper < offset + length ? outline.endParameter(index, at: upper - offset) : 1
+             var part = t1 < 1 ? edge.split(t1).0 : edge
+             if t0 > 0 { part = part.split(t0 / t1).1 }
+             if move {
+diff --git a/Devkit/desktop/Tests/LoomDesktopTests/PaintTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/PaintTests.swift
+index e6150d2525246e4a8b8cd666e08ec5ca2766be9b..8466cf43b4e012f619ddaad7e363d41ac8996371 100644
+--- a/Devkit/desktop/Tests/LoomDesktopTests/PaintTests.swift
++++ b/Devkit/desktop/Tests/LoomDesktopTests/PaintTests.swift
+@@ -199,6 +199,36 @@ final class PaintTests: XCTestCase {
+         return (runtime, try XCTUnwrap(found), type, Painter(type: type, images: type.images, document: runtime.document))
+     }
+ 
++    func testPathOutlineFitsSourceBoundsWhileDrawingTheAnimatedPath() throws {
++        let (_, element, _, painter) = try label(#"ZStack { Path("M0 0 H80 V40 Z").contentMode("fit").id("label") }"#)
++        let frame = try XCTUnwrap(PathFrame("M0 0 H40 V40 Z"))
++        let bounds = CGRect(x: 0, y: 0, width: 160, height: 160)
++        let (source, _, first) = try XCTUnwrap(painter.outline(element, Canvas(), bounds))
++        let (animated, _, next) = try XCTUnwrap(painter.outline(element, Canvas(), bounds, frame: frame))
++        XCTAssertNotEqual(source.points, animated.points)
++        XCTAssertEqual(animated.points, frame.content.points)
++        XCTAssertEqual(first.t.a, 2)
++        XCTAssertEqual(next.t.a, first.t.a)
++        let (again, _, resized) = try XCTUnwrap(painter.outline(element, Canvas(), CGRect(x: 0, y: 0, width: 80, height: 80)))
++        XCTAssertEqual(again.points, source.points)
++        XCTAssertEqual(resized.t.a, 1)
++    }
++
++    func testMaskUsesAnimatedBoundsWithoutChangingTheCachedPath() throws {
++        let (_, element, _, painter) = try label(#"ZStack { Rect().mask(path: "M0 0 H80 V40 Z", stroke: 2).id("label") }"#)
++        let frame = PathMaskFrame(path: try XCTUnwrap(PathFrame("M10 5 H50 V20 Z")), width: 4, trim: StrokeTrim(start: 0, end: 0.5))
++        func check(_ sample: PathMaskFrame?, _ expected: CGRect, _ width: Double) throws {
++            let mask = try XCTUnwrap(painter.mask(element, CGRect(origin: .zero, size: size), sample))
++            guard case let .path(_, _, box, strokes, _) = mask else { return XCTFail("Expected a path mask") }
++            XCTAssertEqual(box, expected)
++            XCTAssertEqual(strokes.first?.width, width)
++        }
++        let original = CGRect(x: 0, y: 0, width: 80, height: 40)
++        try check(nil, original, 2)
++        try check(frame, CGRect(x: 10, y: 5, width: 40, height: 15), 4)
++        try check(nil, original, 2)
++    }
++
+     func testARevealedSpoilerIsNotKept() throws {
+         let (_, label, type, painter) = try label("VStack { Text(spans: [[\"text\": \"open \"], [\"text\": \"secret\", \"spoiler\": true]]).id(\"label\") }")
+         func shown() -> [Double] { painter.look(label).text(label, type, width: 100).content.marks.map(\.shown) }
+diff --git a/Devkit/desktop/Tests/LoomDesktopTests/StrokeOutlineTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/StrokeOutlineTests.swift
+index adc3b44817fe0cc5084bb28b17e47f8a6d6e6f41..22a35e842ae2a462f601f3b120b2006586cc3d73 100644
+--- a/Devkit/desktop/Tests/LoomDesktopTests/StrokeOutlineTests.swift
++++ b/Devkit/desktop/Tests/LoomDesktopTests/StrokeOutlineTests.swift
+@@ -65,6 +65,20 @@ final class StrokeOutlineTests: XCTestCase {
+         }
+     }
+ 
++    func testMovingStartReusesOnlyTheMatchingTrimEnd() throws {
++        let content = try XCTUnwrap(Images.compilePath("M0 0C0 0 0 0 64 0C128 0 128 0 128 0")?.content)
++        let node = try XCTUnwrap(content.nodes.first { $0.verbCount > 0 })
++        let known = StrokeOutlines()
++        for end in [0.25, 0.75, 0.625, 0.25, 0.5, 0.75] {
++            for step in 0...30 {
++                let trim = StrokeTrim(start: end * Double(step) / 31, end: end)
++                let fresh = commands(content, node, trim, nil, StrokeOutlines())
++                XCTAssertEqual(commands(content, node, trim, nil, known), fresh)
++            }
++        }
++        XCTAssertEqual(known.count, 1)
++    }
++
+     func testSimilarPathsKeepTheirOwnOutlines() throws {
+         let known = StrokeOutlines(), half = StrokeTrim(start: 0, end: 0.5)
+         let paths = ["M0 0L60 0L60 60L0 60", "M0 0C60 0 60 60 0 60", "M0 0C60 0 60 60 0 61", "M0 1C60 0 60 60 0 60"]

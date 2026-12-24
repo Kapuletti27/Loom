@@ -1,4 +1,5 @@
-"""Compare a pinned Windows release with the same sources plus story-ring.patch."""
+"""Compare one pinned Windows release with its matching story-ring change."""
+import argparse
 import hashlib
 import json
 import math
@@ -9,18 +10,34 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 BASE = "4a8888988ff66bd3ca4a4fcd712f42c84d1cb8e6"
+FLAT_BASE = "b760c7b38441ba4652ed603e7a03bd7e643774ec"
+FLAT_INPUTS = {
+    "Devkit/desktop/Sources/LoomDesktop/Painter.swift": "2c49474e3ebd6b36bc169112224dc14dda8786c3",
+    "Devkit/desktop/Sources/LoomDesktop/StoryRing.swift": "4ae4715e2b590b9b477d88c95b08fced0ef909b0",
+    "Devkit/desktop/Sources/LoomDesktop/Vector.swift": "42c1ce7a2f26c01fb9143d3b79964f3432984f52",
+    "Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift": "c6e6867adedf8aee35ec1577464c86cc8689baf1",
+    "tools/arena/arena": "ade4f50abc2d09fa1444bd986874254d198a4e97",
+    "tools/arena/records.json": "53ad89afcd3f17a9ab7d5605b6b06978ba72a513",
+}
 BENCHES = ("chatlist-animated-rows", "stories-collapse")
 TRACKS = ("cycles", "memory", "settled-memory", "time")
 RUNS = 5
 CHANGED = {"Sources/LoomDesktop/"+x+".swift" for x in ("Painter","StoryRing","Vector")}
 CHANGED.add("Tests/LoomDesktopTests/StoryRingPaintTests.swift")
 APP = Path("Devkit/desktop/dist/LoomDesktop")
+
+def emit(*parts):
+    # A redirected Windows console can use cp1252 even when Swift logs are UTF-8.
+    # Only escape the console preview. Never alter the saved log or the result.
+    message = " ".join(map(str, parts))
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(message.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
 def run(*args, cwd, env=None, capture=False, timeout=3000, log_path=None):
-    print("+", *args, flush=True)
+    emit("+", *args)
     if log_path is not None:
         # Write as the compiler runs, so even an interrupted build leaves evidence.
         with log_path.open("wb") as stream:
@@ -31,19 +48,67 @@ def run(*args, cwd, env=None, capture=False, timeout=3000, log_path=None):
                 stream.write(f"\n{error}\n".encode("utf-8"))
                 raise
         log = log_path.read_text(encoding="utf-8", errors="replace")
-        print(log[-2500:], flush=True)
+        emit(log[-2500:])
         out.check_returncode()
         return log
     out = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE if capture else None,
                          stderr=subprocess.STDOUT if capture else None, timeout=timeout)
     log = (out.stdout or b"").decode("utf-8", errors="replace").strip()
     if out.returncode and capture:
-        print(log, flush=True)
+        emit(log)
     out.check_returncode()
     return log
 
 def git(root, *args):
     return run("git", *args, cwd=root, capture=True)
+
+def check_flat_inputs(root):
+    for name, expected in FLAT_INPUTS.items():
+        data = (root / name).read_bytes().replace(b"\r\n", b"\n")
+        blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        if blob != expected:
+            raise RuntimeError(f"Unexpected source or Arena version: {name}")
+
+def local_patch(source, directory):
+    target = directory / source.name
+    with target.open("xb") as stream:
+        stream.write(source.read_bytes().replace(b"\r\n", b"\n"))
+    return target
+
+def apply_change(tree, patch):
+    git(tree, "apply", "--check", str(patch))
+    git(tree, "apply", str(patch))
+    git(tree, "diff", "--check")
+    if set(git(tree, "diff", "--name-only").splitlines()) != {"Devkit/desktop/"+x for x in CHANGED}:
+        raise RuntimeError("Unexpected files changed")
+    if git(tree, "ls-files", "--others", "--exclude-standard"):
+        raise RuntimeError("Unexpected new files")
+
+def preflight(root):
+    """Exercise the flat patch in a disposable copy, without compiling or altering the input."""
+    check_flat_inputs(root)
+    with tempfile.TemporaryDirectory(prefix="ring-check-") as folder:
+        patch = local_patch(HERE / "story-ring-flat.patch", Path(folder))
+        tree = Path(folder) / "snapshot"
+        for name in FLAT_INPUTS:
+            (tree/name).parent.mkdir(parents=True, exist_ok=True)
+            (tree/name).write_bytes((root/name).read_bytes().replace(b"\r\n", b"\n"))
+        git(tree, "init", "-q")
+        git(tree, "config", "core.autocrlf", "false")
+        git(tree, "add", "--", "Devkit", "tools")
+        tests = tree / "Devkit/desktop/Tests/LoomDesktopTests/StoryRingPaintTests.swift"
+        def cases():
+            return set(re.findall(r"func (test\w+)\(", tests.read_text(encoding="utf-8")))
+        before = cases()
+        apply_change(tree, patch)
+        after = cases()
+        if len(before) != 5 or len(after) != 10 or not before < after:
+            raise RuntimeError("Unexpected StoryRingPaintTests coverage")
+        git(tree, "apply", "--reverse", str(patch))
+        check_flat_inputs(tree)
+        git(tree, "diff", "--exit-code")
+        apply_change(tree, patch)
+        print("Patch applies twice and reverses cleanly. 5 / 10 test definitions, no Swift execution.")
 
 def swift_tests(desktop, env, log_path):
     # Swift 6.2.3 asserts in IRGenDebugInfo on Windows with -enable-testing.
@@ -58,11 +123,12 @@ def swift_tests(desktop, env, log_path):
     if not expected or expected - passed:
         raise RuntimeError(f"Swift test cases not confirmed: {sorted(expected - passed)}")
 
-def shoot(app, out, label):
+def shoot(app, out, label, scene=None):
+    from PIL import Image
     values = {}
     for mode in ("Day", "Night"):
         path = out / f"{label}-{mode}.png"
-        run(app/"LoomDesktop.exe", HERE/"rings.loom", "--theme", mode, "--shot", path,cwd=app,timeout=120)
+        run(app/"LoomDesktop.exe", scene or HERE/"rings.loom", "--theme", mode, "--shot", path,cwd=app,timeout=120)
         with Image.open(path) as image:
             rgba = image.convert("RGBA")
             if len(rgba.getcolors(1<<20) or [0]*100) < 32:
@@ -162,10 +228,20 @@ def check_verdict(result, revisions):
     return target is not None
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preflight", type=Path, help="Check the flat patch against a source snapshot")
+    mode.add_argument("--flat", action="store_true", help="Run the comparison at the pinned b760c7b3 revision")
+    args = parser.parse_args()
+    if args.preflight:
+        preflight(args.preflight.resolve())
+        return
+    revision = FLAT_BASE if args.flat else BASE
     repo = Path.cwd().resolve()
     out = repo/"evidence"
     out.mkdir(exist_ok=False)
     root = Path(tempfile.mkdtemp(prefix="loom541-", dir=os.environ["RUNNER_TEMP"])).resolve()
+    patch = local_patch(HERE / ("story-ring-flat.patch" if args.flat else "story-ring.patch"), root)
     env = dict(os.environ, CARGO_TARGET_DIR=str(root/"cargo"), PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     env.pop("LOOM_DESKTOP", None)
     env.pop("LOOM_HOST_LIBRARY", None)
@@ -175,13 +251,16 @@ def main():
         raise RuntimeError("Git Bash not found")
     before, after = root/"base", root/"head"
     for tree in (before, after):
-        git(repo, "worktree", "add","--detach",str(tree),BASE)
-    patch = HERE/"story-ring.patch"
-    git(after,"apply","--check",str(patch))
-    git(after,"apply",str(patch))
-    git(after,"diff","--check")
-    if set(git(after,"diff","--name-only").splitlines()) != {"Devkit/desktop/"+x for x in CHANGED}:
-        raise RuntimeError("Unexpected files changed")
+        git(repo, "-c", "core.autocrlf=false", "worktree", "add","--detach",str(tree),revision)
+    if args.flat:
+        check_flat_inputs(before)
+        check_flat_inputs(after)
+    apply_change(after, patch)
+    (out/"inputs.json").write_text(json.dumps({
+        "base": revision, "change": patch.name, "patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
+        "judge": git(before, "rev-parse", "HEAD:tools/arena/arena"),
+        "records": git(before, "rev-parse", "HEAD:tools/arena/records.json")
+    }, indent=2))
     git(after,"add","--","Devkit/desktop")
     git(after,"-c","user.name=Local comparison","-c","user.email=comparison@localhost","commit","-m","Apply story ring experiment for measurement only")
     revisions = {t.name:git(t,"rev-parse","HEAD") for t in (before,after)}
@@ -201,6 +280,7 @@ def main():
         (out/"pictures.json").write_text(json.dumps(shots,indent=2))
     if binaries[0] == binaries[1]:
         raise RuntimeError("The two executables are identical")
+    (out/"binaries.json").write_text(json.dumps(dict(zip(("base", "head"), binaries)), indent=2))
     if shots["base"] != shots["head"]:
         raise RuntimeError("Pictures differ, see evidence")
     for tree in (before, after):

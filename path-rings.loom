@@ -1,0 +1,20 @@
+import "./kit.loom"
+VStack(spacing: 20) {
+    HStack(spacing: 12) {
+        StoryRing(count: 3, unseen: 1, size: 60, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 2, size: 60, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 3, size: 60, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 0, size: 60, loading: false).frame(width: 60, height: 60)
+    }
+    HStack(spacing: 12) {
+        StoryRing(count: 6, unseen: 2, size: 64, loading: false).frame(width: 64, height: 64)
+        StoryRing(count: 6, unseen: 5, size: 64, loading: false).frame(width: 64, height: 64)
+        StoryRing(count: 3, unseen: 1, size: 60, loading: false).frame(width: 60, height: 60)
+        StoryRing(count: 3, unseen: 2, size: 60, loading: false).frame(width: 60, height: 60)
+    }
+    HStack(spacing: 12) {
+        StoryRing(count: 3, unseen: 1, size: 60, loading: true).frame(width: 60, height: 60)
+        StoryRing(count: 6, unseen: 5, size: 64, upload: 0.42).frame(width: 64, height: 64)
+        Path("M30 1C46 1 59 14 59 30C59 46 46 59 30 59").contentMode("original").border(.accent, 2).lineCap("round").stroke(start: 0.1, end: 0.8).frame(width: 60, height: 60)
+    }
+}.padding(16).background(.background)
