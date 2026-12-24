@@ -783,6 +783,429 @@
           "loom_gpui.dll": "6b057b3e5199900887a54e26c5ee11ea77045f67d7c439e5fa6bfcd1e3b12673"
         }
       }
+    },
+    "linux-x11": {
+      "run": 51537237966,
+      "job": 159277444621,
+      "display": [
+        1920,
+        1600
+      ],
+      "note": "Xvfb at 1920×1600. The upstream release and the native candidate were packaged on separate Ubuntu 24.04 workers and timed on one X11 worker. Both scenarios completed without failed samples. No X11 track won or regressed.",
+      "rows": [
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "time",
+          "before": {
+            "median": 3.2092,
+            "noise": 0.244,
+            "p95": 1.9383
+          },
+          "after": {
+            "median": 3.1936,
+            "noise": 0.1786,
+            "p95": 1.9668
+          },
+          "gain": 0.004861024554406068,
+          "noise": 0.244,
+          "result": "same"
+        },
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "memory",
+          "before": {
+            "median": 123.8,
+            "noise": 0.002,
+            "p95": 124
+          },
+          "after": {
+            "median": 123.7,
+            "noise": 0.0008,
+            "p95": 123.8
+          },
+          "gain": 0.0008077544426493555,
+          "noise": 0.002,
+          "result": "same"
+        },
+        {
+          "bench": "chatlist-animated-rows",
+          "track": "settled-memory",
+          "before": {
+            "median": 125.15,
+            "noise": 0.002,
+            "p95": 125.4
+          },
+          "after": {
+            "median": 125.1,
+            "noise": 0.0008,
+            "p95": 125.2
+          },
+          "gain": 0.00039952057530967533,
+          "noise": 0.002,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "time",
+          "before": {
+            "median": 2.1193,
+            "noise": 0.0736,
+            "p95": 1.351
+          },
+          "after": {
+            "median": 2.1689,
+            "noise": 0.2164,
+            "p95": 1.3627
+          },
+          "gain": -0.023403954135799543,
+          "noise": 0.2164,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "memory",
+          "before": {
+            "median": 63.5,
+            "noise": 0.0079,
+            "p95": 64
+          },
+          "after": {
+            "median": 63.6,
+            "noise": 0.0059,
+            "p95": 63.9
+          },
+          "gain": -0.0015748031496063408,
+          "noise": 0.0079,
+          "result": "same"
+        },
+        {
+          "bench": "stories-collapse",
+          "track": "settled-memory",
+          "before": {
+            "median": 63.55,
+            "noise": 0.0078,
+            "p95": 64
+          },
+          "after": {
+            "median": 63.6,
+            "noise": 0.0059,
+            "p95": 63.9
+          },
+          "gain": -0.0007867820613691734,
+          "noise": 0.0078,
+          "result": "same"
+        }
+      ],
+      "artifact_sha256": "sha256:b81871570204e9eb398032ee46003eac20c710744a41f91a1b076334d85e49da",
+      "binaries": {
+        "base": "d9c53344e666da6cbbbd26360e4dda186537918629d0177982b1635c8ba12495",
+        "head": "c4ccf6832dcf306460376d0031d33b89f52d8408b344ba3028cac7c79af78a29"
+      }
     }
+  },
+  "frozen_phases": {
+    "masked": {
+      "run": 51542552370,
+      "scenes_per_os": 16,
+      "repetitions_per_scene": 4,
+      "windows": {
+        "job": 159294835585,
+        "pairs_match": true,
+        "distinct_scenes": 2,
+        "frames": {
+          "Day-0": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-0": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-0.125": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-0.125": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-0.25": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-0.25": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-0.5": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-0.5": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-0.875": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-0.875": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-1.125": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-1.125": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-1.25": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-1.25": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          },
+          "Day-2.375": {
+            "variants": 1,
+            "first_sha256": "0b886b0a8144028ce2d9fe798d476653889fe83b795a915026b45747733b710a"
+          },
+          "Night-2.375": {
+            "variants": 1,
+            "first_sha256": "f99994ee8179d9c9cee721832f429fcbc5c83593e13c92c31ccf86f2a7eaf9d6"
+          }
+        }
+      },
+      "linux": {
+        "job": 159294836105,
+        "pairs_match": true,
+        "distinct_scenes": 16,
+        "frames": {
+          "Day-0": {
+            "variants": 1,
+            "first_sha256": "73336c3a41d364333544dbfd42cd987c38c285c41a5cd8e4be38342ece41f89d"
+          },
+          "Night-0": {
+            "variants": 1,
+            "first_sha256": "20d79aa1d6fd9b3e3e612aaac38846bae32e98d9af551aef3cc18950da47c681"
+          },
+          "Day-0.125": {
+            "variants": 1,
+            "first_sha256": "2e81e77ba983175a748ec8985f17f35ba990f9aa92f0220ac299652983114164"
+          },
+          "Night-0.125": {
+            "variants": 1,
+            "first_sha256": "108b9f5a021b1e326f0f3b405045b14b75af9969900331972278107cd0a1a093"
+          },
+          "Day-0.25": {
+            "variants": 1,
+            "first_sha256": "ae140eb980f1286b7b6c5140de98586e450bdf3bba5f34905536888ffeb4179b"
+          },
+          "Night-0.25": {
+            "variants": 1,
+            "first_sha256": "5519d5beab71ab1b65182000631bb0e1748fd5fd5506d435859f4d7a20202bf2"
+          },
+          "Day-0.5": {
+            "variants": 1,
+            "first_sha256": "5f4b699581d6384b52e56d1f6089ac6bfcfdf43e87ea4b05125857a57d67507f"
+          },
+          "Night-0.5": {
+            "variants": 1,
+            "first_sha256": "49acd74858443794642455390c5c0cb0f03e49630e7ba7d428db176b89a1de99"
+          },
+          "Day-0.875": {
+            "variants": 1,
+            "first_sha256": "62d0d406754c9f9f941debacf26fc7ee15837586081603a2388fe03e82fb0c92"
+          },
+          "Night-0.875": {
+            "variants": 1,
+            "first_sha256": "b317535fec23cec2cb17560c4684f9b5a4278bba7302720cb517d858277ffb17"
+          },
+          "Day-1.125": {
+            "variants": 1,
+            "first_sha256": "3e082c3d45e51e00319603f94f8bcfc7f7f549db9ce1c9777db056e462610304"
+          },
+          "Night-1.125": {
+            "variants": 1,
+            "first_sha256": "3a01273894d1e7c539983128a1c8c753749fc99783b0a12524996961d110c3ab"
+          },
+          "Day-1.25": {
+            "variants": 1,
+            "first_sha256": "d4eaeaf9518b92a6b8b14ce0bc3f1c5c17f1e1da8434c563ccf207dcc137f902"
+          },
+          "Night-1.25": {
+            "variants": 1,
+            "first_sha256": "0282fa67619d0111c6aebfbdc3c953b548b291e61a936c37680018e2ad6f4952"
+          },
+          "Day-2.375": {
+            "variants": 1,
+            "first_sha256": "44b98f080682add846ebf02c665b31e3772fd19a651b0941515ef5d749864c8b"
+          },
+          "Night-2.375": {
+            "variants": 1,
+            "first_sha256": "d061a31eb20902d1e13043541ddce77cf7e161b82cbb92aaae045bb3d893c342"
+          }
+        }
+      }
+    },
+    "direct": {
+      "run": 51542971304,
+      "scenes_per_os": 16,
+      "repetitions_per_scene": 4,
+      "windows": {
+        "job": 159296223613,
+        "pairs_match": true,
+        "distinct_scenes": 16,
+        "frames": {
+          "Day-0": {
+            "variants": 1,
+            "first_sha256": "1c25479905c0db550475259a0735e062eccd18f39d8b443d27e7d0d62ac0ce42"
+          },
+          "Night-0": {
+            "variants": 1,
+            "first_sha256": "cb985aececc0a0baac277235677787bf489d6865c760a803a13e8b8d9bd3a41d"
+          },
+          "Day-0.125": {
+            "variants": 1,
+            "first_sha256": "b42a2cbffe51ee21720a4db28649cf8eb17276cbcc970d3182b12f82e978fea2"
+          },
+          "Night-0.125": {
+            "variants": 1,
+            "first_sha256": "ee70cb4e048747ac37eb7ada456b87d4df5a75f7914d0a3e23fd8eed1e9f493e"
+          },
+          "Day-0.25": {
+            "variants": 1,
+            "first_sha256": "653adecfed0fc7a8aabceec7b209cb31f4dab4baabe7ccb5a5e31036054b8d30"
+          },
+          "Night-0.25": {
+            "variants": 1,
+            "first_sha256": "3e534138863226d987e3c42abe4d1615f1e24b3cc2b2119cd0573e967e7fe7a1"
+          },
+          "Day-0.5": {
+            "variants": 1,
+            "first_sha256": "d82e24f46497268815b40d920b527da852fd1d497287e25b7952692ea6276b11"
+          },
+          "Night-0.5": {
+            "variants": 1,
+            "first_sha256": "1cc37e72a219bbaf9ea87df1a0a4a8f5355745be8d341a666893f0058c7b8bb0"
+          },
+          "Day-0.875": {
+            "variants": 1,
+            "first_sha256": "df191ebea893d3da5ae66c9944914bc265c8e25ae3e75bca5c96f502778e1e64"
+          },
+          "Night-0.875": {
+            "variants": 1,
+            "first_sha256": "a2d0fea55d6f60ab411cc0a1cfe1839cec099d25ee324828cce1d5c82f97c93c"
+          },
+          "Day-1.125": {
+            "variants": 1,
+            "first_sha256": "f6078e0fa51a225213746e5f615f7969d53868c98549932a933a89e535db84c3"
+          },
+          "Night-1.125": {
+            "variants": 1,
+            "first_sha256": "a78a072ab237ce3fe156315b24dea86cfc2f159e6ebbc38906b0963e36d7ad08"
+          },
+          "Day-1.25": {
+            "variants": 1,
+            "first_sha256": "54863dcaed99220a3aeedadc3f021a674ec1189e7f961e3ef135c5c9b1658193"
+          },
+          "Night-1.25": {
+            "variants": 1,
+            "first_sha256": "d82367af6f08b7cdcc8adc7663fe2b1c24a173c27b8990f0147f8c5f990e66dd"
+          },
+          "Day-2.375": {
+            "variants": 1,
+            "first_sha256": "852a71593f88afc864c2133b3192b18d69dc775961a4d31d586e757c7596f359"
+          },
+          "Night-2.375": {
+            "variants": 1,
+            "first_sha256": "05d8bbf1a6b9063a23db7e77bb57d4b814b267ae1c1a619cc632cd9d920ec2a9"
+          }
+        }
+      },
+      "linux": {
+        "job": 159296223629,
+        "pairs_match": true,
+        "distinct_scenes": 16,
+        "frames": {
+          "Day-0": {
+            "variants": 1,
+            "first_sha256": "ac59470d541c96c1f0c96e0206af6965417a3c240276828606ac68df3259c156"
+          },
+          "Night-0": {
+            "variants": 1,
+            "first_sha256": "8e8fcf2b4fe3fb2aee26af46efff9de2a1def387a2d11e1604a443e9e8bd1cf6"
+          },
+          "Day-0.125": {
+            "variants": 1,
+            "first_sha256": "1dd2a4f4c10b6061388b4ca0d3d68e5754ebceb9f14492ac588b2122f637eeb3"
+          },
+          "Night-0.125": {
+            "variants": 1,
+            "first_sha256": "55ffd6b16262e7c01f339c2355871f37c7d71f6c75c035e48321642ad1d4ee02"
+          },
+          "Day-0.25": {
+            "variants": 1,
+            "first_sha256": "2e26d93527463fb49bb002ed9b145b2218676c96151b3bb01df5629a45ef49fc"
+          },
+          "Night-0.25": {
+            "variants": 1,
+            "first_sha256": "aba2a5b0e8e1d5d72e4a07fe21bda3df31d4fc3d69e15b43915b8158e50b11ba"
+          },
+          "Day-0.5": {
+            "variants": 1,
+            "first_sha256": "d445dea685c0fb2d4fbd1ffbe0058d772bceaace46f86994e0dae340e8c920f7"
+          },
+          "Night-0.5": {
+            "variants": 1,
+            "first_sha256": "a06cca73fd734f658a69843d14af2b7cc25ee4e3e7f9976abb0fae48602f86b0"
+          },
+          "Day-0.875": {
+            "variants": 1,
+            "first_sha256": "ce2a3311a1003cf38258cc7ecefd07918d8a506317f3108448c5f8eff916b57b"
+          },
+          "Night-0.875": {
+            "variants": 1,
+            "first_sha256": "2e7a4653726832f57c009f2843c4689ceeedfb3ff5ecb88487c7ae24d6068122"
+          },
+          "Day-1.125": {
+            "variants": 1,
+            "first_sha256": "de1f0a07b3dde9b0d9d48139658a020025ea7e1c704d19dc0ec22fcd42265a13"
+          },
+          "Night-1.125": {
+            "variants": 1,
+            "first_sha256": "6e4b0ab4fc6679e33100632eb23254b5c3cc553f9e4acd2e5df4c72659d2b860"
+          },
+          "Day-1.25": {
+            "variants": 1,
+            "first_sha256": "b4089b6cf55accb016b68ddb3083f1d2b87d7a88afa288dfd4e7a50fac5b3c70"
+          },
+          "Night-1.25": {
+            "variants": 1,
+            "first_sha256": "3b1bb95da97c5875bd50df15835bef4f0f41ee3c0158b421bb93b425e483c471"
+          },
+          "Day-2.375": {
+            "variants": 1,
+            "first_sha256": "3ee2afc813fa91c0d6e964278f7344abbb771f9c4d7d5b30da89a61dd5093631"
+          },
+          "Night-2.375": {
+            "variants": 1,
+            "first_sha256": "b2f06492fd6fffd908882e26ae818ca80014d7dba701273279856b25ebdcb916"
+          }
+        }
+      }
+    }
+  },
+  "compatibility_check": {
+    "partial_source_snapshots": [
+      "9ff2d4291b8ea513ab4ddf9e4815062c52f4fa8d",
+      "ba368175bf53216a6fb1ba20caca53bb598d1c04",
+      "179baa55c4e54c963721f4a36dbc532af8b730b3"
+    ],
+    "clean_application": true,
+    "full_build_claimed": false
   }
 }
