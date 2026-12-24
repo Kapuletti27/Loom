@@ -85,10 +85,16 @@ fn premultiply(pixels: &mut [u8]) {
             continue;
         }
         for pixel in block {
-            let alpha = u16::from(pixel[3]);
-            for c in &mut pixel[..3] {
-                *c = ((u16::from(*c) * alpha + 127) / 255) as u8;
-            }
+            const PAIR: u32 = 0x00ff_00ff;
+            let rgba = u32::from_le_bytes(*pixel);
+            let alpha = rgba >> 24;
+            let scale = |channels: u32| {
+                let product = (channels & PAIR) * alpha + 0x0080_0080;
+                ((product + ((product >> 8) & PAIR)) >> 8) & PAIR
+            };
+            let red_blue = scale(rgba);
+            let green_alpha = scale((rgba >> 8) | 0x00ff_0000);
+            *pixel = (red_blue | (green_alpha << 8)).to_le_bytes();
         }
     }
 }
@@ -424,6 +430,25 @@ fn open_bytes(data: Option<slice::Ref<'_, u8>>) -> u64 {
 #[ffi_export(rename = "loom_media_frame_at")]
 fn frame_at(id: u64, seconds: f64, rgba: Option<slice::Mut<'_, u8>>) -> bool {
     rgba.is_some_and(|buffer| loom_media_frame_at(id, seconds, buffer))
+}
+
+#[test]
+fn premultiplication_rounds_every_channel_and_preserves_alpha() {
+    let mut pixels = Vec::new();
+    for alpha in 0..=255u8 {
+        for value in 0..=255u8 {
+            pixels.push([value, 255 - value, value.rotate_left(3), alpha]);
+        }
+    }
+    pixels.extend([[255, 1, 128, 0], [123, 99, 38, 255], [43, 252, 2, 127]]);
+    let mut expected = pixels.clone();
+    for [r, g, b, a] in &mut expected {
+        for channel in [r, g, b] {
+            *channel = ((u16::from(*channel) * u16::from(*a) + 127) / 255) as u8;
+        }
+    }
+    premultiply(pixels.as_flattened_mut());
+    assert_eq!(pixels, expected);
 }
 
 #[cfg(test)]
