@@ -35,6 +35,12 @@ final class ArchiveInflateTests: XCTestCase {
         }
     }
 
+    func testDeflatedEntryWithCorrectSizeAndWrongCRCIsRefused() {
+        var declared = text
+        declared[0] ^= 1
+        XCTAssertThrowsError(try extract(deflated, contents: declared))
+    }
+
     func testEmptyOutput() throws {
         for stream in [Data([3, 0]), storedBlocks(Data())] {
             XCTAssertEqual(try extract(stream, contents: Data()), Data())
