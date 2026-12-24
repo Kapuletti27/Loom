@@ -464,15 +464,19 @@ jobs:
                       h = W.HWND(handle)
                       if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
                           continue
-                      if client.right < 400 or client.bottom >= 1360 or not api.IsWindowVisible(h):
+                      width = 520 if title == "chatlist-animated-rows" else 460
+                      if client.right < 400 or not api.IsWindowVisible(h):
                           continue
-                      if recorded.get(handle, 0) >= 3:
+                      if client.right >= width and client.bottom >= 1360:
+                          continue
+                      if recorded.get(handle, 0) >= 8:
                           continue
                       want = 1360 + (window.bottom-window.top-client.bottom)
-                      # Keep the original width and position. Ask for a real 1360px
-                      # client even if the outer frame will extend below the monitor.
+                      want_width = width + (window.right-window.left-client.right)
+                      # Set both client dimensions after accounting for the actual
+                      # non-client borders, including when the window first opens.
                       flags = 0x0002 | 0x0004 | 0x0010 | 0x0400
-                      ok = api.SetWindowPos(h, None, 0, 0, window.right-window.left, want, flags)
+                      ok = api.SetWindowPos(h, None, 0, 0, want_width, want, flags)
                       api.GetClientRect(h, C.byref(client))
                       print("Requested client height", title, ok, client.right, client.bottom, flush=True)
                       recorded[handle] = recorded.get(handle, 0) + 1
