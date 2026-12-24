@@ -713,15 +713,16 @@ jobs:
           export LC_ALL=C.UTF-8
           perf_tool=$(find /usr/lib/linux-tools -name perf -type f | head -n1)
           program="$PWD/LoomDesktop/LoomDesktop"
-          args=(--bench chatlist-animated-rows --json "$PWD/evidence/probe.json")
+          args=(--bench chatlist-animated-rows --frames 1440 --json "$PWD/evidence/probe.json")
           if [ -n "$perf_tool" ] && "$perf_tool" record -e cpu-clock:u -o allowed.data -- true; then
             xvfb-run -a -s '-screen 0 1920x1600x24' "$perf_tool" record -F 199 -e cpu-clock:u --call-graph dwarf,4096 -o sample.data -- "$program" "${args[@]}"
             "$perf_tool" report --stdio -i sample.data --no-children -g none --percent-limit 0.04 --sort dso,symbol > evidence/functions.txt
             "$perf_tool" report --stdio -i sample.data --children -g none --percent-limit 0.1 --sort dso,symbol > evidence/inclusive.txt
           else
             command -v gprofng
-            xvfb-run -a -s '-screen 0 1920x1600x24' gprofng collect app -o original.er "$program" "${args[@]}"
-            gprofng display text -limit 600 -functions original.er > evidence/functions.txt
+            xvfb-run -a -s '-screen 0 1920x1600x24' gprofng collect app -p hi -o original.er "$program" "${args[@]}"
+            gprofng display text -limit 4000 -functions original.er > evidence/functions.txt
+            python3 -c "import json; r=json.load(open('evidence/probe.json')); print(r['scenario'],r['frames'],r['painted'],r['processMs'])"
           fi
           test -s evidence/probe.json
           test -s evidence/functions.txt
