@@ -1,94 +1,207 @@
-name: Windows media integration
+name: Count clear fills in the emoji benchmark
 on:
   push:
-    branches: [experiment/media-video-tests]
+    branches: [experiment/arena-547-probe]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  encoder:
-    name: Windows video / ${{ matrix.variant }}
-    runs-on: windows-latest
-    timeout-minutes: 80
+  probe:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: main
-            revision: cc947ee444f7109db07153d394f7d21d23353214
-          - variant: candidate
-            revision: 4d8050c850a10559f6cf1a5edde3ec8b5e867016
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.revision }}
-          fetch-depth: 5
+          repository: TelegramMessenger/Loom
+          ref: 123bacc90f139a7106cf0b189c1e5e7cce632806
           persist-credentials: false
-      - name: Verify source and diff
+      - name: Instrument the ordinary surface path for this diagnostic only
         shell: bash
         run: |
-          git rev-parse HEAD
-          git diff --check cc947ee444f7109db07153d394f7d21d23353214 HEAD
-          bash scripts/unsafe-diff.sh cc947ee444f7109db07153d394f7d21d23353214 HEAD
-          rustc -Vv
+          git apply - <<'PATCH'
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Painter.swift b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+          --- a/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Painter.swift
+          @@ -37,6 +37,9 @@
+           }
+           
+           final class Painter {
+          +    static var countFills = false
+          +    static var plainFills = 0
+          +    static var clearFills = 0
+               let type: Typesetter
+               let images: Images
+               let animations: Animations
+          @@ -505,6 +508,7 @@
+           
+               private var bendCapture = BendCapture.idle
+               private var blurDepth = 0
+          +    private var shadowDepth = 0
+               private var maskOwner: Element?
+               private var isCopying = false
+           
+          @@ -673,6 +677,8 @@
+                   }
+                   guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else { return content() }
+                   let plan = shadow.plan
+          +        shadowDepth += 1
+          +        defer { shadowDepth -= 1 }
+                   c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink, content)
+               }
+           
+          @@ -743,6 +749,12 @@
+                   paint(e, look, shown, c, bounds, radii, resting: resting, visible)
+               }
+           
+          +    private func canOmitClearFill(on surface: Canvas) -> Bool {
+          +        surface.fade == 1 && surface.blend == nil && surface.mixing == nil && !surface.isFlat && surface.frame == nil && surface.t.isStraight
+          +            && blurDepth == 0 && shadowDepth == 0 && maskOwner == nil && shaded == nil && bendCapture == .idle
+          +            && bodies == nil && recording == nil && !usesMask && !usesBlend
+          +    }
+          +
+               private func paint(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
+                   let leaf = !e.hasChildren
+                   var finishSurface: (() -> Void)?
+          @@ -754,6 +766,10 @@
+                   case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
+                   case .none: break
+                   case let .plain(ink, border, line):
+          +            if Self.countFills, let ink {
+          +                Self.plainFills += 1
+          +                if ink.a == 0, border == 0, canOmitClearFill(on: surface) { Self.clearFills += 1 }
+          +            }
+                       surface.fill(bounds, radii, ink)
+                       if border > 0 { plainBorder = (border, line) }
+                   case let .custom(box?): finishSurface = box.paint(surface, bounds, radii, palette)
+          diff --git a/Devkit/desktop/Sources/LoomDesktop/Bench.swift b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          --- a/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          +++ b/Devkit/desktop/Sources/LoomDesktop/Bench.swift
+          @@ -67,7 +67,9 @@
+                   ticked = false
+                   let start = ContinuousClock.now
+                   pictures.show(frame: (index + Self.warmUp) / 2, scale: scale)
+          +        Painter.countFills = (0..<frames).contains(index)
+                   screen.frame(size, scale: scale, time: time)
+          +        Painter.countFills = false
+                   guard (0..<frames).contains(index) else { return }
+                   painted += 1
+                   spent[index] += (.now - start) / .milliseconds(1)
+          @@ -101,6 +103,7 @@
+           
+               private func finish(_ measured: Report) {
+                   var report = measured
+          +        Log.warn("fill probe \(scenario.name): painted=\(painted) plain=\(Painter.plainFills) clear=\(Painter.clearFills)")
+                   report.settled = ProcessMemory.isReadable ? SettledMemory(footprints) : nil
+                   do {
+                       try JSONEncoder().encode(report).write(to: output)
+          PATCH
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
       - uses: ./.github/actions/setup-ffmpeg
-      - name: Windows video unit and file tests
-        working-directory: Devkit/gpui
-        shell: pwsh
+      - name: Install GPUI Linux dependencies
+        if: runner.os == 'Linux'
         run: |
-          cargo test --release --locked --features capture --lib desktop::video::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object video.log
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path video.log -Pattern 'test result: ok\. [1-9][0-9]* passed')) { throw 'Video tests failed or missing' }
-      - name: Run the full GPUI suite
-        if: always() && !cancelled()
-        working-directory: Devkit/gpui
-        run: cargo test --release --locked --features capture -- --nocapture --test-threads=1
-      - name: Build the Windows host for Swift
-        id: host
-        if: always() && !cancelled()
-        working-directory: Devkit/gpui
-        shell: pwsh
-        run: |
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
-      - uses: actions/checkout@v4
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
         with:
-          repository: TelegramMessenger/telegram-macos
-          ref: 8c540e3d7f96d0640f3e924fd643307ff8b62573
-          path: client
-          persist-credentials: false
-          sparse-checkout: |
-            packages/PlatformServices
-            packages/PlatformIsolation
+          swift-version: '6.2.3'
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        if: runner.os == 'Windows'
         with:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
-      - name: Verify seven Swift encoder tests with PlatformServices
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
-        shell: pwsh
+      - name: Build the instrumented application
+        working-directory: Devkit/desktop
+        shell: bash
+        run: bash package.sh
+      - name: Measure reach on X11
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          $env:LOOM_PLATFORM_SERVICES=(Resolve-Path client/packages/PlatformServices).Path
-          $env:LOOM_HOST_LIBRARY=(Resolve-Path Devkit/gpui/target/release).Path
-          $env:PATH="$env:LOOM_HOST_LIBRARY;$env:PATH"
-          Set-Location Devkit/desktop
-          swift test -c release -Xswiftc -enable-testing -debug-info-format none -Xswiftc -use-ld=lld --filter VideoEncoderTests 2>&1 | Tee-Object encoder.log
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path encoder.log -Pattern 'Executed 7 tests?, with 0 failures')) { throw 'Swift encoder tests failed or missing' }
-      - name: Report skipped codec paths explicitly in a separate probe
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
-        working-directory: Devkit/gpui
-        shell: pwsh
+          unset WAYLAND_DISPLAY
+          mkdir evidence
+          xvfb-run -a -s '-screen 0 1920x1600x24' Devkit/desktop/dist/LoomDesktop/LoomDesktop --bench emoji-search-morph --frames 240 --json "$PWD/evidence/probe.json" 2>&1 | tee evidence/fills.log
+      - name: Measure reach in a full-height Windows client
+        if: runner.os == 'Windows'
+        shell: python
+        env:
+          HOST_KIND: ${{ runner.environment }}
         run: |
-          $path='src/desktop/video/tests.rs'
-          $src=[IO.File]::ReadAllText((Resolve-Path $path))
-          foreach ($codec in @('H264','Hevc')) {
-            $guard='if !has_encoder(CodecSubtypes::VideoFormat'+$codec+'()) {'
-            if (!$src.Contains($guard)) { throw 'Unexpected test layout' }
-            $src=$src.Replace($guard, $guard + ' eprintln!("Unavailable codec: '+$codec+'");')
-          }
-          $src=$src.Replace('if first == Event::Finished(false) {','if first == Event::Finished(false) { eprintln!("HEVC unavailable at start");')
-          [IO.File]::WriteAllText((Resolve-Path $path), $src)
-          cargo test --release --locked --features capture --lib desktop::video::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object probe.log
-          if ($LASTEXITCODE -ne 0 -or (Select-String -Path probe.log -Pattern 'Unavailable codec: H264')) { throw 'Incomplete H.264 coverage' }
+          import ctypes as C
+          from ctypes import wintypes as W
+          import os, pathlib, subprocess, threading
+          assert os.environ["HOST_KIND"] == "github-hosted"
+          out = pathlib.Path("evidence").resolve()
+          out.mkdir()
+          api = C.WinDLL("user32")
+          api.SetProcessDPIAware()
+          stop = threading.Event()
+          def fit_windows():
+              api.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
+              api.FindWindowW.restype = W.HWND
+              recorded = {}
+              while not stop.wait(0.025):
+                  for title in ("emoji-search-morph",):
+                      handle = api.FindWindowW(None, title)
+                      if not handle:
+                          continue
+                      window, client = W.RECT(), W.RECT()
+                      h = W.HWND(handle)
+                      if not api.GetClientRect(h, C.byref(client)) or not api.GetWindowRect(h, C.byref(window)):
+                          continue
+                      width = 520
+                      if client.right < 400 or not api.IsWindowVisible(h):
+                          continue
+                      if client.right >= width and client.bottom >= 1360:
+                          continue
+                      if recorded.get(handle, 0) >= 8:
+                          continue
+                      want = 1360 + (window.bottom-window.top-client.bottom)
+                      want_width = width + (window.right-window.left-client.right)
+                      flags = 0x0002 | 0x0004 | 0x0010 | 0x0400
+                      ok = api.SetWindowPos(h, None, 0, 0, want_width, want, flags)
+                      api.GetClientRect(h, C.byref(client))
+                      print("Requested client height", title, ok, client.right, client.bottom, flush=True)
+                      recorded[handle] = recorded.get(handle, 0) + 1
+          monitor = threading.Thread(target=fit_windows, daemon=True)
+          monitor.start()
+          app = pathlib.Path("Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe").resolve()
+          try:
+              with (out/"fills.log").open("wb") as stream:
+                  job = subprocess.run([app, "--bench", "emoji-search-morph", "--frames", "240", "--json", out/"probe.json"], stdout=stream, stderr=subprocess.STDOUT, timeout=300)
+              print((out/"fills.log").read_text(errors="replace")[-1200:])
+              job.check_returncode()
+          finally:
+              stop.set()
+              monitor.join(2)
+      - name: Verify 240 complete frames and report coverage
+        shell: python
+        run: |
+          import json, pathlib, re
+          root = pathlib.Path("evidence")
+          data = json.loads((root/"probe.json").read_bytes())
+          assert data["frames"] == data["painted"] == len(data["frameMs"]) == 240
+          message = (root/"fills.log").read_text(errors="replace")
+          m = re.search(r"fill probe emoji-search-morph: painted=240 plain=(\d+) clear=(\d+)", message)
+          assert m, message[-1200:]
+          plain, clear = map(int,m.groups())
+          print("Plain fills",plain,"Eligible clear fills",clear,"per frame",clear/240)
+          assert 0 <= clear <= plain
+          if not clear:
+              print("No eligible draws. Do not proceed to a speed claim.")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reach-547-${{ runner.os }}
+          path: evidence/
+          retention-days: 7
