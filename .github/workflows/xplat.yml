@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom'
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -127,3 +127,55 @@ jobs:
           path: evidence/
           if-no-files-found: warn
           retention-days: 7
+  updated-windows:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 9ff2d4291b8ea513ab4ddf9e4815062c52f4fa8d
+          path: upstream
+          persist-credentials: false
+      - name: Apply the same six-file patch on the new Windows baseline
+        shell: bash
+        run: |
+          git -C upstream -c core.autocrlf=false worktree add --detach ../updated HEAD
+          cd updated
+          sed 's/\r$//' ../desktop-paths.patch > ../lf.patch
+          git apply --check ../lf.patch
+          git apply ../lf.patch
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
+          git diff --stat
+          test "$(git hash-object Devkit/desktop/Sources/LoomDesktop/Painter.swift)" = 5b382b42d5f3572df725e720bcd7ebfa6f12557a
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - name: Run all Windows portable tests including the fixed clock-change case
+        working-directory: updated
+        shell: bash
+        run: MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+  original-macos:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
+    needs: validate
+    runs-on: macos-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          persist-credentials: false
+      - name: Verify unmodified upstream Loom3D with the same Xcode
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcodebuild -downloadComponent MetalToolchain
+          git diff --exit-code HEAD
+          swift build --target Loom3D -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
