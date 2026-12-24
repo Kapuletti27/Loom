@@ -135,7 +135,9 @@ def desktop_tests(tree, out, env, label, full):
 
 
 def package(tree, out, env, label):
-    bash = Path(env["ProgramFiles"]) / "Git/bin/bash.exe"
+    bash = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
+    if not bash.is_file():
+        raise FileNotFoundError(f"Git Bash is missing at {bash}")
     run(str(bash), "./package.sh", cwd=tree/"Devkit/desktop", env=env, timeout=6000,
         log_path=out/f"{label}-build.txt")
     app = tree/APP
