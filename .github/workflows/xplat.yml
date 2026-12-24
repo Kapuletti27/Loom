@@ -1,4 +1,4 @@
-name: Windows Swift and desktop diagnostics
+name: Media PR integration after portable attribute fix
 on:
   push:
     branches: [experiment/media-video-tests]
@@ -7,72 +7,138 @@ permissions:
   contents: read
 jobs:
   portable:
-    name: Isolate the Windows attributed string failure
-    runs-on: windows-latest
-    timeout-minutes: 60
+    name: Swift 6.2 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: d73044469d4504ffbde56af48f4d7395a6fb6a6d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4d8050c850a10559f6cf1a5edde3ec8b5e867016
+          path: incoming
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Apply exactly the four reviewed files to the updated upstream checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git -C incoming rev-parse HEAD
+          git -C incoming diff --no-ext-diff cc947ee444f7109db07153d394f7d21d23353214 HEAD -- Devkit | git apply --whitespace=error -
+          git diff --check
+          git diff | bash scripts/unsafe-diff.sh -
+          test "$(git diff --name-only | wc -l)" -eq 4
+          git diff --stat
+          for file in Devkit/gpui/src/desktop/video.rs Devkit/gpui/src/desktop/video/tests.rs Devkit/media/src/frames.rs Devkit/media/src/gif.rs; do
+            test "$(git hash-object "$file")" = "$(git -C incoming rev-parse "HEAD:$file")"
+          done
+      - name: Select Xcode 26.2 for the matching SDK and XCTest
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os != 'Windows'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - run: swift --version
+      - name: Isolate all four attributed string tests
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+            extra=(-Xlinker /STACK:8388608)
+          fi
+          swift test -j 2 "${extra[@]}" --filter AttributeValueTests 2>&1 | tee "$RUNNER_TEMP/attributes.log"
+          grep -F 'Executed 4 tests, with 0 failures' "$RUNNER_TEMP/attributes.log"
+      - name: Build portable modules and run LoomTests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
+            swift build --target "$target" "${flags[@]}"
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
+            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
+            MSYS2_ARG_CONV_EXCL=/STACK: swift test -j 2 -Xlinker /STACK:8388608
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            # SwiftPM passes all matching test names as one argument, limited to 128 KiB on Linux.
+            swift test --filter 'LoomTests\.[A-D]'
+            swift test --skip-build --filter 'LoomTests\.[E-K]'
+            swift test --skip-build --filter 'LoomTests\.[L-P]'
+            swift test --skip-build --filter 'LoomTests\.[Q-Z]|Loom3DPhysicsTests'
+          else
+            swift test --filter LoomTests "${flags[@]}"
+          fi
+
+  rust:
+    name: Rust ${{ matrix.crate }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        crate: [media]
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 4d8050c850a10559f6cf1a5edde3ec8b5e867016
           persist-credentials: false
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - name: Compare separate instances, shared instances and Foundation strings
+      - name: Install GPUI Linux dependencies
+        if: matrix.crate == 'gpui' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Install Metal compiler
+        if: matrix.crate == 'gpui' && runner.os == 'macOS'
+        run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - run: cargo build --locked
+        if: matrix.crate == 'gpui'
+        working-directory: Devkit/gpui
+      - uses: ./.github/actions/setup-ffmpeg
+        if: matrix.crate == 'media'
+      - name: Build and decode media fixtures
+        if: matrix.crate == 'media'
+        working-directory: Devkit/media
+        shell: bash
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked -- --nocapture --test-threads=1
+      - name: Test media C ABI
+        if: matrix.crate == 'media' && runner.os != 'Windows'
+        working-directory: Devkit/media
+        shell: bash
+        run: |
+          cc -Iinclude tests/abi.c -Ltarget/release -lloom_media -o target/abi
+          LD_LIBRARY_PATH="$PWD/target/release" target/abi
+      - name: Test Windows media C ABI
+        if: matrix.crate == 'media' && runner.os == 'Windows'
+        working-directory: Devkit/media
         shell: pwsh
         run: |
-          @'
-          import Foundation
-          final class Color: NSObject {
-              let value: Int
-              init(_ value: Int) { self.value = value }
-              override var hash: Int { value.hashValue }
-              override func isEqual(_ other: Any?) -> Bool { (other as? Color)?.value == value }
-          }
-          let mode = CommandLine.arguments[1]
-          let first = Color(10)
-          let key = NSAttributedString.Key("com.example.color")
-          let text = NSMutableAttributedString(string: "aabb")
-          for start in [0, 2] {
-              let attr: NSObject
-              switch mode {
-              case "string": attr = NSString(string: "blue")
-              case "shared": attr = first
-              case "different": attr = Color(10 + start)
-              default: attr = Color(10)
-              }
-              text.addAttribute(key, value: attr, range: NSRange(location: start, length: 2))
-          }
-          var runs = 0
-          text.enumerateAttributes(in: NSRange(location: 0, length: 4)) { _, _, _ in runs += 1 }
-          print(mode, runs)
-          precondition(runs == (mode == "different" ? 2 : 1))
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/attributes.swift"
-          swiftc "$env:RUNNER_TEMP/attributes.swift" -o "$env:RUNNER_TEMP/example.exe"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $failed = 0
-          foreach ($mode in @('string','shared','separate','different')) {
-            & "$env:RUNNER_TEMP/example.exe" $mode
-            "Attribute probe $mode returned $LASTEXITCODE"
-            if ($LASTEXITCODE -ne 0) { $failed++ }
-          }
-          if ($failed) { throw "Failed modes: $failed" }
-      - name: Build the portable test suite
-        if: ${{ !cancelled() }}
-        id: build
-        run: swift build --build-tests -j 2 -Xlinker /STACK:8388608
-      - name: Run each attributed string test in its own process
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $failed = 0
-          foreach ($test in @('testTouchingRunsWithEqualValuesJoin','testTouchingRunsWithTheirOwnFontsAndColorsStayApart','testValuesAddedOneByOneStayApart')) {
-            swift test --skip-build --filter "AttributeValueTests.$test" 2>&1 | Tee-Object "$test.log"
-            "Isolated $test returned $LASTEXITCODE"
-            if ($LASTEXITCODE -ne 0 -or !(Select-String -Path "$test.log" -Pattern 'Executed 1 test, with 0 failures')) { $failed++ }
-          }
-          if ($failed) { throw "Failed tests: $failed" }
-      - name: Check the rest of portable Loom independently
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: swift test --skip-build --skip AttributeValueTests
+          clang -Iinclude tests/abi.c target/release/loom_media.dll.lib -o target/release/abi.exe
+          if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
+          ./target/release/abi.exe
