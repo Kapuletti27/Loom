@@ -422,7 +422,7 @@ jobs:
         run: rustfmt --edition 2024 --check crates/gpui_platform_windows/src/direct_write.rs
       - name: Windows DirectWrite tests
         if: "!cancelled() && steps.candidate.outcome == 'success'"
-        run: cargo test --locked -p gpui_platform_windows --lib direct_write::tests:: -- --test-threads=1
+        run: 'cargo test --locked -p gpui_platform_windows --lib direct_write::tests:: -- --test-threads=1'
       - name: Cross-platform text system on DirectWrite
         if: "!cancelled() && steps.candidate.outcome == 'success'"
         run: cargo test --locked -p gpui_platform --test text_system -- --test-threads=1
