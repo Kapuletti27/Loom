@@ -161,7 +161,8 @@ jobs:
       - name: Run all Windows portable tests including the fixed clock-change case
         working-directory: updated
         shell: bash
-        run: MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+        run: |
+          MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
   original-macos:
     if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
     needs: validate
