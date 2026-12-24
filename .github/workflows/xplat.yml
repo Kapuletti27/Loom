@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(contains(github.event.head_commit.message, '[release only]') && '["release"]' || contains(github.event.head_commit.message, '[tests only]') && '["tests"]' || '["release","tests","portable"]') }}
+        lane: ${{ fromJSON(contains(github.event.head_commit.message, '[line check]') && '["base","head"]' || contains(github.event.head_commit.message, '[release only]') && '["release"]' || contains(github.event.head_commit.message, '[tests only]') && '["tests"]' || '["release","tests","portable"]') }}
     defaults:
       run:
         working-directory: upstream
@@ -72,7 +72,7 @@ jobs:
           MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
       - name: Build the Windows host library for both test suites
         id: host
-        if: matrix.lane == 'tests'
+        if: matrix.lane == 'tests' || matrix.lane == 'base' || matrix.lane == 'head'
         shell: bash
         run: |
           cd "$RUNNER_TEMP/run541/base/Devkit/gpui"
@@ -80,13 +80,53 @@ jobs:
           export CARGO_PROFILE_RELEASE_LTO=thin
           cargo rustc --release --locked --lib --crate-type cdylib --features capture
           cp "$CARGO_TARGET_DIR/release/loom_gpui.dll.lib" "$CARGO_TARGET_DIR/release/loom_gpui.lib"
+      - name: Reproduce the precise LineHeightTests assertion on both revisions
+        if: matrix.lane == 'base' || matrix.lane == 'head'
+        env:
+          SIDE: ${{ matrix.lane }}
+        shell: python
+        run: |
+          import json, os, pathlib, re, subprocess
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])/"run541"
+          side = os.environ["SIDE"]
+          out = pathlib.Path("../evidence").resolve()
+          lib = root/"cargo/release"
+          env = dict(os.environ, LOOM_HOST_LIBRARY=str(lib), CARGO_TARGET_DIR=str(root/"cargo"), PATH=str(lib)+os.pathsep+os.environ["PATH"])
+          tests = "LineHeightTests.testTheSystemLineGridKeepsTheInkOfEachSizeAtBothScales"
+          cmd = ["swift","test","-c","release","-Xswiftc","-enable-testing","-debug-info-format","none","-Xswiftc","-use-ld=lld"]
+          totals = []
+          for index in range(11):
+              isolated = index < 10
+              args = cmd + (["--skip-build"] if index else []) + (["--filter",tests] if isolated else [])
+              log = out/f"{side}-attempt-{index}.txt"
+              with log.open("wb") as stream:
+                  status = subprocess.run(args, cwd=root/side/"Devkit/desktop", env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=6300).returncode
+              content = log.read_text(encoding="utf-8", errors="replace")
+              passed = re.findall(r"Test Case '([^']+)' passed",content)
+              failed = re.findall(r"Test Case '([^']+)' failed",content)
+              skipped = re.findall(r"Test Case '([^']+)' skipped",content)
+              if tests not in passed+failed:
+                  print(content[-1800:])
+                  raise RuntimeError("Missing LineHeightTests result")
+              if isolated and len(passed)+len(failed)!=1:
+                  raise RuntimeError("Unexpected filter result")
+              record = dict(side=side, attempt=index, isolated=isolated, exit=status, line_passed=tests in passed, passed=len(passed), failed=len(failed), skipped=len(skipped))
+              print(record,flush=True)
+              totals.append(dict(record, failure_names=sorted(failed)))
+              if not isolated:
+                  prior = json.loads(pathlib.Path("../results-541.json").read_text(encoding="utf-8"))["desktop_xctest"]["full"]
+                  print("Other failures",sorted(set(failed)-set(prior["failed_in_both"])), flush=True)
+                  print("Previous failures now passing",sorted(set(passed)&set(prior["failed_in_both"])), flush=True)
+              (out/f"{side}-summary.json").write_text(json.dumps(totals,indent=2))
+          if any(r["exit"] for r in totals):
+              raise SystemExit("Some XCTest cases failed. See the individual runs.")
       - name: Patched desktop XCTest
         id: patched
         if: matrix.lane == 'tests'
         run: python -B ../paths541.py tests head
       - name: Original desktop XCTest
         id: original
-        if: "!cancelled() && steps.host.outcome == 'success'"
+        if: "!cancelled() && matrix.lane == 'tests' && steps.host.outcome == 'success'"
         run: python -B ../paths541.py tests base
       - name: Full patched desktop suite
         if: "!cancelled() && steps.patched.outcome == 'success'"
