@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -177,9 +177,9 @@ jobs:
           path: portable.log
           retention-days: 7
   original-macos:
-    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[compatibility]')
+    if: github.repository == 'Kapuletti27/Loom' && (contains(github.event.head_commit.message, '[compatibility]') || contains(github.event.head_commit.message, '[integration]'))
     needs: validate
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
@@ -190,11 +190,11 @@ jobs:
       - name: Verify unmodified upstream Loom3D with the same Xcode
         run: |
           sudo xcode-select --switch /Applications/Xcode_26.2.app
-          xcodebuild -downloadComponent MetalToolchain
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
           git diff --exit-code HEAD
           swift build --target Loom3D -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
   linux-comparison:
-    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[linux comparison]')
+    if: github.repository == 'Kapuletti27/Loom' && (contains(github.event.head_commit.message, '[linux comparison]') || contains(github.event.head_commit.message, '[integration]'))
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -235,19 +235,18 @@ jobs:
           run-id: 51523658752
           name: LoomDesktop-ubuntu-24.04
           path: changed
-      - name: Check Linux screenshots on both releases
+      - name: Retain the base for repeatable comparisons
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-541-linux-base
+          path: Devkit/desktop/dist/LoomDesktop.tar.gz
+          retention-days: 3
+      - name: Compare Linux frames with same-build controls
         run: |
           mkdir -p evidence
           tar -xzf changed/LoomDesktop.tar.gz -C changed
-          cp harness/path-rings.loom Benchmarks/LoomLayoutBench/Scenes/Scenarios/kit.loom evidence/
-          for theme in Day Night; do
-            Devkit/desktop/dist/LoomDesktop/LoomDesktop evidence/path-rings.loom --theme "$theme" --shot "evidence/base-$theme.png"
-            changed/LoomDesktop/LoomDesktop evidence/path-rings.loom --theme "$theme" --shot "evidence/head-$theme.png"
-            identify -format '%f %wx%h %k colors %#\n' "evidence/base-$theme.png" "evidence/head-$theme.png"
-            test "$(identify -format '%k' "evidence/base-$theme.png")" -ge 32
-            compare -metric AE "evidence/base-$theme.png" "evidence/head-$theme.png" null:
-          done
-          test "$(identify -format '%#' evidence/base-Day.png)" != "$(identify -format '%#' evidence/base-Night.png)"
+          python3 -m pip install --only-binary=:all: Pillow
+          python3 -B harness/pixels541.py Devkit/desktop/dist/LoomDesktop changed/LoomDesktop
       - name: Test drop and selection on both releases
         if: "!cancelled()"
         working-directory: Devkit/desktop
@@ -274,5 +273,96 @@ jobs:
         if: always()
         with:
           name: evidence-541-linux
+          path: evidence/
+          retention-days: 7
+  windows-integration:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[integration]')
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          persist-credentials: false
+      - name: Wait for the two packages from the running Release job
+        timeout-minutes: 19
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for ($attempt = 0; $attempt -lt 34; $attempt++) {
+            $available = gh api repos/Kapuletti27/Loom/actions/runs/51522027639/artifacts --jq '.artifacts[].name'
+            if ($available -contains 'desktop-541-windows') { break }
+            Start-Sleep -Seconds 30
+          }
+          if ($available -notcontains 'desktop-541-windows') { throw 'The Release artifact is unavailable' }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51522027639
+          name: desktop-541-windows
+          path: builds
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - name: Check the two Windows package layouts
+        run: |
+          foreach ($side in @('base','head')) {
+            $exe = "builds/$side/Devkit/desktop/dist/LoomDesktop/LoomDesktop.exe"
+            if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
+            Get-FileHash -LiteralPath $exe
+          }
+      - name: Compare Windows frames with same-build controls
+        run: |
+          python -m pip install --only-binary=:all: Pillow
+          python -B harness/pixels541.py builds/base/Devkit/desktop/dist/LoomDesktop builds/head/Devkit/desktop/dist/LoomDesktop
+      - name: Launch both packages and check process lifetime
+        if: "!cancelled()"
+        run: |
+          foreach ($side in @('base','head')) {
+            $folder = (Resolve-Path "builds/$side/Devkit/desktop/dist/LoomDesktop").Path
+            $app = Start-Process -FilePath "$folder/LoomDesktop.exe" -ArgumentList "$folder/demo/welcome.loom" -PassThru -WindowStyle Hidden
+            try {
+              Start-Sleep -Seconds 10
+              $app.Refresh()
+              if ($app.HasExited) { throw "$side exited early" }
+              Write-Host "$side remained running for ten seconds"
+            } finally {
+              if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+            }
+          }
+      - name: Compare drop, selection and IME at four scales
+        if: "!cancelled()"
+        shell: bash
+        working-directory: Devkit/desktop
+        run: |
+          mkdir -p ../../evidence
+          result=0
+          for kind in drop selection ime; do
+            args=()
+            if [[ "$kind" == ime ]]; then args=(replay); fi
+            for side in base head; do
+              rc=0
+              python "Tests/$kind/check.py" "${args[@]}" "../../builds/$side/Devkit/desktop/dist/LoomDesktop" > "../../evidence/$side-$kind.txt" || rc=$?
+              echo "$kind $side returned $rc"
+              if ((rc != 0)); then result=1; fi
+            done
+            cat "../../evidence/base-$kind.txt"
+            if diff -u "../../evidence/base-$kind.txt" "../../evidence/head-$kind.txt"; then
+              echo "$kind identical"
+            else
+              result=1
+            fi
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-windows-integration
           path: evidence/
           retention-days: 7
