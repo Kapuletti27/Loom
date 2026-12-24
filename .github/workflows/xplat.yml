@@ -1,4 +1,4 @@
-name: Windows media integration
+name: Windows Swift and desktop diagnostics
 on:
   push:
     branches: [experiment/media-video-tests]
@@ -6,89 +6,73 @@ on:
 permissions:
   contents: read
 jobs:
-  encoder:
-    name: Windows video / ${{ matrix.variant }}
+  portable:
+    name: Isolate the Windows attributed string failure
     runs-on: windows-latest
-    timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: main
-            revision: cc947ee444f7109db07153d394f7d21d23353214
-          - variant: candidate
-            revision: 4d8050c850a10559f6cf1a5edde3ec8b5e867016
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.revision }}
-          fetch-depth: 5
+          ref: 4d8050c850a10559f6cf1a5edde3ec8b5e867016
           persist-credentials: false
-      - name: Verify source and diff
-        shell: bash
-        run: |
-          git rev-parse HEAD
-          git diff --check cc947ee444f7109db07153d394f7d21d23353214 HEAD
-          bash scripts/unsafe-diff.sh cc947ee444f7109db07153d394f7d21d23353214 HEAD
-          rustc -Vv
-      - uses: ./.github/actions/setup-ffmpeg
-      - name: Windows video unit and file tests
-        working-directory: Devkit/gpui
-        shell: pwsh
-        run: |
-          cargo test --release --locked --features capture --lib desktop::video::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object video.log
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path video.log -Pattern 'test result: ok\. [1-9][0-9]* passed')) { throw 'Video tests failed or missing' }
-      - name: Run the full GPUI suite
-        if: always() && !cancelled()
-        working-directory: Devkit/gpui
-        run: cargo test --release --locked --features capture -- --nocapture --test-threads=1
-      - name: Build the Windows host for Swift
-        id: host
-        if: always() && !cancelled()
-        working-directory: Devkit/gpui
-        shell: pwsh
-        run: |
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
-      - uses: actions/checkout@v4
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
-        with:
-          repository: TelegramMessenger/telegram-macos
-          ref: 8c540e3d7f96d0640f3e924fd643307ff8b62573
-          path: client
-          persist-credentials: false
-          sparse-checkout: |
-            packages/PlatformServices
-            packages/PlatformIsolation
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
         with:
           swift-version: swift-6.2.3-release
           swift-build: 6.2.3-RELEASE
-      - name: Verify seven Swift encoder tests with PlatformServices
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+      - name: Compare separate instances, shared instances and Foundation strings
         shell: pwsh
         run: |
-          $env:LOOM_PLATFORM_SERVICES=(Resolve-Path client/packages/PlatformServices).Path
-          $env:LOOM_HOST_LIBRARY=(Resolve-Path Devkit/gpui/target/release).Path
-          $env:PATH="$env:LOOM_HOST_LIBRARY;$env:PATH"
-          Set-Location Devkit/desktop
-          swift test -c release -Xswiftc -enable-testing -debug-info-format none -Xswiftc -use-ld=lld --filter VideoEncoderTests 2>&1 | Tee-Object encoder.log
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path encoder.log -Pattern 'Executed 7 tests?, with 0 failures')) { throw 'Swift encoder tests failed or missing' }
-      - name: Report skipped codec paths explicitly in a separate probe
-        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
-        working-directory: Devkit/gpui
-        shell: pwsh
-        run: |
-          $path='src/desktop/video/tests.rs'
-          $src=[IO.File]::ReadAllText((Resolve-Path $path))
-          foreach ($codec in @('H264','Hevc')) {
-            $guard='if !has_encoder(CodecSubtypes::VideoFormat'+$codec+'()) {'
-            if (!$src.Contains($guard)) { throw 'Unexpected test layout' }
-            $src=$src.Replace($guard, $guard + ' eprintln!("Unavailable codec: '+$codec+'");')
+          @'
+          import Foundation
+          final class Color: NSObject {
+              let value: Int
+              init(_ value: Int) { self.value = value }
+              override var hash: Int { value.hashValue }
+              override func isEqual(_ other: Any?) -> Bool { (other as? Color)?.value == value }
           }
-          $src=$src.Replace('if first == Event::Finished(false) {','if first == Event::Finished(false) { eprintln!("HEVC unavailable at start");')
-          [IO.File]::WriteAllText((Resolve-Path $path), $src)
-          cargo test --release --locked --features capture --lib desktop::video::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object probe.log
-          if ($LASTEXITCODE -ne 0 -or (Select-String -Path probe.log -Pattern 'Unavailable codec: H264')) { throw 'Incomplete H.264 coverage' }
+          let mode = CommandLine.arguments[1]
+          let first = Color(10)
+          let key = NSAttributedString.Key("com.example.color")
+          let text = NSMutableAttributedString(string: "aabb")
+          for start in [0, 2] {
+              let attr: NSObject
+              switch mode {
+              case "string": attr = NSString(string: "blue")
+              case "shared": attr = first
+              case "different": attr = Color(10 + start)
+              default: attr = Color(10)
+              }
+              text.addAttribute(key, value: attr, range: NSRange(location: start, length: 2))
+          }
+          var runs = 0
+          text.enumerateAttributes(in: NSRange(location: 0, length: 4)) { _, _, _ in runs += 1 }
+          print(mode, runs)
+          precondition(runs == (mode == "different" ? 2 : 1))
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/attributes.swift"
+          swiftc "$env:RUNNER_TEMP/attributes.swift" -o "$env:RUNNER_TEMP/example.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $failed = 0
+          foreach ($mode in @('string','shared','separate','different')) {
+            & "$env:RUNNER_TEMP/example.exe" $mode
+            "Attribute probe $mode returned $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          if ($failed) { throw "Failed modes: $failed" }
+      - name: Build the portable test suite
+        if: ${{ !cancelled() }}
+        id: build
+        run: swift build --build-tests -j 2 -Xlinker /STACK:8388608
+      - name: Run each attributed string test in its own process
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($test in @('testTouchingRunsWithEqualValuesJoin','testTouchingRunsWithTheirOwnFontsAndColorsStayApart','testValuesAddedOneByOneStayApart')) {
+            swift test --skip-build --filter "AttributeValueTests.$test" 2>&1 | Tee-Object "$test.log"
+            "Isolated $test returned $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0 -or !(Select-String -Path "$test.log" -Pattern 'Executed 1 test, with 0 failures')) { $failed++ }
+          }
+          if ($failed) { throw "Failed tests: $failed" }
+      - name: Check the rest of portable Loom independently
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: swift test --skip-build --skip AttributeValueTests
