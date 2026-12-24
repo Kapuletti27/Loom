@@ -29,7 +29,7 @@ jobs:
           bash scripts/unsafe-diff.sh - < ../desktop-paths.patch
           python3 -B -m unittest discover -s tools/arena -p test_arena.py
   windows:
-    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]')
+    if: github.repository == 'Kapuletti27/Loom' && !contains(github.event.head_commit.message, '[compatibility]') && !contains(github.event.head_commit.message, '[linux comparison]') && !contains(github.event.head_commit.message, '[portable retry]') && !contains(github.event.head_commit.message, '[integration]') && !contains(github.event.head_commit.message, '[arena retry]')
     needs: validate
     runs-on: windows-latest
     timeout-minutes: 310
@@ -364,5 +364,109 @@ jobs:
         if: always()
         with:
           name: evidence-541-windows-integration
+          path: evidence/
+          retention-days: 7
+  windows-arena:
+    if: github.repository == 'Kapuletti27/Loom' && contains(github.event.head_commit.message, '[arena retry]')
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 14a8058f32553d16a95929cb90b4d496f57cd159
+          path: upstream
+          persist-credentials: false
+      - name: Create the same two source trees
+        working-directory: upstream
+        run: python -B ../paths541.py prepare
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51522027639
+          name: desktop-541-windows
+          path: ${{ runner.temp }}/run541
+      - name: Check build hashes and select a supported full-height display for Arena
+        working-directory: upstream
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        shell: python
+        run: |
+          import ctypes as C
+          import hashlib, json, os, pathlib, subprocess, sys
+          from ctypes import wintypes as W
+          assert os.environ["GITHUB_ACTIONS"] == "true" and os.environ["HOST_KIND"] == "github-hosted"
+          pinned = {
+              "base": ["bbeae70a453e5c0d726ea6ecf2a397d293de448d0d2e8fb331aff73a45a5857d", "06dabe3cbb3787dced82c79b8de9dc70f427fbc75602f52d1f64fcd6255f5dd9"],
+              "head": ["3e55c7f24f5351b7eb73b2e391e12399eafd5d1ade8146a0af4b0a8389cca5de", "6b057b3e5199900887a54e26c5ee11ea77045f67d7c439e5fa6bfcd1e3b12673"]
+          }
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])/"run541"
+          out = pathlib.Path("../evidence")
+          for side, expected in pinned.items():
+              folder = root/side/"Devkit/desktop/dist/LoomDesktop"
+              actual = {file: hashlib.sha256((folder/file).read_bytes()).hexdigest()
+                        for file in ("LoomDesktop.exe", "loom_gpui.dll")}
+              if list(actual.values()) != expected:
+                  raise ValueError("Unexpected package for " + side)
+              print(side, actual, flush=True)
+              (out/(side+"-binaries.json")).write_text(json.dumps(actual))
+
+          class Mode(C.Structure):
+              _fields_ = [
+                  ("device", W.WCHAR*32), ("spec", W.WORD), ("driver", W.WORD),
+                  ("size", W.WORD), ("extra", W.WORD), ("fields", W.DWORD),
+                  ("position", W.POINT), ("rotation", W.DWORD), ("fixed", W.DWORD),
+                  ("options", W.WORD*5), ("form", W.WCHAR*32), ("dpi", W.WORD),
+                  ("bits", W.DWORD), ("width", W.DWORD), ("height", W.DWORD),
+                  ("flags", W.DWORD), ("frequency", W.DWORD), ("tail", W.DWORD*8)
+              ]
+          assert C.sizeof(Mode) == 220 and Mode.width.offset == 172
+          api = C.WinDLL("user32")
+          api.SetProcessDPIAware()
+          def mode(n):
+              m = Mode()
+              m.size = C.sizeof(m)
+              if api.EnumDisplaySettingsW(None, W.DWORD(n), C.byref(m)):
+                  return m
+          old = mode(-1)
+          modes = []
+          for n in range(4096):
+              m = mode(n)
+              if m is None:
+                  break
+              if m.bits == old.bits:
+                  modes.append(m)
+          print("Initial display", old.width, old.height, "supported", sorted({(m.width, m.height) for m in modes}), flush=True)
+          changed = False
+          try:
+              if old.height < 1440 or old.width < 800:
+                  for m in sorted(modes, key=lambda v: (abs(v.height-1600), v.width)):
+                      if m.height < 1440 or m.width < 800:
+                          continue
+                      m.fields = 0x180000
+                      if api.ChangeDisplaySettingsW(C.byref(m), 2) == 0 and api.ChangeDisplaySettingsW(C.byref(m), 4) == 0:
+                          changed = True
+                          break
+              actual = mode(-1)
+              print("Arena display", actual.width, actual.height, flush=True)
+              (out/"display.json").write_text(json.dumps([actual.width, actual.height]))
+              if actual.height < 1440:
+                  raise RuntimeError("No full-height virtual display mode on this runner")
+              subprocess.run([sys.executable, "-B", "../paths541.py", "duel"], check=True)
+          finally:
+              if changed:
+                  old.fields = 0x180000
+                  print("Display restore result", api.ChangeDisplaySettingsW(C.byref(old), 4))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-541-arena
           path: evidence/
           retention-days: 7
