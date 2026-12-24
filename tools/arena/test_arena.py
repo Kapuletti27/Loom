@@ -94,6 +94,23 @@ class Judging(unittest.TestCase):
         busy = arena.compare(report(10), report(8), repeat=(report(10)["benches"], report(8, busy=True)["benches"]))
         self.assertFalse(busy["passed"])
 
+    def test_a_crash_in_one_half_of_the_repeat_blocks_the_win(self):
+        for crash_first in (False, True):
+            completed = report(8)["benches"]
+            crash = {"fling": {"tracks": {}, "failed": {"fling": "crashed"}}}
+            head = arena.merge(crash, completed) if crash_first else arena.merge(completed, crash)
+            result = arena.compare(report(10), report(8), repeat=(report(10)["benches"], head))
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["points"], 0)
+            self.assertEqual(result["gates"], ["fling fails: crashed"])
+
+    def test_a_failure_shared_by_both_sides_of_the_repeat_is_not_new(self):
+        def again(value):
+            return report(value, failed={"screen": "unavailable"})["benches"]
+        result = arena.compare(report(10), report(8), repeat=(again(10), again(8)))
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["gates"], [])
+
     def test_fewer_instructions_need_no_repeat(self):
         head = report(10)
         head["benches"]["fling"]["tracks"]["instructions"] = arena.track([90, 90.1, 89.9])
