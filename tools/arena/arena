@@ -454,9 +454,13 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
                 gates.append(f"{name} is missing after the change")
                 continue
             one, two = before[name], after[name]
-            for part, reason in two["failed"].items():
-                if part not in one["failed"]:
-                    gates.append(f"{part} fails: {reason[:160]}")
+            turns = [(one, two)]
+            if not scope and repeat and name in repeat[0]:
+                turns.append((repeat[0][name], repeat[1][name]))
+            for was, now in turns:
+                for part, reason in now["failed"].items():
+                    if part not in was["failed"]:
+                        gates.append(f"{part} fails: {reason[:160]}")
             for track, data in one["tracks"].items():
                 if track in two["tracks"] and (not scope or track == "instructions"):
                     row = {"bench": name, "other": bool(scope), **compare_track(track, data, two["tracks"][track])}
@@ -469,7 +473,6 @@ def compare(base, head, others=None, pictures=None, records=None, edited=(), rep
                 continue
             if two.get("heap", 0) > one.get("heap", 0) * (1 + HEAP_SLACK[0]) + HEAP_SLACK[1]:
                 gates.append(f"{name} keeps more allocations: {one['heap']:.0f} to {two['heap']:.0f}")
-            turns = [(one, two)] + ([(repeat[0][name], repeat[1][name])] if repeat and name in repeat[0] else [])
             sides = [side for turn in turns for side in turn]
             if any("unread" in side for side in sides) or any("growth" in was for was, _ in turns) and not all("growth" in side for side in sides):
                 gates.append(f"{name} has no memory reading after the measured frames")
