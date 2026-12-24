@@ -64,7 +64,7 @@ extension Painter {
         }
         let fields = value.fields
         if let fields, let data = fields["path"]?.asString {
-            guard let content = frame?.path?.content ?? images.path(data)?.content, let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = content.box(node) else {
+            guard let (content, node, box) = images.pathOutline(data, mask: frame?.path) else {
                 return .shape(CGRect(origin: bounds.origin, size: .zero), radius: 0)
             }
             return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")

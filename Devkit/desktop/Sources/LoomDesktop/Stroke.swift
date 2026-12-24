@@ -112,6 +112,7 @@ private final class StrokeOutline {
     let edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)]
     let length: Double
     private var halves: [StrokeHalves]
+    private var lastEnd: (index: Int, distance: Double, parameter: Double)?
 
     init(_ content: VectorContent, _ node: VectorNode) {
         var edges: [(edge: StrokeEdge, length: Double, move: Bool, close: Bool)] = []
@@ -155,6 +156,13 @@ private final class StrokeOutline {
         if distance >= length { return 1 }
         guard edge.controls != nil else { return distance / length }
         return edge.parameter(distance, &halves[index])
+    }
+
+    func endParameter(_ index: Int, at distance: Double) -> Double {
+        if let lastEnd, lastEnd.index == index, lastEnd.distance == distance { return lastEnd.parameter }
+        let value = parameter(index, at: distance)
+        lastEnd = (index, distance, value)
+        return value
     }
 }
 
@@ -206,7 +214,7 @@ extension VectorContent {
         func draw(_ index: Int, offset: Double, lower: Double, upper: Double, move: Bool) {
             let (edge, length, _, _) = outline.edges[index]
             let t0 = lower > offset ? outline.parameter(index, at: lower - offset) : 0
-            let t1 = upper < offset + length ? outline.parameter(index, at: upper - offset) : 1
+            let t1 = upper < offset + length ? outline.endParameter(index, at: upper - offset) : 1
             var part = t1 < 1 ? edge.split(t1).0 : edge
             if t0 > 0 { part = part.split(t0 / t1).1 }
             if move {

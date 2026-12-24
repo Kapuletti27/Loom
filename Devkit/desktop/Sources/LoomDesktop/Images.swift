@@ -44,7 +44,19 @@ final class Images {
     private let media: [String: String]
     private var arts: [String: Art?] = [:]
     private(set) var handles: [String: UInt32] = [:]
-    private var paths: [String: LoomVector?] = [:]
+    private struct CompiledPath {
+        let vector: LoomVector
+        let outline: (node: VectorNode, box: CGRect)?
+
+        init(_ vector: LoomVector) {
+            self.vector = vector
+            outline = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }).flatMap { node in
+                vector.content.box(node).map { (node, $0) }
+            }
+        }
+    }
+
+    private var paths: [String: CompiledPath?] = [:]
     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
@@ -222,11 +234,22 @@ final class Images {
         return try? LoomSVG.compile("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\"><path d=\"\(clean)\"/></svg>").vector
     }
 
-    func path(_ data: String) -> LoomVector? {
+    private func compiledPath(_ data: String) -> CompiledPath? {
         if let known = paths[data] { return known }
-        let made = Self.compilePath(data)
+        let made = Self.compilePath(data).map(CompiledPath.init)
         if paths.count > 512 { paths.removeAll() }
         paths[data] = .some(made)
         return made
+    }
+
+    func path(_ data: String) -> LoomVector? { compiledPath(data)?.vector }
+
+    func pathOutline(_ data: String, mask: PathFrame? = nil) -> (VectorContent, VectorNode, CGRect)? {
+        if let mask {
+            guard let box = mask.content.box(mask.node) else { return nil }
+            return (mask.content, mask.node, box)
+        }
+        guard let path = compiledPath(data), let outline = path.outline else { return nil }
+        return (path.vector.content, outline.node, outline.box)
     }
 }

@@ -1191,10 +1191,10 @@ final class Painter {
 
     func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect, frame: PathFrame? = nil) -> (VectorContent, VectorNode, Canvas)? {
         let s = e.style
-        guard let vector = images.path(s.pathData), let node = vector.content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = vector.content.box(node) else { return nil }
+        guard let (content, node, box) = images.pathOutline(s.pathData) else { return nil }
         var inner = c
         if s.contentMode != "original" { inner.t = PathFrame.fit(box, in: bounds.size).then(c.t) }
-        return (frame?.content ?? vector.content, frame?.node ?? node, inner)
+        return (frame?.content ?? content, frame?.node ?? node, inner)
     }
 
     private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
