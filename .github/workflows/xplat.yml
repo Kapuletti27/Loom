@@ -1,67 +1,151 @@
-name: First GIF frame through LoomMediaNative
-
+name: Read large PNGs through LoomMediaNative
 on:
   push:
-    branches: [experiment/gif-first-client]
-  workflow_dispatch:
-
+    branches: [experiment/large-png-check]
 permissions:
   contents: read
-
 jobs:
   compare:
-    if: github.repository == 'Kapuletti27/Loom' && github.ref == 'refs/heads/experiment/gif-first-client'
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 3e293084617703a732fb2e3ab9a61016157c5734
-          fetch-depth: 2
+          repository: TelegramMessenger/Loom
+          ref: bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 4c5dd14f75a137ee8141abe82880a8a00a98ca5f
+          ref: 8a3c44ca736b03e25593456e64fb781421c6ffbf
           path: .client
           persist-credentials: false
           sparse-checkout: packages/ImageDecodeXPC/Sources/LoomMediaNative
-      - name: Verify exact sources and single-file change
+      - name: Verify upstream files and the experimental patch
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c755b4fad69ecfbfa2e1f6ecc2c74f3452b0593a
-          test "$(git diff --name-only HEAD^ HEAD)" = Devkit/media/src/gif.rs
-          test "$(git rev-parse HEAD^:Devkit/media/src/gif.rs)" = 23d54c83788c5f9a289afe9de204b9365818e995
-          test "$(git rev-parse HEAD:Devkit/media/src/gif.rs)" = af531b54ec27a89e3cb590f30ebc34ec89879b0f
+          test "$(git rev-parse HEAD)" = bc052b3a8203aa2555c9a145dc5661f8c3bbfc35
+          test "$(git rev-parse HEAD:Devkit/media/src/large_png.rs)" = 426ccdcbe3ff9f405a0e7f521c00770f3764bbcf
+          test "$(git rev-parse HEAD:Devkit/media/Cargo.lock)" = 664e75bc9be731d5cfc30cae046adcf4233563d1
           client=packages/ImageDecodeXPC/Sources/LoomMediaNative
           test "$(git -C .client rev-parse "HEAD:$client/LoomMediaNative.c")" = cb376bdc80bcd7fea9ee81b3da1fa1e2ddf51db3
           test "$(git -C .client rev-parse "HEAD:$client/include/LoomMediaNative.h")" = 06a71df37a3523fd9cfabe7bfdde6302c663fccd
-          git diff --check HEAD^ HEAD
-          git diff HEAD^ HEAD | bash scripts/unsafe-diff.sh -
+          cat >png.patch <<'PATCH'
+          diff --git a/Devkit/media/src/large_png.rs b/Devkit/media/src/large_png.rs
+          index d260460..8270796 100644
+          --- a/Devkit/media/src/large_png.rs
+          +++ b/Devkit/media/src/large_png.rs
+          @@ -6,7 +6,7 @@ use std::io::Cursor;
+           pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               let mut decoder = Decoder::new_with_limits(Cursor::new(data), Limits { bytes: 8 << 20 });
+               decoder.set_ignore_text_chunk(true);
+          -    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+          +    decoder.set_transformations(Transformations::normalize_to_color8());
+               let header = decoder.read_header_info().ok()?;
+               let (width, height) = (header.width, header.height);
+               if header.interlaced
+          @@ -23,20 +23,26 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+               if info.animation_control.is_some() || info.frame_control.is_some() {
+                   return None;
+               }
+          -    let gray = match reader.output_color_type() {
+          -        (ColorType::Rgba, BitDepth::Eight) => false,
+          -        (ColorType::GrayscaleAlpha, BitDepth::Eight) => true,
+          +    let channels = match reader.output_color_type() {
+          +        (ColorType::Grayscale, BitDepth::Eight) => 1,
+          +        (ColorType::GrayscaleAlpha, BitDepth::Eight) => 2,
+          +        (ColorType::Rgb, BitDepth::Eight) => 3,
+          +        (ColorType::Rgba, BitDepth::Eight) => 4,
+                   _ => return None,
+               };
+               let colors = info
+                   .icc_profile
+                   .as_deref()
+          -        .and_then(|profile| Colors::profile::<4>(profile, gray));
+          +        .and_then(|profile| Colors::profile::<4>(profile, channels <= 2));
+               let orientation = info
+                   .exif_metadata
+                   .as_deref()
+                   .and_then(Orientation::from_exif_chunk);
+          -    let stride = width as usize * 4;
+          +    let packed = match channels {
+          +        1 | 3 if colors.is_none() => channels,
+          +        _ => 4,
+          +    };
+          +    let stride = width as usize * packed;
+               let rows = (1 << 20) / stride / step as usize * step as usize;
+               let mut stripe = vec![0; rows.min(height as usize) * stride];
+               let mut pixels = Vec::with_capacity(size.bytes);
+          @@ -44,24 +50,36 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
+                   let block = &mut stripe[..rows.min(height as usize - top) * stride];
+                   for line in block.chunks_exact_mut(stride) {
+                       let row = reader.next_row().ok()??;
+          -            if gray {
+          -                for (to, &[l, a]) in line
+          +            let data = row.data();
+          +            if packed == channels {
+          +                line.copy_from_slice(data);
+          +            } else {
+          +                for (out, pixel) in line
+                               .as_chunks_mut::<4>()
+                               .0
+                               .iter_mut()
+          -                    .zip(row.data().as_chunks::<2>().0)
+          +                    .zip(data.chunks_exact(channels))
+                           {
+          -                    *to = [l, l, l, a];
+          +                    *out = match *pixel {
+          +                        [l] => [l, l, l, 255],
+          +                        [l, a] => [l, l, l, a],
+          +                        [r, g, b] => [r, g, b, 255],
+          +                        _ => return None,
+          +                    };
+                           }
+          -            } else {
+          -                line.copy_from_slice(row.data());
+                       }
+                   }
+                   if let Some(colors) = &colors {
+                       colors.apply::<4>(block);
+                   }
+          -        premultiply(block);
+          -        pixels.extend(still::shrunk::<4>(block, width, step));
+          +        pixels.extend(match packed {
+          +            1 => still::shrunk::<1>(block, width, step),
+          +            3 => still::shrunk::<3>(block, width, step),
+          +            _ => {
+          +                premultiply(block);
+          +                still::shrunk::<4>(block, width, step)
+          +            }
+          +        });
+               }
+               reader.finish().ok()?;
+               if let Some(orientation) = orientation {
+          PATCH
+          git apply --check --whitespace=error png.patch
           rustc --version
           clang --version
           if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
-          "$py" --version
-          echo "GIF_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "PNG_PYTHON=$py" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-ffmpeg
-      - name: Build both Release libraries and the application C wrappers
+      - name: Test both locked Release builds and the C ABI
         shell: bash
         working-directory: Devkit/media
         run: |
           set -euo pipefail
           client=../../.client/packages/ImageDecodeXPC/Sources/LoomMediaNative
           for side in base head; do
-            if [ "$side" = base ]; then
-              git show HEAD^:Devkit/media/src/gif.rs >src/gif.rs
-            else
-              git show HEAD:Devkit/media/src/gif.rs >src/gif.rs
+            if [ "$side" = head ]; then
+              (cd ../.. && git apply --whitespace=error png.patch && git diff --check && git diff | bash scripts/unsafe-diff.sh -)
+              test "$(git hash-object --path=src/large_png.rs src/large_png.rs)" = 974ceb2eedefce358dd3b6e641b7726dda2e2452
             fi
-            echo "$side $(git hash-object src/gif.rs)"
+            echo "$side $(git hash-object src/large_png.rs)"
             mkdir -p "target/$side"
             cargo build --locked --release
             cargo test --locked --release -- --test-threads=1
@@ -80,373 +164,158 @@ jobs:
                 -L"target/$side" -lloom_media -o "target/$side/wrapper.so"
             fi
           done
-          git diff --exit-code -- src/gif.rs
+          test "$(git diff --name-only)" = Devkit/media/src/large_png.rs
           if [ "$RUNNER_OS" = Windows ]; then ext=loom_media.dll; else ext=libloom_media.so; fi
           if cmp -s "target/base/$ext" "target/head/$ext"; then exit 1; fi
           sha256sum "target/base/$ext" "target/head/$ext"
-      - name: Generate 17 inputs and compare pixels, timestamps and first-frame timings
+      - name: Compare pixels and interleaved read times
         shell: bash
         working-directory: Devkit/media
         run: |
           set -euo pipefail
-          mkdir -p examples
-          cat >examples/gif_inputs.rs <<'RUST'
-          use ::gif::{DisposalMethod, Encoder, Frame};
-
-          fn fixture(case: &str) -> Vec<u8> {
-              let (width, height, count, side) = match case {
-                  "screen" => (480, 360, 100, 36),
-                  "large" => (2048, 1536, 10, 96),
-                  "sticker" => (256, 256, 90, 84),
-                  "wide" => (512, 300, 80, 16),
-                  "full" => (480, 270, 80, 0),
-                  "noise" => (480, 360, 24, 0),
-                  "tiny" => (16, 16, 200, 0),
-                  "single" => (480, 270, 1, 0),
-                  "flat" => (511, 257, 90, 8),
-                  "limits" => (33, 73, 600, 2),
-                  "long" => (64, 48, 605, 8),
-                  "edges" => (205, 157, 150, 4),
-                  "badge" => (256, 256, 90, 44),
-                  "quarter" => (512, 256, 80, 64),
-                  "still" => (320, 180, 110, 12),
-                  "mixed" => (173, 177, 120, 12),
-                  "sample" => return include_bytes!("../fixtures/sample.gif").to_vec(),
-                  _ => panic!("unknown case {case}"),
-              };
-              let palette: Vec<u8> = (0..=255u8)
-                  .flat_map(|i| [i, i.wrapping_mul(7), !i])
-                  .collect();
-              let mut data = Vec::new();
-              let mut stream = Encoder::new(&mut data, width as u16, height as u16, &palette).unwrap();
-              let mut seed = 0xdbc270e9u32;
-              for i in 0..count {
-                  let full = side == 0 || (i == 0 && !matches!(case, "sticker" | "badge"));
-                  let (w, h) = if full {
-                      (width, height)
-                  } else if case == "wide" {
-                      (width, side)
-                  } else {
-                      (side, side)
-                  };
-                  let x = (13 * i) % (width - w + 1);
-                  let y = if full {
-                      0
-                  } else if case == "edges" {
-                      [0, 1, height - h, height / 2][i % 4]
-                  } else {
-                      (i * 3 + height / 4) % (height - h + 1)
-                  };
-                  let buffer: Vec<u8> = (0..w * h)
-                      .map(|k| {
-                          let (col, row) = (k % w, k / w);
-                          seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                          match case {
-                              "noise" | "limits" => (seed >> 24) as u8,
-                              "flat" if i % 3 != 0 => 1,
-                              "still" => 2,
-                              "sticker" | "badge"
-                                  if col.abs_diff(w / 2).pow(2) + row.abs_diff(h / 2).pow(2)
-                                      > (w / 2).pow(2) =>
-                              {
-                                  0
-                              }
-                              "sticker" | "badge" => 1 + ((i + row / 5 + col / 6) % 12) as u8,
-                              "screen" | "large" if full => ((col / 12 ^ row / 14) % 16) as u8,
-                              _ => ((col + row + i * 2) % 255 + 1) as u8,
-                          }
-                      })
-                      .collect();
-                  stream
-                      .write_frame(&Frame {
-                          width: w as u16,
-                          height: h as u16,
-                          left: x as u16,
-                          top: y as u16,
-                          delay: (1 + i % 7) as u16,
-                          dispose: match case {
-                              "sticker" | "badge" => DisposalMethod::Previous,
-                              "edges" | "limits" | "mixed" => [
-                                  DisposalMethod::Keep,
-                                  DisposalMethod::Previous,
-                                  DisposalMethod::Background,
-                                  DisposalMethod::Any,
-                              ][i % 4],
-                              _ => DisposalMethod::Keep,
-                          },
-                          transparent: (matches!(case, "sticker" | "badge" | "noise")).then_some(0),
-                          buffer: buffer.into(),
-                          ..Frame::default()
-                      })
-                      .unwrap();
-              }
-              drop(stream);
-              data
-          }
-
-          fn main() {
-              std::fs::create_dir_all("target/inputs").unwrap();
-              for case in [
-                  "sample", "screen", "sticker", "wide", "large", "flat", "full", "noise", "tiny",
-                  "single", "limits", "edges", "badge", "quarter", "still", "mixed", "long",
-              ] {
-                  std::fs::write(format!("target/inputs/{case}.gif"), fixture(case)).unwrap();
-              }
-          }
-          RUST
-          cargo run --locked --release --example gif_inputs
-          cat >target/compare.py <<'PYTHON'
-          """Run as a file from Devkit/media with Python 3.11+ and the two client wrappers."""
+          cat >target/read.py <<'PY'
+          """Large PNG probe for the public C entry point used by ImageDecodeXPC."""
           import ctypes as C
+          from contextlib import ExitStack
           import hashlib
+          from itertools import permutations
           import os
+          from pathlib import Path
+          from statistics import median
           import struct
           import subprocess
           import sys
-          from contextlib import ExitStack, contextmanager
-          from pathlib import Path
-          from statistics import median
           from time import perf_counter_ns
+          import zlib
 
-          TARGET = Path("target").resolve()
-          # (frames, duration in microseconds) in render-local/verification.json order.
-          CASES = {
-              "sample": (4, 1000000), "screen": (100, 5300000), "sticker": (90, 4740000),
-              "wide": (80, 4220000), "large": (10, 520000), "flat": (90, 4740000),
-              "full": (80, 4220000), "noise": (24, 1260000), "tiny": (200, 10550000),
-              "single": (1, 100000), "limits": (600, 31690000), "edges": (150, 7920000),
-              "badge": (90, 4740000), "quarter": (80, 4220000), "still": (110, 5790000),
-              "mixed": (120, 6390000), "long": (605, 31970000),
-          }
-          # SHA-256 of the concatenated raw stream digests from the Rust render check.
-          REFERENCE = "2583a289f5b99f88f9157e1d9c49e185fdb8c05e505468cf381497406b1bf3db"
-          BATCH = dict(large=1, sample=200, sticker=48, flat=8, quarter=8, noise=3, long=20)
+          TARGET = Path('target').resolve()
+          CASES = [
+              ('rgb',8193,257,2,8),('gray',8193,257,0,8),
+              ('rgb16',8193,131,2,16),('gray16',8193,131,0,16),
+              ('tall-rgb',1080,10001,2,8),('tall-gray',1080,10001,0,8),
+              ('rgba',8193,257,6,8),('gray-alpha',8193,257,4,8),
+              ('rgb-key',8193,257,2,8),('gray-key',8193,257,0,8),
+              ('palette',16401,43,3,8),('palette-key',16401,43,3,8),
+              ('small',640,480,2,8),('step4',47,24581,2,8),
+          ]
 
 
-          def dimensions(header):
-              assert header[:6] in (b"GIF87a", b"GIF89a")
-              w, h = struct.unpack_from("<HH", header, 6)
-              assert 0 < w <= 2048 and 0 < h <= 1536
-              return w, h
+          def chunk(kind, value):
+              return struct.pack('>I',len(value))+kind+value+struct.pack('>I',zlib.crc32(kind+value))
 
 
-          def bind(directory):
-              lib = C.CDLL(str(directory / ("wrapper.dll" if os.name == "nt" else "wrapper.so")))
-              buf, u32, u64, size = C.POINTER(C.c_uint8), C.c_uint32, C.c_uint64, C.c_size_t
-              out = C.POINTER(u32)
-              for function, result, args in (
-                  (lib.loom_animation_open, u64, [buf, size, out]),
-                  (lib.loom_animation_start, C.c_double, [u64, u32]),
-                  (lib.loom_animation_read, C.c_bool, [u64, u32, buf, size]),
-                  (lib.loom_animation_close, None, [u64]),
-                  (lib.loom_picture_read, C.c_bool, [buf, size, buf, size, out, out]),
-              ):
-                  function.restype, function.argtypes = result, args
-              return lib
-
-
-          def verify(lib, case, data, rgba, shape):
-              n, duration = CASES[case]
-              positions = (0, n // 2, n - 1)
-              refs = {}
-              output = sys.stdout.buffer
-
-              @contextmanager
-              def opened():
-                  count = C.c_uint32()
-                  handle = lib.loom_animation_open(data, len(data), C.byref(count))
-                  assert handle, (case, "open")
-                  try:
-                      assert count.value == n, (case, "frames", count.value)
-                      assert lib.loom_animation_start(handle, n) == duration / 1e6, (case, "duration")
-                      yield handle
-                  finally:
-                      lib.loom_animation_close(handle)
-
-              def read(handle, index, fill):
-                  C.memset(rgba, fill, len(rgba))
-                  assert lib.loom_animation_read(handle, index, rgba, len(rgba)), (case, index)
-
-              with opened() as handle:
-                  previous = -1
-                  for i in range(n):
-                      seconds = lib.loom_animation_start(handle, i)
-                      us = round(seconds * 1e6)
-                      assert seconds == us / 1e6 and previous < us < duration, (case, i, seconds)
-                      assert i or us == 0, case
-                      previous = us
-                      read(handle, i, 0x5A)
-                      output.write(struct.pack("<Q", us))
-                      output.write(rgba)
-                      if i in positions:
-                          refs[i] = (seconds, hashlib.sha256(rgba).digest())
-
-              # Fresh first reads at the start, middle and end, plus two rewinds.
-              for j, index in enumerate(positions):
-                  with opened() as handle:
-                      for k, i in enumerate((index, 0) if j else (index,)):
-                          read(handle, i, 0xFF if k else 0xA5)
-                          assert (lib.loom_animation_start(handle, i), hashlib.sha256(rgba).digest()) == refs[i], (
-                              case, "seek", index, i)
-                          output.write(rgba)
-              w, h = C.c_uint32(), C.c_uint32()
-              C.memset(rgba, 0x33, len(rgba))
-              assert lib.loom_picture_read(data, len(data), rgba, len(rgba), C.byref(w), C.byref(h)), case
-              assert (w.value, h.value) == shape and hashlib.sha256(rgba).digest() == refs[0][1], case
-              output.write(b"OK\n")
-              output.flush()
-
-
-          def measure(lib, case, data, rgba):
-              start, read, close = lib.loom_animation_open, lib.loom_animation_read, lib.loom_animation_close
-              count = C.c_uint32()
-              ptr, length, capacity = C.byref(count), len(data), len(rgba)
-              elapsed = 0
-              for _ in range(BATCH[case]):
-                  before = perf_counter_ns()
-                  handle = start(data, length, ptr)
-                  try:
-                      ok = handle and read(handle, 0, rgba, capacity)
-                      elapsed += perf_counter_ns() - before
-                      assert ok and count.value == CASES[case][0], (case, "timed read")
-                  finally:
-                      if handle:
-                          close(handle)
-              return elapsed / BATCH[case]
-
-
-          def worker(side):
-              directory = TARGET / side
-              with ExitStack() as stack:
-                  if os.name == "nt":
-                      stack.enter_context(os.add_dll_directory(str(directory)))
-                  lib = bind(directory)
-                  current = None
-                  for line in sys.stdin:
-                      action, case = line.split()
-                      if case != current:
-                          raw = (TARGET / "inputs" / (case + ".gif")).read_bytes()
-                          w, h = dimensions(raw)
-                          data = (C.c_uint8 * len(raw)).from_buffer_copy(raw)
-                          rgba = (C.c_uint8 * (w * h * 4))()
-                          C.memset(rgba, 0x5A, len(rgba))
-                          current = case
-                      if action == "verify":
-                          verify(lib, case, data, rgba, (w, h))
+          def make(case):
+              key,w,h,model,bits = case
+              channels = {0:1,2:3,3:1,4:2,6:4}[model]
+              stride = channels*(bits//8)
+              prefix = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,bits,model,0,0,0))
+              if model==3:
+                  prefix+=chunk(b'PLTE',bytes((i*19+37)%256 for i in range(768)))
+              if key.endswith('-key'):
+                  prefix+=chunk(b'tRNS',bytes(2*channels) if model!=3 else bytes([0,127,255]))
+              rows = []
+              for i in range(31):
+                  buf = bytearray()
+                  for x in range(w):
+                      if (x+3*i)%19==0:
+                          buf.extend(bytes(stride))
+                      elif x%83<70:
+                          buf.extend(bytes(((x//83)*17+q*31+i*43)%256 for q in range(stride)))
                       else:
-                          assert action == "measure"
-                          print(measure(lib, case, data, rgba), flush=True)
+                          buf.extend(bytes((x+i*23+q*53)%256 for q in range(stride)))
+                  rows.append(b'\0'+bytes(buf))
+              compressor = zlib.compressobj(1)
+              binary = b''.join(compressor.compress(rows[y%31]) for y in range(h))+compressor.flush()
+              data = prefix+chunk(b'IDAT',binary)+chunk(b'IEND',b'')
+              assert w*h//256<=len(data)
+              return data
 
 
-          @contextmanager
-          def processes(reverse, control=False):
+          def decode_loop(side):
+              path = TARGET / side
               with ExitStack() as stack:
-                  pair = {}
-                  for slot in (("head", "base") if reverse else ("base", "head")):
-                      side = "base" if control else slot
-                      env = os.environ.copy()
-                      if os.name != "nt":
-                          env["LD_LIBRARY_PATH"] = os.pathsep.join(
-                              filter(None, [str(TARGET / side), env.get("LD_LIBRARY_PATH")]))
-                      p = stack.enter_context(subprocess.Popen(
-                          [sys.executable, "-B", str(Path(__file__).resolve()), side],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env))
-                      stack.callback(p.kill)
-                      pair[slot] = p
-                  yield pair["base"], pair["head"]
-                  for p in pair.values():
-                      p.stdin.close()
-                      if p.wait(timeout=30):
-                          raise RuntimeError("Wrapper process failed")
+                  if os.name=='nt':
+                      stack.enter_context(os.add_dll_directory(str(path)))
+                  dll = C.CDLL(str(path / ('wrapper.dll' if os.name=='nt' else 'wrapper.so')))
+                  read = dll.loom_picture_read
+                  ptr, size, u32 = C.POINTER(C.c_uint8), C.c_size_t, C.c_uint32
+                  read.argtypes = [ptr,size,ptr,size,C.POINTER(u32),C.POINTER(u32)]
+                  read.restype = C.c_bool
+                  current = None
+                  for request in sys.stdin:
+                      action, name = request.split()
+                      if name!=current:
+                          raw=(TARGET/(name+'.png')).read_bytes()
+                          _,w,h,_,_=next(row for row in CASES if row[0]==name)
+                          step=(max(w,h)+8191)//8192
+                          shape=((w+step-1)//step,(h+step-1)//step)
+                          data=(C.c_uint8*len(raw)).from_buffer_copy(raw)
+                          out=(C.c_uint8*(4*shape[0]*shape[1]))()
+                          width,height=u32(),u32()
+                          args=(data,len(data),out,len(out),C.byref(width),C.byref(height))
+                          current=name
+                      if action=='check':
+                          C.memset(out,0xA5 if side=='base' else 0x5A,len(out))
+                      start=perf_counter_ns()
+                      ok=read(*args)
+                      duration=perf_counter_ns()-start
+                      assert ok and (width.value,height.value)==shape, (side,name,ok,width.value,height.value,shape)
+                      print(hashlib.sha256(out).hexdigest() if action=='check' else duration,flush=True)
 
 
-          def send(process, action, case):
-              process.stdin.write(f"{action} {case}\n".encode("ascii"))
-              process.stdin.flush()
+          def send(p,action,name):
+              p.stdin.write(f'{action} {name}\n'.encode())
+              p.stdin.flush()
+              reply=p.stdout.readline().decode().strip()
+              assert reply, (action,name,p.poll())
+              return reply
 
 
-          def compare(pair):
-              frames = pixels = 0
-              reference = hashlib.sha256()
-              for case, (n, _) in CASES.items():
-                  with (TARGET / "inputs" / (case + ".gif")).open("rb") as f:
-                      w, h = dimensions(f.read(10))
-                  frames += n
-                  size = w * h * 4 * (n + 5)
-                  pixels += size
-                  for p in pair:
-                      send(p, "verify", case)
-                  digest = hashlib.sha256()
-                  remaining = size + n * 8
-                  while remaining:
-                      chunk = min(262144, remaining)
-                      a, b = (p.stdout.read(chunk) for p in pair)
-                      assert len(a) == chunk and a == b, (case, "timestamp or RGBA mismatch", remaining)
-                      digest.update(a)
-                      remaining -= chunk
-                  assert all(p.stdout.readline() == b"OK\n" for p in pair), (case, "picture check")
-                  reference.update(digest.digest())
-              assert (len(CASES), frames, pixels) == (17, 2434, 600446152)
-              assert reference.hexdigest() == REFERENCE, "C output differs from the Rust reference"
-              print(f"Matched 17 GIFs, {frames} frames, 85 seeks, {pixels} RGBA bytes, "
-                    f"{frames * 8} timestamp bytes, 17 durations and 17 still images", flush=True)
+          def compare():
+              for case in CASES:
+                  (TARGET/(case[0]+'.png')).write_bytes(make(case))
+              order=list(permutations((0,1,2)))
+              data={k:[] for k,*_ in CASES}
+              verified={}
+              for repeat in range(2):
+                  with ExitStack() as stack:
+                      processes={}
+                      for idx in ([0,1,2] if not repeat else [2,1,0]):
+                          side='head' if idx==1 else 'base'
+                          env=os.environ.copy()
+                          env['LD_LIBRARY_PATH']=os.pathsep.join(filter(None,[str(TARGET/side), env.get('LD_LIBRARY_PATH')]))
+                          p=subprocess.Popen([sys.executable,'-B',str(Path(__file__).resolve()),side],env=env,
+                                             stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+                          processes[idx]=p
+                          stack.callback(p.kill)
+                      for key,*_ in (CASES[::-1] if repeat else CASES):
+                          digests=[send(p,'check',key) for p in processes.values()]
+                          assert len(set(digests))==1 and verified.setdefault(key,digests[0])==digests[0],(key,digests)
+                          for _ in range(2):
+                              for p in processes.values():
+                                  send(p,'time',key)
+                          for n in range(12):
+                              row=[0,0,0]
+                              for idx in order[(n+repeat*3)%6]:
+                                  row[idx]=int(send(processes[idx],'time',key))
+                              data[key].append(row)
+                          print('pixels',key,digests[0],flush=True)
+                      for p in processes.values():
+                          p.stdin.close()
+                          assert p.wait(timeout=30)==0
+              for key,blocks in data.items():
+                  old,new,control=zip(*blocks)
+                  gains=[100*(1-b/a) for a,b in zip(old,new)]
+                  noise=[100*(1-b/a) for a,b in zip(old,control)]
+                  print('samples',key,blocks)
+                  print('result',key,round(median(old)/1e6,3),round(median(new)/1e6,3),
+                        round(median(gains),2),round(median(noise),2),sum(x>0 for x in gains),len(gains))
 
 
-          def benchmark(pair, reverse, cases, pairs=40, warmups=4):
-              order = "BA" if reverse else "AB"
-              results = {}
-              for case in cases:
-                  samples = [[], []]
-                  for i in range(-warmups, pairs):
-                      for j in ((1, 0) if (i + reverse) % 2 else (0, 1)):
-                          send(pair[j], "measure", case)
-                          ns = float(pair[j].stdout.readline())
-                          assert 0 < ns < float("inf"), case
-                          if i >= 0:
-                              samples[j].append(ns)
-                  a, b = (median(s) / 1e6 for s in samples)
-                  p, q = (sorted(s)[(pairs * 95 + 99) // 100 - 1] / 1e6 for s in samples)
-                  wins = sum(x > y for x, y in zip(*samples))
-                  results[case] = a, b, p, q, wins
-                  print(f"{order} {case:7} batch {BATCH[case]:3} median {a:.5f} -> {b:.5f} ms "
-                        f"({100 * (1 - b / a):+.1f}% saved), p95 {p:.5f} -> {q:.5f} ms, "
-                        f"wins {wins}/{pairs}", flush=True)
-              return results
-
-
-          def controls():
-              names = ["quarter", "flat", "sticker", "large"]
-              results = {"AA": [], "AB": []}
-              for block in range(12):
-                  cases = names[block % 4:] + names[:block % 4]
-                  reverse = bool((block // 2) % 2)
-                  for label in (("AA", "AB") if block % 2 == 0 else ("AB", "AA")):
-                      print(f"Fresh processes {block + 1} {label}", flush=True)
-                      with processes(reverse, control=label == "AA") as pair:
-                          results[label].append(benchmark(pair, reverse, cases, pairs=20))
-              for label, blocks in results.items():
-                  for case in names:
-                      a, b, p, q, wins = zip(*(block[case] for block in blocks))
-                      changes = [100 * (1 - y / x) for x, y in zip(a, b)]
-                      print(f"CONTROL {label} {case} median {median(a):.5f} -> {median(b):.5f} ms "
-                            f"paired gain {median(changes):+.2f}% blocks {sum(x > 0 for x in changes)}/12 "
-                            f"p95 {median(p):.5f} -> {median(q):.5f} ms "
-                            f"blocks {sum(x > y for x, y in zip(p,q))}/12 wins {sum(wins)}/240", flush=True)
-
-
-          if __name__ == "__main__":
-              if not __debug__:
-                  raise RuntimeError("Python assertions must be enabled")
-              if len(sys.argv) == 2 and sys.argv[1] in ("base", "head"):
-                  worker(sys.argv[1])
+          if __name__=='__main__':
+              if len(sys.argv)==2:
+                  decode_loop(sys.argv[1])
               else:
-                  with processes(False) as pair:
-                      compare(pair)
-                  print("ctypes open + read(0), preallocated RGBA, close excluded, 4 warmup pairs per case")
-                  for reverse in (False, True):
-                      with processes(reverse) as pair:
-                          benchmark(pair, reverse, reversed(BATCH) if reverse else BATCH)
-                  if os.name == "nt":
-                      controls()
-          PYTHON
-          "$GIF_PYTHON" -B target/compare.py
+                  compare()
+          PY
+          "$PNG_PYTHON" -B target/read.py
