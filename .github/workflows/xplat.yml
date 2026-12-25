@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -339,10 +339,11 @@ jobs:
 
 
           @contextmanager
-          def processes(reverse):
+          def processes(reverse, control=False):
               with ExitStack() as stack:
                   pair = {}
-                  for side in (("head", "base") if reverse else ("base", "head")):
+                  for slot in (("head", "base") if reverse else ("base", "head")):
+                      side = "base" if control else slot
                       env = os.environ.copy()
                       if os.name != "nt":
                           env["LD_LIBRARY_PATH"] = os.pathsep.join(
@@ -351,7 +352,7 @@ jobs:
                           [sys.executable, "-B", str(Path(__file__).resolve()), side],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env))
                       stack.callback(p.kill)
-                      pair[side] = p
+                      pair[slot] = p
                   yield pair["base"], pair["head"]
                   for p in pair.values():
                       p.stdin.close()
@@ -391,11 +392,12 @@ jobs:
                     f"{frames * 8} timestamp bytes, 17 durations and 17 still images", flush=True)
 
 
-          def benchmark(pair, reverse):
+          def benchmark(pair, reverse, cases, pairs=40, warmups=4):
               order = "BA" if reverse else "AB"
-              for case in (reversed(BATCH) if reverse else BATCH):
+              results = {}
+              for case in cases:
                   samples = [[], []]
-                  for i in range(-4, 40):
+                  for i in range(-warmups, pairs):
                       for j in ((1, 0) if (i + reverse) % 2 else (0, 1)):
                           send(pair[j], "measure", case)
                           ns = float(pair[j].stdout.readline())
@@ -403,11 +405,33 @@ jobs:
                           if i >= 0:
                               samples[j].append(ns)
                   a, b = (median(s) / 1e6 for s in samples)
-                  p, q = (sorted(s)[37] / 1e6 for s in samples)
+                  p, q = (sorted(s)[(pairs * 95 + 99) // 100 - 1] / 1e6 for s in samples)
                   wins = sum(x > y for x, y in zip(*samples))
+                  results[case] = a, b, p, q, wins
                   print(f"{order} {case:7} batch {BATCH[case]:3} median {a:.5f} -> {b:.5f} ms "
                         f"({100 * (1 - b / a):+.1f}% saved), p95 {p:.5f} -> {q:.5f} ms, "
-                        f"wins {wins}/40", flush=True)
+                        f"wins {wins}/{pairs}", flush=True)
+              return results
+
+
+          def controls():
+              names = ["quarter", "flat", "sticker", "large"]
+              results = {"AA": [], "AB": []}
+              for block in range(12):
+                  cases = names[block % 4:] + names[:block % 4]
+                  reverse = bool((block // 2) % 2)
+                  for label in (("AA", "AB") if block % 2 == 0 else ("AB", "AA")):
+                      print(f"Fresh processes {block + 1} {label}", flush=True)
+                      with processes(reverse, control=label == "AA") as pair:
+                          results[label].append(benchmark(pair, reverse, cases, pairs=20))
+              for label, blocks in results.items():
+                  for case in names:
+                      a, b, p, q, wins = zip(*(block[case] for block in blocks))
+                      changes = [100 * (1 - y / x) for x, y in zip(a, b)]
+                      print(f"CONTROL {label} {case} median {median(a):.5f} -> {median(b):.5f} ms "
+                            f"paired gain {median(changes):+.2f}% blocks {sum(x > 0 for x in changes)}/12 "
+                            f"p95 {median(p):.5f} -> {median(q):.5f} ms "
+                            f"blocks {sum(x > y for x, y in zip(p,q))}/12 wins {sum(wins)}/240", flush=True)
 
 
           if __name__ == "__main__":
@@ -421,6 +445,8 @@ jobs:
                   print("ctypes open + read(0), preallocated RGBA, close excluded, 4 warmup pairs per case")
                   for reverse in (False, True):
                       with processes(reverse) as pair:
-                          benchmark(pair, reverse)
+                          benchmark(pair, reverse, reversed(BATCH) if reverse else BATCH)
+                  if os.name == "nt":
+                      controls()
           PYTHON
           "$GIF_PYTHON" -B target/compare.py
