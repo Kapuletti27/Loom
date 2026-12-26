@@ -2159,6 +2159,7 @@ public final class DesktopStage: LoomWindowSystem {
             return false
         }
         guard !source.isInSecureTextField, let target = hit as? LoomView, !target.isInSecureTextField,
+              target.bounds.contains(target.convert(p, from: nil)), target.reachedHit(at: p) === target,
               trusted(source), trusted(target), document(source) === document(target), !screen.shieldsTextDrop(at: p),
               let page = target.surface as? Screen, !page.shieldsTextDrop(at: target.convert(p, from: nil)) else {
             clear()

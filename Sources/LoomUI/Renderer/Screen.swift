@@ -1387,7 +1387,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     @discardableResult
-    func cancelTextDrag() -> Bool {
+    public func cancelTextDrag() -> Bool {
         var cancelled = false
         for child in nested.values where child.cancelTextDrag() { cancelled = true }
         guard let drag = painter.textDrag else { return cancelled }

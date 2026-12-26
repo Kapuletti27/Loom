@@ -34,6 +34,7 @@ public protocol LoomViewSurface: AnyObject {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint)
     func passEvent()
+    func cancelTextDrag() -> Bool
     var isComposingText: Bool { get }
     func conceal(_ element: Element, _ hidden: Bool)
     func press(_ element: Element, _ pressed: Bool)
@@ -200,6 +201,7 @@ public extension LoomViewSurface {
     func capturesGesture(_ kind: LoomEventKind, at point: CGPoint) -> Bool { false }
     func deliverGesture(_ event: LoomInputEvent, at point: CGPoint) {}
     func passEvent() {}
+    func cancelTextDrag() -> Bool { false }
     var isComposingText: Bool { false }
     func conceal(_ element: Element, _ hidden: Bool) {}
     func press(_ element: Element, _ pressed: Bool) {}
@@ -979,6 +981,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
+        _ = surface.cancelTextDrag()
         (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
@@ -1606,7 +1609,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
         if self.window !== window {
-            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+            if self.window != nil {
+                _ = surface.cancelTextDrag()
+                (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
+            }
             surface.resetPointerTransforms()
         }
         isPointerInside = false

@@ -342,6 +342,15 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
     }
 
+    func testDetachingTheFieldSourceClearsTheEditorCaret() throws {
+        try fromField(to: point(4)) {
+            XCTAssertEqual(editor.dropCaretIndex, 4)
+            page.removeFromSuperview()
+            XCTAssertNil(editor.dropCaretIndex)
+        }
+        XCTAssertEqual(editor.string, "one two\nthree four")
+    }
+
     func testLocalDragDoesNotDropIntoARejectedViewOrGeneralDropHandler() throws {
         for style in [".secure()", ".disabled(true)", ".allow(\"[a-c]\")", ".dropKinds(\"text\").onDrop { emit(\"wrong\") }"] {
             let document = try LoomCompiler.compile("state name = \"\"\nTextField(text: $name)\(style).fillWidth().frame(height: 40).id(\"field\")")
