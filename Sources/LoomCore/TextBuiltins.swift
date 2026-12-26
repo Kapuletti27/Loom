@@ -144,6 +144,7 @@ public enum LoomText {
         lowerScriptsResult(text)?.0
     }
 
+    @inline(__always)
     private static func lowerScriptsResult(_ text: String, from start: Int = 0) -> (String, Bool)? {
         var bytes = Array(text.utf8)
         var changed = false
