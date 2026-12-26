@@ -1,4 +1,4 @@
-name: Verify the same UTF-8 comparisons on Intel macOS
+name: Check x64 lowercase timings by prefix length with a baseline control
 on:
   push:
     branches: [experiment/verify-text-lowercase]
@@ -8,103 +8,6 @@ env:
   LOOM_PORTABLE: '1'
   SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
 jobs:
-  portable:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Kapuletti27/Loom
-          ref: 7c2e84f6385c89d27c4a200b15d80a43223f575d
-          fetch-depth: 4
-          persist-credentials: false
-      - name: Verify source and patch
-        shell: bash
-        env:
-          KIND: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~3)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
-          test "$(git rev-parse HEAD)" = "7c2e84f6385c89d27c4a200b15d80a43223f575d"
-          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "3874161c65d18e5948c6a732dbb15822c72221f0"
-          test "$(git rev-parse HEAD~3:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
-          test "$(git diff --name-only HEAD~3 HEAD | wc -l)" -eq 2
-          git diff --check HEAD~3 HEAD
-          git diff --shortstat HEAD~3 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~3 HEAD
-      - if: runner.os == 'Windows'
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
-      - name: Select string builtins, search typing and kernel text search with their real dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat >> Package.swift <<'SWIFT'
-
-          #if os(macOS)
-          package.platforms = [.macOS(.v13)]
-          #endif
-          let checkedTargets: Set<String> = [
-              "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomCompiler", "LoomTiledImport",
-              "LoomAsepriteImport", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib"
-          ]
-          package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
-          package.targets.removeAll { !checkedTargets.contains($0.name) }
-          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
-              "TestSupport.swift", "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
-          ]))
-          SWIFT
-      - name: Use the same explicit vector type on both Apple Swift builds
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('Sources/LoomTiledImport/Tiled.swift')
-          s = p.read_text()
-          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
-          if not s.count(before): raise SystemExit(0)
-          assert s.count(before) == 1
-          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
-          PY
-          git diff -- Sources/LoomTiledImport/Tiled.swift
-      - name: Run the same builtins and search tests on both revisions
-        shell: bash
-        run: |
-          set -euo pipefail
-          flags=(-j 4)
-          prefix=(env)
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
-            export MSYS2_ARG_CONV_EXCL=/STACK:
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            docker pull --quiet "$SWIFT_IMAGE"
-            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
-          fi
-          "${prefix[@]}" swift --version
-          for rev in HEAD~3 HEAD; do
-            echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
-            git restore --source="$rev" --worktree -- Sources/LoomCore/TextBuiltins.swift
-            "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
-            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testLowercaseKeepsThePrefix.*passed|testScriptLoweringMatches.*passed' suites.log | tail -52
-            for suite in StringBuiltinTests SearchTypingTests KernelTextSearchTests; do
-              grep -q "$suite.*passed" suites.log
-            done
-            grep -q 'testLowercaseKeepsThePrefix.*passed' suites.log
-            grep -q 'testScriptLoweringMatches.*passed' suites.log
-          done
-          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
-          git diff --exit-code HEAD -- Sources Tests
   timings:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: ${{ matrix.os }}
@@ -112,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel]
+        os: [macos-26-intel, windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -165,9 +68,9 @@ jobs:
               static func string(_ text: String) -> Value { text.utf8.count <= stringLimit ? .string(text) : .null }
           }
           SWIFT
-          for v in Old New; do
+          for v in New Old Control; do
             ref=HEAD
-            if [[ "$v" == Old ]]; then ref=HEAD~3; fi
+            if [[ "$v" != New ]]; then ref=HEAD~3; fi
             echo "enum $v {" >> main.swift
             git show "$ref:Sources/LoomCore/TextBuiltins.swift" > input.txt
             sed -n '/^    static func lower(_ value:/,/^    static func capitalized(_ text:/ { /static func capitalized/!p; }' input.txt >> main.swift
@@ -178,11 +81,9 @@ jobs:
           cat >> main.swift <<'SWIFT'
           let samples: [(String, [String], Int)] = [
               ("ascii", ["hello", "ABCdef", "Some Name", "hello there"], 65000),
-              ("same", ["привет", "日本語", "mañana", "мир 👍🏽"], 65000),
-              ("names", ["Анна", "Алексей", "Фёдор", "MÜLLER", "SéRGIO"], 65000),
-              ("mixed", ["easy 日本語 ЩУКА ÉCOLE A", "привет 👍🏽 Ёж", "сначала текст THEN É"], 50000),
+              ("early", [String(repeating: "привет ЯÉ! ", count: 300)], 1700),
+              ("late", [String(repeating: "а",count:2000)+"ZЯ"], 1700),
               ("long", [String(repeating: "привет ЯÉ! ", count: 300), String(repeating: "а",count:2000)+"ZЯ"], 1700),
-              ("fallback", ["AЯÉİ", "ЁÀZΣ", "ÉЩAẞ", "日本語AΣ"], 24000)
           ]
           @inline(never) func measure(_ f: (Value) -> Value, _ values: [Value], _ count: Int) -> (Double,Int) {
               var sum = 0
@@ -203,11 +104,12 @@ jobs:
                   precondition(Old.lower(v).text.utf8.elementsEqual(New.lower(v).text.utf8))
                   precondition(New.lower(v).text.utf8.elementsEqual(v.text.lowercased().utf8))
               }
+              for (pair, candidate) in [("AB", New.lower), ("AA", Control.lower)] {
               var x = [Double](), y = [Double](), deltas = [Double]()
               for round in -2..<64 {
                   let reverse = round % 2 != 0
-                  let a = measure(reverse ? New.lower : Old.lower, values, count)
-                  let b = measure(reverse ? Old.lower : New.lower, values, count)
+                  let a = measure(reverse ? candidate : Old.lower, values, count)
+                  let b = measure(reverse ? Old.lower : candidate, values, count)
                   precondition(a.1 == b.1)
                   guard round >= 0 else { continue }
                   let old = reverse ? b.0 : a.0, new = reverse ? a.0 : b.0
@@ -216,9 +118,10 @@ jobs:
                   deltas.append(100*(new/old-1))
               }
               let d = deltas.sorted()
-              print("TIMING",name,median(x),median(y),median(d),d[15],d[47])
+              print("TIMING",pair+"-"+name,median(x),median(y),median(d),d[15],d[47])
+              }
           }
           SWIFT
           "${prefix[@]}" swiftc -swift-version 5 -whole-module-optimization -O main.swift -o both.exe
           "${prefix[@]}" ./both.exe | tee medians.log
-          test "$(grep -c '^TIMING ' medians.log)" = 6
+          test "$(grep -c '^TIMING ' medians.log)" = 8
