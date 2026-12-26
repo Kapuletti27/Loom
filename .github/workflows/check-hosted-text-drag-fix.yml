@@ -14,8 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: f36419d0e53697ec2bb66e9ee064f60d777b28db
-  CANDIDATE: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
+  BASE: 6ac2f2825363011c6a183dd6557f8735b41b0b74
+  CANDIDATE: ea52335d3962e1bb86818d2128e53af80ad2f672
+  PREVIOUS: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -32,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
+          ref: ea52335d3962e1bb86818d2128e53af80ad2f672
           persist-credentials: false
           fetch-depth: 2
       - name: Verify exact product candidate (no workflow changes)
@@ -42,11 +43,12 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$BASE"
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 6
-          test -z "$(git diff --name-only HEAD^ HEAD | grep -v '\.swift$' || true)"
-          git diff --check HEAD^ HEAD
-          git diff --numstat HEAD^ HEAD
+          test "$(git rev-parse HEAD^)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^2)" = "$BASE"
+          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 6
+          test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get -qq update
@@ -85,7 +87,7 @@ jobs:
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/selection.log"
-          grep -Eq 'Executed 29 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
+          grep -Eq 'Executed 31 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
       - name: Check the wider desktop stage and hosted routing suite
         run: |
           set -euo pipefail
