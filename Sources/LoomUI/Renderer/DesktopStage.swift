@@ -183,7 +183,7 @@ extension Screen: LoomViewSurface {
 
     func routeHostedText(at p: CGPoint?, text: String? = nil) -> Bool? {
         guard let view = hostingView, let stage = DesktopStage.holding(view), stage.window === view.window else { return nil }
-        return stage.routeLocalText(from: view, at: p.map { view.convert($0, to: nil) }, text: text)
+        return stage.routeLocalText(from: view, at: p.map { view.convert($0, to: nil) }, text: text, field: self)
     }
     var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
@@ -1079,6 +1079,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
     private weak var localDragSource: LoomView?
+    private weak var localFieldDragSource: Screen?
     private weak var localDropField: Screen?
     private weak var followedTarget: LoomFocusTarget?
     private var session: UInt32 = 0
@@ -1127,6 +1128,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomModalMorph.beep = { Screen.beep() }
+        LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
@@ -1865,6 +1867,10 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func takesKey(_ name: String, modifiers: UInt32) -> Bool {
         guard !screen.showsMenu else { return false }
+        if name == "escape", let source = localFieldDragSource {
+            localFieldDragSource = nil
+            if source.cancelTextDrag() { return true }
+        }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
@@ -1890,9 +1896,12 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
 
+    public var isComposingText: Bool {
+        editing?.input.markedRange.location ?? NSNotFound != NSNotFound || screen.isComposingText || typing?.text.composed.isEmpty == false
+    }
+
     private var menuHearsText: Bool {
-        LoomMenuPresenter.isShown && !screen.showsMenu && editing?.input.markedRange.location ?? NSNotFound == NSNotFound
-            && RenderWindows.current.screen?.isComposingText != true && typing?.text.composed.isEmpty != false
+        LoomMenuPresenter.isShown && !screen.showsMenu && !isComposingText && RenderWindows.current.screen?.isComposingText != true
     }
 
     public func offersLetter(_ name: String, modifiers: UInt32) -> Bool {
@@ -2121,7 +2130,11 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    fileprivate func routeLocalText(from source: LoomView, at p: CGPoint?, text: String?) -> Bool? {
+    fileprivate func routeLocalText(from source: LoomView, at p: CGPoint?, text: String?, field: Screen? = nil) -> Bool? {
+        if let field {
+            if p != nil, text == nil { localFieldDragSource = field }
+            else if localFieldDragSource === field { localFieldDragSource = nil }
+        }
         func clear() {
             guard localDragSource === source else { return }
             localDropField?.clearExternalFieldDrop()
@@ -2138,8 +2151,15 @@ public final class DesktopStage: LoomWindowSystem {
         func document(_ view: LoomView) -> LoomHostView? {
             sequence(first: view as LoomHostView, next: \.superview).dropFirst().first { $0 is LoomView }
         }
+        func trusted(_ view: LoomView) -> Bool {
+            for holder in sequence(first: view as LoomHostView, next: \.superview) {
+                if let host = holder as? LoomView, host.trust != .app { return false }
+                if holder === window.root { return true }
+            }
+            return false
+        }
         guard !source.isInSecureTextField, let target = hit as? LoomView, !target.isInSecureTextField,
-              document(source) === document(target), !screen.shieldsTextDrop(at: p),
+              trusted(source), trusted(target), document(source) === document(target), !screen.shieldsTextDrop(at: p),
               let page = target.surface as? Screen, !page.shieldsTextDrop(at: target.convert(p, from: nil)) else {
             clear()
             return false

@@ -286,6 +286,49 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(editor.string, "one two\nthree four")
     }
 
+    func testEscapeStillCancelsAfterTheFieldDragLeavesTheEditor() throws {
+        try fromField(to: point(4)) {
+            XCTAssertEqual(editor.dropCaretIndex, 4)
+            mouse(0, 390, 290, 1, 1, 0)
+            XCTAssertNil(editor.dropCaretIndex)
+            XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
+        }
+        XCTAssertEqual(editor.string, "one two\nthree four")
+    }
+
+    func testLocalTransfersDoNotCrossUntrustedOrUserDocuments() throws {
+        for trust in [LoomTrust.user, .untrusted] {
+            page.trust = trust
+            settle()
+            fromEditor(to: fieldPoint)
+            XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+            view.trust = trust
+            page.trust = .app
+            settle()
+            fromEditor(to: fieldPoint)
+            XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+            try fromField(to: point(4))
+            XCTAssertEqual(editor.string, "one two\nthree four")
+            view.trust = .app
+            page.trust = trust
+            page.runtime.set("name", .string(""))
+            settle()
+            try fromField(to: point(4))
+            XCTAssertEqual(editor.string, "one two\nthree four")
+            page.trust = .app
+            page.runtime.set("name", .string(""))
+            settle()
+        }
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        fromEditor(to: fieldPoint) {
+            XCTAssertNotNil(screen.painter.fieldDrop)
+            page.trust = .user
+        }
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+        XCTAssertNil(screen.painter.fieldDrop)
+        page.trust = .app
+    }
+
     func testDetachingTheSourceClearsTheTargetCaret() throws {
         let screen = try XCTUnwrap(page.surface as? Screen)
         press(point(4), to: point(7))
