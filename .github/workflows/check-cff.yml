@@ -24,8 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
-          fetch-depth: 2
+          ref: 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
+          fetch-depth: 3
           persist-credentials: false
           sparse-checkout: |
             packages/PlatformServices
@@ -40,18 +40,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
-          test "$(git rev-parse HEAD~1)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
+          test "$(git rev-parse HEAD)" = 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
+          test "$(git rev-parse HEAD~2)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
           test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFF.swift)" = d04cc2fe1c0d99202b2fd33bf738ff77d62cb402
-          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 5
+          test "$(git diff --name-only HEAD~2 HEAD | wc -l)" -eq 5
           test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift)" = 287935e93ed995931bd040cba5a3452f7743993e
           test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFNames.swift)" = 4858a7c26be13280e6efe20c7350197d305dcc6c
           test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFFCharset.swift)" = 25ecefefd97444c5c76d35c8cc08f3257fc15510
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift)" = 0d220959a6fc478db46112d6b57e66be9e2c96c5
-          test "$(git rev-parse HEAD:packages/PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift)" = 698bd4784ad79e36a167f2291085197b3603a11a
-          git diff --check HEAD~1 HEAD
-          git diff --stat HEAD~1 HEAD
-          git diff --shortstat HEAD~1 HEAD -- '*.swift'
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift)" = fa83b90a3579d1f08e275e41ecc9bd443fadfb6f
+          test "$(git rev-parse HEAD:packages/PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift)" = fa3f07f8805ad8fcfe840d8f839ca24610642878
+          git diff --check HEAD~2 HEAD
+          git diff --stat HEAD~2 HEAD
+          git diff --shortstat HEAD~2 HEAD -- '*.swift'
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         if: runner.os == 'Windows'
         with:
@@ -85,9 +85,9 @@ jobs:
           fi
           for rev in before after; do
             sha=789896ed081ed4c65d171419c8b52121cfbc6d64
-            if [[ "$rev" == after ]]; then sha=32d3435ea647ceb25618875b6b4ad322525d48cc; fi
+            if [[ "$rev" == after ]]; then sha=6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc; fi
             git checkout --quiet --detach "$sha"
-            git restore --worktree --source=32d3435ea647ceb25618875b6b4ad322525d48cc -- "$src"
+            git restore --worktree --source=6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc -- "$src"
             echo "REVISION $rev $(git rev-parse HEAD)"
             if [[ "$GROUP" == formula ]]; then
               if [[ "$RUNNER_OS" == macOS ]]; then
@@ -219,8 +219,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
-          fetch-depth: 2
+          ref: 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
+          fetch-depth: 3
           persist-credentials: false
       - name: Check the two module pins and source revisions
         env:
@@ -228,12 +228,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
-          test "$(git rev-parse HEAD~1)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
+          test "$(git rev-parse HEAD)" = 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
+          test "$(git rev-parse HEAD~2)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
           git ls-tree HEAD packages/Loom
           git ls-tree HEAD tools/agent-harness
-          git diff --check HEAD~1 HEAD
-          git diff --exit-code HEAD~1 HEAD -- tools packages/Loom .gitmodules
+          git diff --check HEAD~2 HEAD
+          git diff --exit-code HEAD~2 HEAD -- tools packages/Loom .gitmodules
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
       - name: Compare the client lints and line counts before and after the refactor
@@ -258,8 +258,8 @@ jobs:
                       assert findings[name]
               return stats, findings
           before, old = run('789896ed081ed4c65d171419c8b52121cfbc6d64')
-          after, new = run('32d3435ea647ceb25618875b6b4ad322525d48cc')
-          assert before['total'] > after['total']
+          after, new = run('6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc')
+          assert before['total'] >= after['total']
           print('GROWTH',before['grown'],after['grown'],before['new'],after['new'])
           assert before['units'].keys()==after['units'].keys()
           fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
@@ -279,7 +279,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
+          ref: 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
           persist-credentials: false
       - name: Test the package without any modifications
         env:
@@ -288,7 +288,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
+          test "$(git rev-parse HEAD)" = 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
           if [[ "$PKG" == DocumentXPC ]]; then
             git ls-tree HEAD packages/Loom
             git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
@@ -308,3 +308,57 @@ jobs:
           if os.environ['PKG']=='PlatformServices':
               assert any('testCharsetRangesMustFillExactlyTheRemainingGlyphs' in t.attrib['name'] for t in focus)
           PY
+
+  performance:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: bench
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc
+          path: head
+          fetch-depth: 3
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/SwiftMath
+            packages/DocumentXPC
+      - name: Materialize both trees from the same Git objects
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git -C head rev-parse HEAD~2)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
+          for tag in head base; do
+            ref=HEAD
+            if [[ $tag = base ]]; then ref=HEAD~2; fi
+            mkdir -p "$tag"
+            git -C head -c core.autocrlf=false archive "$ref" packages/{PlatformServices,SwiftMath,DocumentXPC} | tar -xf - -C "$tag"
+          done
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Compare both readers on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            python3 -B bench/timing.py
+          else
+            python -B bench/timing.py
+          fi

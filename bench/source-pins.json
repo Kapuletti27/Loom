@@ -1,0 +1,24 @@
+{
+  "upstream": "789896ed081ed4c65d171419c8b52121cfbc6d64",
+  "base": {
+    "DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift": "2742d89ca0e32f4867eb6e6eea1d8b836d66f152",
+    "DocumentXPC/Sources/DocumentPDF/PDFNames.swift": "a4021f474a98a961d2215319a41b3b65d4acbc30",
+    "DocumentXPC/Tests/DocumentPDFTests/PDFFontTests.swift": "2dadf373346865ee7189127a3e59b928ee23e6ce",
+    "PlatformServices/Sources/PathRaster/CFF.swift": "d04cc2fe1c0d99202b2fd33bf738ff77d62cb402",
+    "PlatformServices/Sources/PathRaster/PathRaster.swift": "0683912d90c5b4c4252d0292b83cbd04614bb109",
+    "PlatformServices/Sources/PathRaster/TrueTypeOutlines.swift": "cbf3787dd02849f9e36c4d94ff04a65f750ae810",
+    "PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift": "904211cb2f9851e6fe2313e77faf3e8203085484",
+    "PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift": "62e7e7550d5eff0518c81e2966d29453f4ebb7cd"
+  },
+  "head": {
+    "DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift": "287935e93ed995931bd040cba5a3452f7743993e",
+    "DocumentXPC/Sources/DocumentPDF/PDFNames.swift": "4858a7c26be13280e6efe20c7350197d305dcc6c",
+    "DocumentXPC/Tests/DocumentPDFTests/PDFFontTests.swift": "2dadf373346865ee7189127a3e59b928ee23e6ce",
+    "PlatformServices/Sources/PathRaster/CFF.swift": "d04cc2fe1c0d99202b2fd33bf738ff77d62cb402",
+    "PlatformServices/Sources/PathRaster/CFFCharset.swift": "25ecefefd97444c5c76d35c8cc08f3257fc15510",
+    "PlatformServices/Sources/PathRaster/PathRaster.swift": "0683912d90c5b4c4252d0292b83cbd04614bb109",
+    "PlatformServices/Sources/PathRaster/TrueTypeOutlines.swift": "cbf3787dd02849f9e36c4d94ff04a65f750ae810",
+    "PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift": "fa83b90a3579d1f08e275e41ecc9bd443fadfb6f",
+    "PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift": "fa3f07f8805ad8fcfe840d8f839ca24610642878"
+  }
+}
