@@ -166,7 +166,8 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertEqual(window.seen, ["shown"])
         window.closeInterceptor = nil
-        window.close()
+        XCTAssertFalse(presenter.hidesInTray(main), "there is no icon to come back from")
+        window.closeOrHide()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(host.stage)
