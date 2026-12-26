@@ -15,8 +15,8 @@ env:
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
   BASE: f601f7a2b55d1f70631eb25748cff08b4818212d
-  CANDIDATE: e4132b6ea650592b85ffec1bc1f166113fc7c4e6
-  PREVIOUS: ea52335d3962e1bb86818d2128e53af80ad2f672
+  CANDIDATE: dd5d82a943ff0189bc56283b162304d6836f5b93
+  PREVIOUS: e4132b6ea650592b85ffec1bc1f166113fc7c4e6
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,9 +33,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: e4132b6ea650592b85ffec1bc1f166113fc7c4e6
+          ref: dd5d82a943ff0189bc56283b162304d6836f5b93
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify exact product candidate (no workflow changes)
         env:
           KIND: ${{ runner.environment }}
@@ -44,8 +44,9 @@ jobs:
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$PREVIOUS"
-          test "$(git rev-parse HEAD^2)" = "$BASE"
-          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 6
+          test "$(git rev-parse HEAD^1^2)" = "$BASE"
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 7
           test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
@@ -87,7 +88,7 @@ jobs:
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/selection.log"
-          grep -Eq 'Executed 31 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
+          grep -Eq 'Executed 32 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
       - name: Check the wider desktop stage and hosted routing suite
         run: |
           set -euo pipefail
@@ -98,5 +99,7 @@ jobs:
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.]DesktopStageTests/' 2>&1 | tee "$RUNNER_TEMP/stage.log"
-          grep -Eq 'Executed [1-9][0-9]+ tests, with 0 failures' "$RUNNER_TEMP/stage.log"
+          grep -Eq 'Executed 280 tests, with 2 tests skipped and 0 failures' "$RUNNER_TEMP/stage.log"
+          grep -Fq 'DesktopStageTests.testReadingAHundredRowsIsShort : Test skipped - only with LOOM_BENCH' "$RUNNER_TEMP/stage.log"
+          grep -Fq 'DesktopStageTests.testTheSettingsScreenOfTelegramOpensThePeerPage : Test skipped - assets come from a Telegram checkout' "$RUNNER_TEMP/stage.log"
           git diff --exit-code -- Sources Devkit
