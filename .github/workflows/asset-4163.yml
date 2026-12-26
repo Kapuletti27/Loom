@@ -1,0 +1,92 @@
+name: Measure LoomAssetService dependencies after a Loom edit
+on:
+  push:
+    branches: [experiment/windows-asset-graph-4163]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  GIT_CONFIG_COUNT: '4'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: 'true'
+  GIT_CONFIG_KEY_3: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_3: 'git@github.com:'
+jobs:
+  measure:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 135
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Record the hosted machine
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          if ($env:KIND -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Need hosted x64' }
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors,NumberOfCores
+          Get-CimInstance Win32_ComputerSystem | Format-List TotalPhysicalMemory
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+          if ((Test-Path 'D:/t') -or (Test-Path 'D:/e')) { throw 'Need a clean worker' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 1e614e991cb3c3a423438112bdea8d5f2ba096f5
+          persist-credentials: false
+          sparse-checkout: |
+            experiments/4163
+      - name: Exercise the measurement driver on controlled inputs
+        run: python -B -m unittest discover -s experiments/4163 -v
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Check out the public sources at fixed revisions
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init -q D:/t
+          Set-Location D:/t
+          git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git fetch -q --depth 1 origin 63182acc299a069bc3df1a292d750bdba71a26d0
+          git checkout -q --detach FETCH_HEAD
+          git submodule update --init --depth 1 -- packages/Loom
+          if ((git -C packages/Loom rev-parse HEAD) -ne '41ba261d763b173e0c5110789619662f8da9e50d') { throw 'Unexpected Loom revision' }
+          swift --version
+          where.exe swiftc
+          git status --porcelain
+      - name: Compare native Release builds of the asset service on the same runner
+        run: |
+          python -B experiments/4163/asset_bench.py D:/t D:/q63
+          if ($LASTEXITCODE -ne 0) { throw 'The service experiment failed' }
+      - name: Record the latest native build commands if a check failed
+        if: failure()
+        run: |
+          foreach ($dir in 'D:/q63/baseline','D:/q63/contract') {
+            if (Test-Path $dir) {
+              Get-ChildItem $dir -Filter '*.log' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+                $_.Name
+                Select-String -Path $_.FullName -Pattern 'error:|Compiling LoomCore |Linking LoomAssetService|Build .*complete' | Select-Object -First 15 -ExpandProperty Line
+                Get-Content $_.FullName -Tail 24
+              }
+              Get-ChildItem "$dir/b" -File -Recurse -ErrorAction SilentlyContinue -Filter Objects.LinkFileList | Select-Object -First 6 -ExpandProperty FullName
+            }
+          }
+      - name: Check experiment cleanup
+        if: always()
+        working-directory: D:/t
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git diff --exit-code --stat -- packages/LoomCompilerXPC
+          git -C packages/Loom diff --exit-code --stat
+          git status --porcelain --untracked-files=normal -- packages/LoomCompilerXPC/Sources
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
