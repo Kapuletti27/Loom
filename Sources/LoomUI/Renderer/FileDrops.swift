@@ -60,9 +60,10 @@ extension Screen {
         return found
     }
 
-    private func acceptsFieldText(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        guard Self.isPlainText(contents), isReached?(p) != false, let (e, _) = fieldDrop(at: p) else { return false }
-        return !LoomDropTargets.accepts(e, kinds: contents.kinds)
+    private func externalField(at p: CGPoint, contents: LoomDropContents) -> (Element, CGPoint)? {
+        guard Self.isPlainText(contents), isReached?(p) != false, let hit = fieldDrop(at: p),
+              !LoomDropTargets.accepts(hit.0, kinds: contents.kinds) else { return nil }
+        return hit
     }
 
     private func takesDrop(_ e: Element) -> Bool {
@@ -72,18 +73,6 @@ extension Screen {
     func fieldDrop(at p: CGPoint) -> (Element, CGPoint)? {
         guard let (e, local) = hit(p, Self.interactive), takesDrop(e), !clears(e, at: local) else { return nil }
         return (e, local)
-    }
-
-    private func aimExternalField(at p: CGPoint, scrolls: Bool = true) -> Bool {
-        let old = painter.fieldDrop?.field
-        clearExternalFieldDrop()
-        guard let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
-            guard let self, self.painter.fieldDrop != nil else { return }
-            _ = self.aimExternalField(at: p)
-            loom_host_redraw()
-        }) else { return false }
-        (painter.fieldDrop, cancelFieldDropScroll) = found
-        return true
     }
 
     func clearExternalFieldDrop() {
@@ -98,17 +87,21 @@ extension Screen {
     }
 
     func transferFieldText(at p: CGPoint, contents: LoomDropContents, inserting: Bool) -> Bool {
-        guard acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: !inserting), let target = painter.fieldDrop else {
-            clearExternalFieldDrop()
-            return false
-        }
-        guard inserting else { return true }
+        let old = painter.fieldDrop?.field
         clearExternalFieldDrop()
-        return dropText(contents.text, into: target)
+        guard let hit = externalField(at: p, contents: contents) else { return false }
+        let found = aimFieldDrop(hit, keeping: old, scrolls: !inserting) { [weak self] in
+            guard let self, self.painter.fieldDrop != nil else { return }
+            _ = self.transferFieldText(at: p, contents: contents, inserting: false)
+            loom_host_redraw()
+        }
+        if inserting { return dropText(contents.text, into: found.target) }
+        (painter.fieldDrop, cancelFieldDropScroll) = found
+        return true
     }
 
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        acceptsFieldText(at: p, contents: contents) ||
+        externalField(at: p, contents: contents) != nil ||
             (passesThroughNonInteractive ? hit(p, { LoomDropTargets.accepts($0, kinds: contents.kinds) }) != nil : runtime.dropTargets) ||
             dropChild(at: p, contents: contents) != nil
     }

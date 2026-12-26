@@ -135,7 +135,7 @@ extension Screen: LoomViewSurface {
         return down ? operate(name) || playKey(name, modifiers: isRepeat ? 32 : 0) != nil : releaseKey(name)
     }
 
-    private func swipeHandler(at p: CGPoint) -> Element? { hit(p) { $0.style.onSwipe != nil && !$0.style.disabled }?.element }
+    private func swipeHandler(at p: CGPoint) -> Element? { hit(p, LoomViewSwipe.takes)?.element }
 
     public func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
         LoomPointerLockPolicy.gestureCaptureAction(
@@ -1882,6 +1882,8 @@ public final class DesktopStage: LoomWindowSystem {
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
+        let before = editor(window.focusedTextInput), selectedBefore = before?.input.selectedText
+        defer { if let now = editor(window.focusedTextInput), now.view === before?.view { offerSelection(of: now, unless: selectedBefore) } }
         return window.send(event)
     }
 
@@ -2118,13 +2120,13 @@ public final class DesktopStage: LoomWindowSystem {
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
         let pressed = kind == 2 && button == 0 ? editor(window.pressedTextInput) : nil
-        defer { pressed.map(offerSelection) }
+        defer { pressed.map { offerSelection(of: $0) } }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
-    private func offerSelection(of editor: Editor) {
+    private func offerSelection(of editor: Editor, unless before: String? = nil) {
         let selected = editor.input.selectedText
-        if !selected.isEmpty { Screen.offerSelection?(selected) }
+        if !selected.isEmpty, selected != before, !editor.view.isInSecureTextField { Screen.offerSelection?(selected) }
     }
 
     private func pastesSelection(at p: CGPoint) -> Bool {

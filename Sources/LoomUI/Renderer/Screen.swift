@@ -270,7 +270,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.type = type
         environment.sizes = { images.size($0) }
         environment.symbols = { images.drawsSymbol($0) }
-        (painter.nativeControls, painter.isFixture) = (parts.nativeControls, parts.isFixture)
+        (painter.nativeControls, painter.isFixture, type.hostsTextFields) = (parts.nativeControls, parts.isFixture, parts.nativeControls.contains(.textField))
         painter.framed = { [unowned self] in betweenFrames($0) }
         (painter.changingNodes, painter.swappingNodes) = (document.contentTransitionNodes, document.containerTransitionNodes)
         dress(nil)
@@ -1195,7 +1195,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }?.element
         if let row, swipes.begin(row, by: CGFloat(dx)) {
             tooltips.dismiss()
-        } else if let view = hit(p, { $0.style.onSwipe != nil })?.element {
+        } else if let view = hit(p, LoomViewSwipe.takes)?.element {
             swipes.beginView(view, by: CGFloat(dx))
         } else {
             let edged = swipes.open?.element.flatMap { e in e.swipeFields?["edge"] == nil ? nil : e }
@@ -1424,15 +1424,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func aimFieldDrop(at p: CGPoint, keeping old: Field?, scrolls: Bool, rescan: @escaping () -> Void) -> (target: (field: Field, spot: FieldSpot), cancelScroll: () -> Void)? {
-        guard let (e, local) = fieldDrop(at: p) else { return nil }
+    func aimFieldDrop(_ hit: (Element, CGPoint), keeping old: Field?, scrolls: Bool, rescan: @escaping () -> Void) -> (target: (field: Field, spot: FieldSpot), cancelScroll: () -> Void) {
+        let (e, local) = hit
         let focused = painter.field.flatMap { $0.element === e ? $0 : nil }
         let kept = old.flatMap { $0.element === e && $0.edit.text == painter.texts.text(e) ? $0 : nil }
         let field = focused ?? kept ?? Field(e, texts: painter.texts, session: 0, since: clock.now)
         let shown = focused == nil && e.kind == .searchField ? nil : field
         let layout = FieldLayout(e, type, field: shown, texts: painter.texts)
-        let cancel = scrolls && shown != nil && scroll(field, e, layout, by: TextDrag.pull(local, in: layout.area)) ? clock.schedule(0.05, rescan) : {}
-        return ((field, FieldLayout(e, type, field: shown, texts: painter.texts).spot(local)), cancel)
+        guard scrolls, shown != nil, scroll(field, e, layout, by: TextDrag.pull(local, in: layout.area)) else {
+            return ((field, layout.spot(local)), {})
+        }
+        let moved = FieldLayout(e, type, field: shown, texts: painter.texts)
+        return ((field, moved.spot(local)), clock.schedule(0.05, rescan))
     }
 
     func dropText(_ raw: String, into target: (field: Field, spot: FieldSpot), moving: Range<Int>? = nil) -> Bool {
@@ -1460,11 +1463,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         #endif
-        guard let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self, weak drag] in
+        guard let hit = fieldDrop(at: p) else { return }
+        let found = aimFieldDrop(hit, keeping: old, scrolls: scrolls) { [weak self, weak drag] in
             guard let self, let drag, self.painter.textDrag === drag else { return }
             self.aim(drag, at: p, modifiers: modifiers)
             loom_host_redraw()
-        }) else { return }
+        }
         drag.cancelScroll = found.cancelScroll
         drag.aim(at: found.target.spot, in: found.target.field)
     }
@@ -1938,13 +1942,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         activate(e, local, p, modifiers, flipping: toggle.flatMap { painter.below(e, $0) ? $0 : nil })
     }
 
+    private func offerKeySelection(unless before: String?) {
+        guard let field = painter.field, let e = field.element, !Field.secret(e), !KeyEntry.holds(e), field.edit.selected != before, !field.edit.selection.isEmpty else { return }
+        Self.offerSelection?(field.edit.selected)
+    }
+
     private func offerSelection() {
         defer { selectionGrew = false }
         guard let offer = Self.offerSelection else { return }
         if selectingText || selectionGrew {
             if offersSelected, let selection = painter.selection, !selection.range.isEmpty { offer(selection.selected) }
-        } else if !clearing, let field = painter.field, let e = field.element, e === painter.pressed, !Field.secret(e), !KeyEntry.holds(e), !field.edit.selection.isEmpty {
-            offer(field.edit.selected)
+        } else if !clearing, painter.field?.element === painter.pressed {
+            offerKeySelection(unless: nil)
         }
     }
 
@@ -2251,7 +2260,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func menu(_ p: CGPoint) -> Bool {
         if let hit = textActionHit(at: p) {
             if let e = hit.element, let selection = painter.selection, selection.element === e, let local = inside(p, of: e),
-               type.selectable(e).selectionRects(selection.range).contains(where: { $0.contains(local) }), textHost?.opensTextMenu(e, at: local, anywhere: copiesAnywhere(e)) == true {
+               type.selectable(e).selectionRects(selection.range).contains(where: { $0.contains(local) }), textHost?.opensTextMenu(e, at: local, anywhere: textMenuKind(e) == .anywhere) == true {
                 hideTooltips()
                 return true
             }
@@ -2264,13 +2273,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             covered = covered || !e.style.id.isEmpty && e.style.id == occluder
             return e.opensMenu || Field.takes(e) && !KeyEntry.holds(e) && !e.style.disabled || !covered && offersCopy(e)
         }
-        guard var (e, local) = found, !yields(e, at: p) else { return false }
+        guard var (e, local) = found else { return false }
         if e.kind == .text, !e.opensMenu {
             if openCopyMenu(e, local, p) { return true }
             guard let owner = e.menuOwner else { return false }
             (e, local) = (owner, inside(p, of: owner) ?? .zero)
         }
-        if let action = e.style.onMenu { showMenu(e, action, local, p) } else { editMenu(e, p) }
+        guard let action = e.style.onMenu else { editMenu(e, p); return true }
+        guard !yields(e, at: p) else { return false }
+        showMenu(e, action, local, p)
         return true
     }
 
@@ -2301,18 +2312,16 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         loom_host_redraw()
     }
 
-    private func copiesAnywhere(_ e: Element) -> Bool {
-        if e.style.onLink != nil { return true }
-        return type.content(e).hasLinks && Self.chain(e).contains { $0.style.onLink != nil }
-    }
+    private func textMenuKind(_ e: Element) -> LoomTextMenuKind? { LoomTextMenuKind.of(e) { type.content(e).hasLinks } }
 
-    private func offersCopy(_ e: Element) -> Bool { maySelect?() != false && e.kind == .text && e.style.secretText.isEmpty && (e.style.selectable || copiesAnywhere(e)) }
+    private func offersCopy(_ e: Element) -> Bool { maySelect?() != false && e.style.secretText.isEmpty && textMenuKind(e) != nil }
 
     private func openCopyMenu(_ e: Element, _ local: CGPoint, _ p: CGPoint) -> Bool {
         let placed = type.selectable(e), marks = type.marks(e, at: local, slop: 1), area = placed.area
         guard local.x >= area.minX, local.x <= area.maxX, local.y >= area.minY, local.y <= area.maxY,
               !marks.contains(where: { $0.spoiler && $0.shown == 0 }) else { return false }
-        if let opened = textHost?.opensTextMenu(e, at: local, anywhere: copiesAnywhere(e)) {
+        let anywhere = textMenuKind(e) == .anywhere
+        if let opened = textHost?.opensTextMenu(e, at: local, anywhere: anywhere) {
             if opened { hideTooltips() }
             return opened
         }
@@ -2322,7 +2331,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             range = selection.range
         } else if let link {
             range = placed.span(of: link)
-        } else if copiesAnywhere(e) {
+        } else if anywhere {
             let word = TextSelection.span(placed.text, placed.offset(local, under: true), .word)
             range = placed.covers(local) && !TextSelection.part(placed.text, word).allSatisfy(\.isWhitespace) ? word : nil
         } else {
@@ -3715,6 +3724,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func key(_ name: String, modifiers: UInt32, window: (() -> Bool)? = nil) {
         hideTooltips()
+        let fieldBefore = painter.field?.element, selectedBefore = painter.field?.edit.selected
+        defer { if painter.field?.element === fieldBefore { offerKeySelection(unless: selectedBefore) } }
         if painter.menu == nil, openMenu != nil { return top.key(name, modifiers: modifiers) }
         if name == "escape", cancelDrag() { return }
         let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)

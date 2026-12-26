@@ -61,6 +61,26 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(offered.count, 4)
     }
 
+    func testAKeyboardSelectionInAnEditorIsOffered() {
+        press(point(7))
+        XCTAssertEqual(offered, [])
+        XCTAssertTrue(stage.takesKey("home", modifiers: 1))
+        XCTAssertEqual(offered, ["one two"])
+        XCTAssertTrue(stage.takesKey("left", modifiers: 0))
+        XCTAssertTrue(stage.takesKey("c", modifiers: 16))
+        XCTAssertEqual(offered, ["one two"])
+        XCTAssertTrue(stage.takesKey("a", modifiers: 16))
+        XCTAssertEqual(offered, ["one two", "one two\nthree four"])
+    }
+
+    func testASecureEditorOffersNothingByMouseOrKey() {
+        view.setAccessibilitySubrole(.secureTextField)
+        press(point(4), to: point(7))
+        XCTAssertTrue(stage.takesKey("home", modifiers: 1))
+        XCTAssertTrue(stage.takesKey("a", modifiers: 16))
+        XCTAssertEqual(offered, [])
+    }
+
     func testAnEditorOffersWhatIsSelectedWhenThePointerLeavesIt() {
         press(point(14), to: CGPoint(x: 390, y: 290))
         XCTAssertEqual(offered, ["four"])
@@ -273,22 +293,13 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(editor.string, "one two\nthree four")
     }
 
-    private final class Comment: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
-        let host = LoomHostView(frame: .zero)
-        var nativeHost: LoomHost { host }
-        weak var responder: LoomView?
-        var focusTarget: LoomFocusTarget? { responder }
-        var onSubmit: ((String) -> Void)?
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-        func shake() {}
-    }
-
     func testOnlyTheRegisteredEditorInTheFormCanExchangeTextWithItsRecipientField() throws {
-        let comment = Comment()
+        let comment = NativeControlStageTests.Input()
+        comment.focusTarget = nil
         page.removeFromSuperview()
         view.removeFromSuperview()
         view.frame.origin = .zero
-        comment.host.addSubview(view)
+        comment.field.addSubview(view)
         let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField],
                                     makeNativeControl: { element, _ in element.kind == .textField ? comment : nil })
         let form = try LoomCompiler.compile("""
@@ -304,7 +315,7 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertTrue(view.isDescendant(of: page))
         fromEditor()
         XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
-        comment.responder = view
+        comment.focusTarget = view
         fromEditor()
         XCTAssertEqual(page.runtime.value(of: "name"), .string("two"))
         page.runtime.set("name", .string(""))
@@ -314,19 +325,8 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
     }
 
     func testEscapeCancelsBothCrossViewTransfers() throws {
-        let screen = try XCTUnwrap(page.surface as? Screen)
-        fromEditor {
-            XCTAssertNotNil(screen.painter.fieldDrop)
-            XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
-            XCTAssertNil(screen.painter.fieldDrop)
-        }
-        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
-        try fromField {
-            XCTAssertEqual(editor.dropCaretIndex, 4)
-            XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
-            XCTAssertNil(editor.dropCaretIndex)
-        }
-        XCTAssertEqual(editor.string, "one two\nthree four")
+        try checkFieldCaretCleared { XCTAssertTrue(stage.takesKey("escape", modifiers: 0)) }
+        try checkEditorCaretCleared { XCTAssertTrue(stage.takesKey("escape", modifiers: 0)) }
     }
 
     func testEscapeStillCancelsAfterTheFieldDragLeavesTheEditor() throws {
