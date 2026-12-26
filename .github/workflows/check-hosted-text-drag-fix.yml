@@ -1,0 +1,100 @@
+name: Check candidate same-window hosted text transfer (Loom 3576)
+on:
+  push:
+    branches: [experiment/check-hosted-text-drag-fix]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: f36419d0e53697ec2bb66e9ee064f60d777b28db
+  CANDIDATE: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact product candidate (no workflow changes)
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 6
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -v '\.swift$' || true)"
+          git diff --check HEAD^ HEAD
+          git diff --numstat HEAD^ HEAD
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - name: Run all existing and new selection drag tests
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/selection.log"
+          grep -Eq 'Executed 29 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
+      - name: Check the wider desktop stage and hosted routing suite
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.]DesktopStageTests/' 2>&1 | tee "$RUNNER_TEMP/stage.log"
+          grep -Eq 'Executed [1-9][0-9]+ tests, with 0 failures' "$RUNNER_TEMP/stage.log"
+          git diff --exit-code -- Sources Devkit
