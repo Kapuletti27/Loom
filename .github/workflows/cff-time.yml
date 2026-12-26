@@ -1,0 +1,63 @@
+name: Time the pinned CFF readers on fresh hosts
+on:
+  push:
+    branches: [experiment/time-cff-ranges]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  performance:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: bench
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/SwiftMath
+            packages/DocumentXPC
+      - name: Materialize both trees from the same Git objects
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git -C head rev-parse HEAD~1)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
+          for tag in head base; do
+            ref=HEAD
+            if [[ $tag = base ]]; then ref=HEAD~1; fi
+            mkdir -p "$tag"
+            git -C head -c core.autocrlf=false archive "$ref" packages/{PlatformServices,SwiftMath,DocumentXPC} | tar -xf - -C "$tag"
+          done
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Compare both readers on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" python3 -B bench/timing.py
+          else
+            python -B bench/timing.py
+          fi
