@@ -77,42 +77,8 @@ public enum LoomText {
             }
             if first < 0 { return same(value, text) }
             guard count <= VM.stringLimit else { return .null }
-            var out = Array(text.utf8)
-            var j = first
-            while j < count {
-                let lead = out[j]
-                if lead < 0x80 {
-                    if lead &- 65 < 26 { out[j] = lead | 0x20 }
-                    j += 1
-                    continue
-                }
-                let next = j + 1 < count ? out[j + 1] : 0
-                switch lead {
-                case 0xD0:
-                    if next < 0x90 {
-                        out[j] = 0xD1
-                        out[j + 1] = next + 0x10
-                    } else if next < 0xA0 {
-                        out[j + 1] = next + 0x20
-                    } else if next < 0xB0 {
-                        out[j] = 0xD1
-                        out[j + 1] = next - 0x20
-                    }
-                    j += 2
-                case 0xC2:
-                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
-                    j += 2
-                case 0xC3:
-                    guard next >= 0x80, next < 0xC0 else { return VM.string(text.lowercased()) }
-                    if latinCapital(next) { out[j + 1] = next + 0x20 }
-                    j += 2
-                default:
-                    let width = unchangedWidth(lead, next)
-                    guard width > 0 else { return VM.string(text.lowercased()) }
-                    j += width
-                }
-            }
-            return .string(String(decoding: out, as: UTF8.self))
+            guard let (lowered, _) = lowerScriptsResult(text, from: first) else { return VM.string(text.lowercased()) }
+            return .string(lowered)
         }
         if keeps(text, from: 65) { return same(value, text) }
         if isASCII(text) {
@@ -178,10 +144,10 @@ public enum LoomText {
         lowerScriptsResult(text)?.0
     }
 
-    private static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
+    private static func lowerScriptsResult(_ text: String, from start: Int = 0) -> (String, Bool)? {
         var bytes = Array(text.utf8)
         var changed = false
-        var i = 0
+        var i = start
         while i < bytes.count {
             let lead = bytes[i]
             if lead < 0x80 {

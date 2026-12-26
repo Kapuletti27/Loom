@@ -346,6 +346,14 @@ final class StringBuiltinTests: XCTestCase {
         }
     }
 
+    func testLowercaseKeepsThePrefixWhenTheRestNeedsUnicode() {
+        let prefix = "уже 日本語 👍🏽"
+        for suffix in ["AЯÉ", "ЁÀZ", "ÉЩA", "AЯÉİ", "ЁÀZΣ", "ÉЩAẞ"] {
+            let text = prefix + suffix
+            assertSame(call(.lower, .string(text)), VM.string(text.lowercased()), text)
+        }
+    }
+
     func testScriptLoweringMatchesTheStandardLibraryForEveryScalar() {
         for value in 0 ... 0x10FFFF {
             guard let scalar = Unicode.Scalar(value) else { continue }
