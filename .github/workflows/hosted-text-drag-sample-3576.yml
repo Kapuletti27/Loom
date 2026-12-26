@@ -1,0 +1,134 @@
+name: Discover same-window text transfer in full Telegram sample (#3576)
+on:
+  push:
+    branches: [experiment/hosted-text-drag-sample-3576]
+permissions:
+  contents: read
+env:
+  SOURCE: 0fcedc252eceaaa20c7586ba0ec3d172f3d1b42c
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  discover:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/hosted-text-drag-sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          path: client
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Pin the stock source and verify the runner
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git status --porcelain
+          git ls-tree HEAD packages/Loom submodules/telegram-ios
+          swift --version
+          rustc --version
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage public engine and all required Linux dependencies
+        working-directory: client
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox third-party/twidget submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          pin=$(git ls-tree HEAD packages/Loom | awk '{print $3}')
+          test -n "$pin"
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$pin"
+          test -f submodules/tinyasr/Cargo.toml
+          test -f submodules/libprisma/libprisma/grammars.dat
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Build the complete unmodified application
+        working-directory: client
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/build-stock-3576.log"
+          if ! python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 > "$log" 2>&1; then
+            grep -Ei 'error:|fatal|no space left|missing:|not installed|not found' "$log" | head -30 || true
+            tail -40 "$log"
+            df -h .
+            exit 1
+          fi
+          tail -4 "$log"
+          app=$(tail -1 "$log")
+          test "$(basename "$app")" = Telegram
+          test -x "$app"
+          echo "SAMPLE_APP=$app" >> "$GITHUB_ENV"
+          git diff --exit-code -- packages/TelegramHost/build.py
+      - name: Capture an actual visible offline sample window (discovery only)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          printf 'client=%s\nloom=%s\nios-mirror=%s\n' "$SOURCE" "$(git -C client/packages/Loom rev-parse HEAD)" "$IOS" | tee evidence/revisions.txt
+          swift --version | tee -a evidence/revisions.txt
+          uname -a | tee -a evidence/revisions.txt
+          export SAMPLE_OUT="$RUNNER_TEMP/text-drag-3576-stock"
+          export SMOKE="$PWD/experiments/hosted-text-drag-sample/smoke_drag.py"
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -euc 'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; python3 -u -B "$SMOKE" "$SAMPLE_APP" "$SAMPLE_OUT"'
+          test -s "$SAMPLE_OUT/00-initial.png"
+          cp "$SAMPLE_OUT/00-initial.png" evidence/stock-chat.png
+          echo "Offline sample startup and screenshot only; drag behavior not measured."
+      - name: Keep only the offline sample window and public revision IDs
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stock-text-drag-sample-3576
+          path: |
+            evidence/revisions.txt
+            evidence/stock-chat.png
+          if-no-files-found: warn
+          retention-days: 7
