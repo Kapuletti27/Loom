@@ -113,7 +113,7 @@ struct GLTFJSONReader {
             }
         case .array: return array(depth: depth - 1)
         case .object: return object(depth: depth - 1)
-        case nil: return nil
+        case .invalid: return nil
         }
     }
 
@@ -136,9 +136,7 @@ struct GLTFJSONReader {
         if scanner.take(125) { return .object([:]) }
         let first = fields.count
         while let key = scanner.readString(rejectLeadingBOM: true) {
-            scanner.skipWhitespace()
-            guard scanner.take(58) else { return nil }
-            scanner.skipWhitespace()
+            guard scanner.consumeMemberSeparator() else { return nil }
             guard let value = value(depth: depth) else { return nil }
             fields.append(JObject.Field(key: key, value: value))
             guard let ended = scanner.consumeContainerEnd(125, allowTrailingComma: false) else { return nil }

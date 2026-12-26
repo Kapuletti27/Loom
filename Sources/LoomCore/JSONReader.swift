@@ -29,6 +29,7 @@ struct LoomJSONReader {
     }
 
     mutating func read(depth: Int) -> Value? {
+        scanner.skipWhitespace()
         guard let value = try? value(depth: depth) else { return nil }
         scanner.skipWhitespace()
         return scanner.isAtEnd ? value : nil
@@ -37,7 +38,6 @@ struct LoomJSONReader {
     private mutating func value(depth: Int) throws -> Value {
         guard nodes > 0 else { throw Failure.invalid }
         nodes -= 1
-        scanner.skipWhitespace()
         switch scanner.readValueStart(allowContainers: depth > 0, numbers: strict ? .exact : .exactIntegers) {
         case .null: return .null
         case let .bool(flag): return .bool(flag)
@@ -46,7 +46,7 @@ struct LoomJSONReader {
         case let .number(.double(scalar)): return .double(scalar)
         case .array: return .list(try array(depth: depth))
         case .object: return .record(try record(depth: depth))
-        case nil: throw Failure.invalid
+        case .invalid: throw Failure.invalid
         }
     }
 
@@ -102,8 +102,7 @@ struct LoomJSONReader {
     }
 
     private mutating func member(depth: Int) throws -> Value {
-        scanner.skipWhitespace()
-        guard scanner.take(58) else { throw Failure.invalid }
+        guard scanner.consumeMemberSeparator() else { throw Failure.invalid }
         return try value(depth: depth - 1)
     }
 

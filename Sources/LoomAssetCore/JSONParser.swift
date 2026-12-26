@@ -45,7 +45,7 @@ public enum LoomAssetJSONParser {
             case let .number(.double(scalar)): return .double(scalar)
             case .array: return try parseArray(depth: depth, containerDepth: containerDepth)
             case .object: return try parseObject(depth: depth, containerDepth: containerDepth)
-            case nil: throw Failure.malformed
+            case .invalid: throw Failure.malformed
             }
         }
 
@@ -58,9 +58,7 @@ public enum LoomAssetJSONParser {
                 guard let key = scanner.readString() else { throw Failure.malformed }
                 let repeated = dict.index(forKey: key) != nil
                 if uniqueKeys && repeated { throw Failure.malformed }
-                scanner.skipWhitespace()
-                guard scanner.take(0x3a) else { throw Failure.malformed }
-                scanner.skipWhitespace()
+                guard scanner.consumeMemberSeparator() else { throw Failure.malformed }
                 let value = try parseValue(depth: childDepth, containerDepth: nextContainer)
                 if !repeated { dict[key] = value }
                 guard let ended = scanner.consumeContainerEnd(0x7d, allowTrailingComma: true) else { throw Failure.malformed }
