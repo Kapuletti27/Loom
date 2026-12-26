@@ -38,36 +38,16 @@ struct LoomJSONReader {
         guard nodes > 0 else { throw Failure.invalid }
         nodes -= 1
         scanner.skipWhitespace()
-        guard let byte = scanner.byte else { throw Failure.invalid }
-        switch byte {
-        case 34:
-            guard let text = scanner.readString() else { throw Failure.invalid }
-            return .string(text)
-        case 45, 48...57:
-            guard let number = scanner.readNumber(mode: strict ? .exact : .exactIntegers) else { throw Failure.invalid }
-            switch number {
-            case let .int(integer): return .int(integer)
-            case let .double(scalar): return .double(scalar)
-            }
-        case 91: return .list(try array(depth: depth))
-        case 123: return .record(try record(depth: depth))
-        case 110:
-            guard scanner.takeNull() else { throw Failure.invalid }
-            return .null
-        case 116:
-            guard scanner.takeTrue() else { throw Failure.invalid }
-            return .bool(true)
-        case 102:
-            guard scanner.takeFalse() else { throw Failure.invalid }
-            return .bool(false)
-        default: throw Failure.invalid
+        switch scanner.readValueStart(allowContainers: depth > 0, numbers: strict ? .exact : .exactIntegers) {
+        case .null: return .null
+        case let .bool(flag): return .bool(flag)
+        case let .string(text): return .string(text)
+        case let .number(.int(integer)): return .int(integer)
+        case let .number(.double(scalar)): return .double(scalar)
+        case .array: return .list(try array(depth: depth))
+        case .object: return .record(try record(depth: depth))
+        case nil: throw Failure.invalid
         }
-    }
-
-    private mutating func beginContainer(_ depth: Int) throws {
-        guard depth > 0 else { throw Failure.invalid }
-        scanner.advance()
-        scanner.skipWhitespace()
     }
 
     private mutating func ended(_ close: UInt8) throws -> Bool {
@@ -76,7 +56,6 @@ struct LoomJSONReader {
     }
 
     private mutating func array(depth: Int) throws -> [Value] {
-        try beginContainer(depth)
         if scanner.take(93) { return [] }
         var values: [Value] = []
         repeat {
@@ -86,7 +65,6 @@ struct LoomJSONReader {
     }
 
     private mutating func record(depth: Int) throws -> LoomRecord {
-        try beginContainer(depth)
         if scanner.take(125) { return LoomRecord() }
         var layout = 0
         var values: [Value] = []
