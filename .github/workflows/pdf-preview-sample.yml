@@ -1,0 +1,114 @@
+name: Compare offline RTF previews in the full Telegram app
+on:
+  push:
+    branches: [experiment/pdf-preview-sample]
+permissions:
+  contents: read
+env:
+  SOURCE: 2e973dd59357762af9d351cf494e86897e5058ae
+  BASE: 9b642a74e9d4a48904e73cc4ffd548c589d4db91
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  sample:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/pdf-fallback-26/sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          path: client
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Prepare two revisions and the same sample-only message
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" HEAD
+          git diff --stat "$BASE" HEAD
+          git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/patch-paths"
+          test "$(wc -l < "$RUNNER_TEMP/patch-paths")" -eq 4
+          mkdir -p ../fixtures ../evidence
+          cp ../experiments/pdf-fallback-26/sample/ReportApril.rtf ../fixtures/
+          python3 -B ../experiments/pdf-fallback-26/sample/seed.py
+          git diff -- packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+          git diff --check
+          swift --version
+          cargo --version
+          df -h .
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage the public engine with pinned submodules
+        working-directory: client
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Build Telegram and open the incoming RTF in each sample profile
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          mapfile -t paths < "$RUNNER_TEMP/patch-paths"
+          status=0
+          for phase in before after; do
+            rev="$BASE"
+            if [[ "$phase" == after ]]; then rev="$SOURCE"; fi
+            git restore --source="$rev" --worktree -- "${paths[@]}"
+            git diff --exit-code "$rev" -- "${paths[@]}"
+            echo "Building $phase $rev with identical seed"
+            log="$RUNNER_TEMP/build-$phase.log"
+            if ! python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 > "$log" 2>&1; then
+              grep -Ei 'error:|fatal|no space left|missing:|not installed|not found' "$log" | head -15 || true
+              tail -25 "$log"
+              df -h .
+              exit 1
+            fi
+            tail -4 "$log"
+            df -h .
+            timeout 150 python3 -u -B ../experiments/pdf-fallback-26/sample/check_preview.py "$PWD/packages/TelegramHost/.build/debug/Telegram" "$GITHUB_WORKSPACE/fixtures" "$GITHUB_WORKSPACE/evidence" "$phase" || status=1
+          done
+          git diff --exit-code HEAD -- "${paths[@]}"
+          exit "$status"
+      - name: Keep only the offline sample windows
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sample-rtf-preview
+          path: |
+            evidence/*/chat.png
+            evidence/*/viewer.png
+            evidence/*/result.json
+          if-no-files-found: warn
+          retention-days: 7
