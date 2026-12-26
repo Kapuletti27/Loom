@@ -1,50 +1,309 @@
-name: Compare formula and PDF glyphs before and after sharing CFF
+name: Compare CFF charset names, ranges and glyphs on both revisions
 on:
   push:
-    branches: [experiment/check-cff-reader]
+    branches: [experiment/check-cff-charset]
 permissions:
   contents: read
 env:
   SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
   PYTHONUTF8: '1'
 jobs:
-
-  packages:
+  glyphs:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
-        package: [PlatformServices]
-        revision: [f7de875824f834feaa1493349f426eeb0ac2ae88, c9c37d4892c7148da7e9da51fe64d8b2e8aa86d7]
+        os: [ubuntu-latest, windows-latest]
+        group: [formula, pdf]
+        include:
+          - os: macos-26-intel
+            group: formula
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: ${{ matrix.revision }}
+          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          fetch-depth: 2
           persist-credentials: false
-      - name: Run the unmodified package with one test process at a time
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/BoundedInflate
+            packages/SwiftMath
+            packages/DocumentXPC
+            packages/Svg
+      - name: Verify the base, readers and tests
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          test "$(git rev-parse HEAD~1)" = 18b977b815c086b74a8353c9ef46964a30982cd5
+          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 5
+          test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift)" = 06fe61d4ebb7fa84b3e8410b9d7d4871280f63e8
+          test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFNames.swift)" = 4858a7c26be13280e6efe20c7350197d305dcc6c
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFFCharset.swift)" = c1dd7719b363caa3e40e49705f8c06d3029d3774
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift)" = d34046d0adbcbc9be2a10499dba9d63b880ce312
+          test "$(git rev-parse HEAD:packages/PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift)" = 2f92ea5439708be9670e9286859f2cb77d301973
+          git diff --check HEAD~1 HEAD
+          git diff --stat HEAD~1 HEAD
+          git diff --shortstat HEAD~1 HEAD -- '*.swift'
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Compare glyph contours, metrics, budgets and rejection of invalid data
+        shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          prefix=(env)
+          options=(--jobs 4)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            options=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608)
+          fi
+          "${prefix[@]}" swift --version
+          if [[ "$GROUP" == formula ]]; then
+            pkg=packages/PlatformServices
+            suite=PlatformFormulaFontsTests
+            tdir="$pkg/Tests/PlatformServicesTests"
+            src="$tdir/PlatformFormulaFontsTests.swift"
+          else
+            pkg=packages/DocumentXPC
+            suite=DocumentPDFTests
+            tdir="$pkg/Tests/DocumentPDFTests"
+            src="$tdir/PDFFontTests.swift"
+          fi
+          for rev in before after; do
+            sha=18b977b815c086b74a8353c9ef46964a30982cd5
+            if [[ "$rev" == after ]]; then sha=948d955f66f60d0c8a614aa53eabb3cb769dc54d; fi
+            git checkout --quiet --detach "$sha"
+            git restore --worktree --source=948d955f66f60d0c8a614aa53eabb3cb769dc54d -- "$src"
+            echo "REVISION $rev $(git rev-parse HEAD)"
+            if [[ "$GROUP" == formula ]]; then
+              if [[ "$RUNNER_OS" == macOS ]]; then
+                cat >> "$pkg/Package.swift" <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "PlatformServicesTests" }
+          package.targets.first { $0.name == "PlatformServicesTests" }?.sources = ["PlatformFormulaFontsTests.swift"]
+          SWIFT
+              fi
+              cat >> "$src" <<'SWIFT'
+
+          extension PlatformFormulaFontsTests {
+              func testCFFFormulaTranscript() throws {
+                  let reader = try XCTUnwrap(OpenTypeFormulaFont(try bytes()))
+                  var result = "", count = 0, elements = 0
+                  func point(_ p: CGPoint) { result += "\(Double(p.x).bitPattern),\(Double(p.y).bitPattern) " }
+                  for id in UInt16.min...UInt16.max {
+                      guard let advance = reader.advance(of: id) else { break }
+                      var steps = 0
+                      let shape = try XCTUnwrap(reader.outline(of: id, steps: &steps))
+                      let bounds = reader.metrics(of: id, size: 1000).bounds
+                      result += "\(id) \(reader.name(of: id)) \(advance) \(steps) "
+                      point(bounds.origin)
+                      point(CGPoint(x: bounds.width, y: bounds.height))
+                      for element in shape {
+                          switch element {
+                          case let .move(p): result += "M"; point(p)
+                          case let .line(p): result += "L"; point(p)
+                          case let .curve(p, q, r): result += "C"; point(p); point(q); point(r)
+                          }
+                      }
+                      count += 1
+                      elements += shape.count
+                      result += "\n"
+                  }
+                  XCTAssertGreaterThan(count, 1000)
+                  XCTAssertGreaterThan(elements, 10000)
+                  print("FORMULA GLYPHS", count, "ELEMENTS", elements)
+                  try Data(result.utf8).write(to: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("formula.out"))
+              }
+          }
+          SWIFT
+            else
+              cat >> "$pkg/Package.swift" <<'SWIFT'
+
+          package.dependencies.removeAll { !["PlatformServices", "Svg", "BoundedInflate"].contains($0.name) }
+          package.targets.removeAll { !["DocumentPDF", "DocumentPDFTests"].contains($0.name) }
+          package.products.removeAll { $0.name != "DocumentPDF" }
+          package.targets.first { $0.name == "DocumentPDFTests" }?.dependencies.append(.product(name: "PathRaster", package: "PlatformServices"))
+          SWIFT
+              sed 's/^import DocumentPDF$/@testable import DocumentPDF/' "$src" > "$src.new"
+              mv "$src.new" "$src"
+              cat >> "$src" <<'SWIFT'
+
+          import PathRaster
+          extension PDFFontTests {
+              func testCFFPDFTranscript() throws {
+                  let otfURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                      .appendingPathComponent("../../../SwiftMath/Sources/SwiftMath/Resources/latinmodern-math.otf").standardizedFileURL
+                  let file = FontBytes([UInt8](try Data(contentsOf: otfURL)))
+                  let tables = try XCTUnwrap(file.uint(4, 2))
+                  let cff = try XCTUnwrap((0..<tables).map { 12 + 16 * $0 }.first { file.uint($0, 4) == 0x43464620 })
+                  let block = try XCTUnwrap(file.part(try XCTUnwrap(file.uint(cff + 8, 4)), try XCTUnwrap(file.uint(cff + 12, 4))))
+                  var result = "", attempts = 0, accepted = 0, total = 0
+                  func record(_ program: FontBytes, _ work: Int, pristine: Bool = false) throws {
+                      let budget = PDFBudget(work, isCancelled: { false })
+                      attempts += 1
+                      result += "case \(attempts) "
+                      guard let reader = PDFCompactFont(program, budget) else {
+                          result += "nil \(budget.left)\n"
+                          XCTAssertFalse(pristine)
+                          return
+                      }
+                      accepted += 1
+                      if pristine { XCTAssertGreaterThan(reader.count, 0) }
+                      result += "\(reader.count) \(reader.isKeyed) \(reader.codes.sorted { $0.key < $1.key }) "
+                      if pristine {
+                          for name in [".notdef"] + PDFNames.standard + ["exclamsmall", "Semibold", ""] {
+                              result += "\(name)=\(reader.glyph(named: name) ?? -1) "
+                          }
+                      }
+                      for glyph in 0..<(pristine ? reader.count : min(reader.count, 3)) {
+                          for contour in reader.outline(glyph) {
+                              result += contour.isClosed ? "C" : "O"
+                              for p in contour.points { result += "\(Double(p.x).bitPattern),\(Double(p.y).bitPattern) " }
+                          }
+                          result += "g\(glyph) "
+                          total += 1
+                      }
+                      result += "left \(budget.left)\n"
+                  }
+                  try record(block, PDFBudget.page, pristine: true)
+                  XCTAssertGreaterThan(total, 1000)
+                  print("PDF LATIN MODERN GLYPHS", total)
+                  for text in [Self.compact, Self.keyed] {
+                      let raw = [UInt8](try XCTUnwrap(Data(base64Encoded: text)))
+                      try record(FontBytes(raw), PDFBudget.page, pristine: true)
+                      for n in [1, 16, 32, 255, 512, 1024, 4096] { try record(FontBytes(raw), n) }
+                      for i in raw.indices {
+                          try record(FontBytes(raw.prefix(i)), 1 << 15)
+                          for b: UInt8 in [0, 1, 12, 29, 30, 31, 255] {
+                              var bytes = raw
+                              bytes[i] = b
+                              try record(FontBytes(bytes), 1 << 15)
+                          }
+                      }
+                  }
+                  print("PDF INPUTS", attempts, "PARSED", accepted, "TOTAL GLYPHS", total)
+                  try Data(result.utf8).write(to: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("pdf.out"))
+              }
+          }
+          SWIFT
+            fi
+            "${prefix[@]}" swift test --package-path "$pkg" "${options[@]}" --filter "$suite" > "$rev.log" 2>&1 || { grep -Ei 'error:|fatal|failed' "$rev.log" | head -30; tail -28 "$rev.log"; exit 1; }
+            grep -E 'FORMULA GLYPHS|PDF LATIN MODERN|PDF INPUTS|Executed .* tests|Test Suite .*passed' "$rev.log" | tail -15
+            test -s "$tdir/$GROUP.out"
+            mv "$tdir/$GROUP.out" "$rev.out"
+            git restore --worktree -- "$src" "$pkg/Package.swift"
+            git diff --exit-code --stat
+          done
+          cmp before.out after.out
+          wc -c before.out after.out
+          shasum -a 256 before.out after.out || sha256sum before.out after.out
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the two module pins and source revisions
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          test "$(git rev-parse HEAD~1)" = 18b977b815c086b74a8353c9ef46964a30982cd5
+          git ls-tree HEAD packages/Loom
+          git ls-tree HEAD tools/agent-harness
+          git diff --check HEAD~1 HEAD
+          git diff --exit-code HEAD~1 HEAD -- tools packages/Loom .gitmodules
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+      - name: Compare the client lints and line counts before and after the refactor
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import subprocess as sp, re, json, sys
+          def run(revision):
+              sp.run(['git', 'checkout', '--quiet', '--detach', revision], check=True)
+              stats = json.loads(sp.check_output(['python3','-B','tools/lint-swift-size','--json']))
+              print('LINES',revision,stats['total'],stats['units']['packages/PlatformServices:sources'],flush=True)
+              findings = {}
+              for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
+                  extra = ['--base','18b977b815c086b74a8353c9ef46964a30982cd5'] if name=='lint-native-ui' else []
+                  if name=='lint-swift-size': extra = ['--top','0']
+                  p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+                  print('LINT',revision[:8],name,p.returncode, flush=True)
+                  if p.returncode:
+                      print(p.stdout[:1000])
+                      assert p.returncode==1 and 'Traceback' not in p.stdout and 'is not checked out' not in p.stdout and 'is missing:' not in p.stdout
+                      findings[name] = {re.sub(r'\bin \d+(?:\.\d+)? s\b','',l) for l in p.stdout.splitlines() if not re.match(r'Swift lines:|lint-deps: \d|the total grew from ',l)}
+                      assert findings[name]
+              return stats, findings
+          before, old = run('18b977b815c086b74a8353c9ef46964a30982cd5')
+          after, new = run('948d955f66f60d0c8a614aa53eabb3cb769dc54d')
+          assert before['total'] > after['total']
+          print('GROWTH',before['grown'],after['grown'],before['new'],after['new'])
+          assert before['units'].keys()==after['units'].keys()
+          fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
+          print('NEW FINDINGS',fresh)
+          assert not fresh
+          PY
+
+  packages:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [PlatformServices, DocumentXPC]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          persist-credentials: false
+      - name: Test the package without any modifications
         env:
           HOST_KIND: ${{ runner.environment }}
           PKG: ${{ matrix.package }}
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = ${{ matrix.revision }}
+          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          if [[ "$PKG" == DocumentXPC ]]; then
+            git ls-tree HEAD packages/Loom
+            git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+          fi
           docker pull --quiet "$SWIFT_IMAGE"
           prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           "${prefix[@]}" swift --version
-          "${prefix[@]}" swift build --package-path "packages/$PKG" --build-tests > build.log 2>&1 || { tail -25 build.log; exit 1; }
-          for n in 1 2 3; do
-            "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --filter 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead|testASeekThatCannotStartTheDeviceAgainIsTold' > "repeat-$n.log" 2>&1 || tail -22 "repeat-$n.log"
-            grep -E 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*(passed|failed)|testASeekThatCannotStartTheDeviceAgainIsTold.*(passed|failed)' "repeat-$n.log"
-          done
-          "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --no-parallel > full.log 2>&1 || { grep -E 'error:|failed|Executed [0-9]+ tests,' full.log | tail -18; tail -12 full.log; exit 1; }
-          grep -E "Test Suite .*passed|Executed [0-9]+ tests,|testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed|testASeekThatCannotStartTheDeviceAgainIsTold.*passed" full.log | tail -16
-          grep -q 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed' full.log
-          grep -q 'testASeekThatCannotStartTheDeviceAgainIsTold.*passed' full.log
-          for n in 1 2 3; do
-            grep -q 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed' "repeat-$n.log"
-            grep -q 'testASeekThatCannotStartTheDeviceAgainIsTold.*passed' "repeat-$n.log"
-          done
+          "${prefix[@]}" swift test --package-path "packages/$PKG" --parallel --num-workers 1 --xunit-output "$PWD/all.xml" > full.log 2>&1 || { grep -Ei 'error:|fatal|failed' full.log | head -30; tail -35 full.log; exit 1; }
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, os
+          cases = list(ET.parse('all.xml').iter('testcase'))
+          print('PACKAGE', len(cases), 'skipped', sum(t.find('skipped') is not None for t in cases))
+          assert len(cases)>20 and all(t.find(tag) is None for t in cases for tag in ('failure','error'))
+          focus = [t for t in cases if 'PlatformFormulaFontsTests' in t.attrib['classname'] or 'DocumentPDFTests' in t.attrib['classname']]
+          print('Focused cases',len(focus))
+          assert len(focus) >= 23 and all(t.find('skipped') is None for t in focus)
+          if os.environ['PKG']=='PlatformServices':
+              assert any('testCharsetRangesMustFillExactlyTheRemainingGlyphs' in t.attrib['name'] for t in focus)
+          PY
