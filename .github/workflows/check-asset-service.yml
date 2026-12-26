@@ -1,0 +1,118 @@
+name: Test asset helper and process without LoomCore in the server
+on:
+  push:
+    branches: [experiment/asset-process-4163]
+permissions:
+  contents: read
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: fe52a9514816f50327322e14e3040a818f91d5cb
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the two module pins and source revisions
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = fe52a9514816f50327322e14e3040a818f91d5cb
+          test "$(git rev-parse HEAD^)" = 814f749428b206e370756f23bbe8df62986d4e2d
+          test "$(git rev-parse HEAD:packages/Loom)" = 57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167
+          test "$(git rev-parse HEAD:tools/agent-harness)" = f780baafd3a8a3a650ea7763d68de0058f640b03
+          git diff --check HEAD^ HEAD
+          git diff --exit-code HEAD^ HEAD -- tools packages/Loom .gitmodules
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+      - name: Compare the client lints and line counts before and after the refactor
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import subprocess as sp, re, json, sys
+          def run(revision):
+              sp.run(['git', 'checkout', '--quiet', '--detach', revision], check=True)
+              stats = json.loads(sp.check_output(['python3','-B','tools/lint-swift-size','--json']))
+              print('LINES',revision,stats['total'],stats['units']['packages/LoomCompilerXPC:sources'],flush=True)
+              findings = {}
+              for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
+                  extra = ['--base','814f749428b206e370756f23bbe8df62986d4e2d'] if name=='lint-native-ui' else []
+                  if name=='lint-swift-size': extra = ['--top','0']
+                  p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+                  print('LINT',revision[:8],name,p.returncode, flush=True)
+                  if p.returncode:
+                      print(p.stdout[:1000])
+                      assert p.returncode==1 and 'Traceback' not in p.stdout and 'is not checked out' not in p.stdout and 'is missing:' not in p.stdout
+                      findings[name] = {re.sub(r'\bin \d+(?:\.\d+)? s\b','',l) for l in p.stdout.splitlines() if not re.match(r'Swift lines:|lint-deps: \d|the total grew from ',l)}
+                      assert findings[name]
+              return stats, findings
+          before, old = run('814f749428b206e370756f23bbe8df62986d4e2d')
+          after, new = run('fe52a9514816f50327322e14e3040a818f91d5cb')
+          assert before['total'] >= after['total']
+          print('GROWTH',before['grown'],after['grown'],before['new'],after['new'])
+          assert before['units'].keys()==after['units'].keys()
+          fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
+          print('NEW FINDINGS',fresh)
+          assert not fresh
+          PY
+
+  service:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: fe52a9514816f50327322e14e3040a818f91d5cb
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the package inputs
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = fe52a9514816f50327322e14e3040a818f91d5cb
+          test "$(git rev-parse HEAD^)" = 814f749428b206e370756f23bbe8df62986d4e2d
+          test "$(git rev-parse HEAD:packages/Loom)" = 57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167
+          git diff --check HEAD^ HEAD
+          git diff --shortstat HEAD^ HEAD -- '*.swift'
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Exercise the real isolated asset helper and the process tests
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            args=(--prefix "docker run --rm --network none --user $(id -u):$(id -g) --env HOME=/tmp --volume $PWD:$PWD --workdir $PWD $SWIFT_IMAGE")
+          fi
+          python -B tools/test-linux-parsers LoomAssetHelperTests LoomCompilerProcessTests "${args[@]}" > process.log 2>&1 || {
+            grep -Ei 'error:|: error |failed|signal [0-9]+|warn.*link|Exception' process.log | tail -22 || true
+            tail -25 process.log
+            exit 1
+          }
+          tail -25 process.log
+          git diff --exit-code -- packages/LoomCompilerXPC
