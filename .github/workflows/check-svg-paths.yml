@@ -1,0 +1,125 @@
+name: Compare the SVG readers and compiled paths
+on:
+  push:
+    branches: [experiment/check-svg-paths]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  portable:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 06e47637a305ee134455c1587ee8ba48dd51f539
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify source and patch
+        shell: bash
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD~2)" = "fa2fbbfa4f9050aa49932b25e22dfdbc7136723d"
+          test "$(git rev-parse HEAD)" = "06e47637a305ee134455c1587ee8ba48dd51f539"
+          git diff --check HEAD~2 HEAD
+          git diff --shortstat HEAD~2 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~2 HEAD
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Select the 23 path, number and SVG suites and their real dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> Package.swift <<'SWIFT'
+
+          #if os(macOS)
+          package.platforms = [.macOS(.v13)]
+          #endif
+          let checkedTargets: Set<String> = [
+              "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomCompiler", "LoomTiledImport",
+              "LoomAsepriteImport", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib"
+          ]
+          package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
+          package.targets.removeAll { !checkedTargets.contains($0.name) }
+          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
+              "PathMorphTests.swift",
+              "NumericTextTests.swift",
+              "ColorsSVGShadersTests.swift",
+              "SVGAttributesTests.swift",
+              "SVGContextPaintTests.swift",
+              "SVGEntityTests.swift",
+              "SVGFilterTests.swift",
+              "SVGGradientRulesTests.swift",
+              "SVGInlineCommentPriorityTests.swift",
+              "SVGInlineDeclarationBoundaryTests.swift",
+              "SVGMarkerPathTests.swift",
+              "SVGMarkerTests.swift",
+              "SVGMaskTests.swift",
+              "SVGNamespaceScopeTests.swift",
+              "SVGNestedClipTests.swift",
+              "SVGPaintFallbackTests.swift",
+              "SVGPatternTests.swift",
+              "SVGShapeRulesTests.swift",
+              "SVGStyleSheetTests.swift",
+              "SVGSwitchTests.swift",
+              "SVGTests.swift",
+              "SVGWarningTests.swift"
+          ]))
+          package.targets.append(.testTarget(name: "LoomUIPortableTests", dependencies: ["LoomCore"], sources: ["PathDataTests.swift"]))
+          SWIFT
+      - name: Use the same explicit vector type on both Apple Swift builds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Sources/LoomTiledImport/Tiled.swift')
+          s = p.read_text()
+          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
+          PY
+          git diff -- Sources/LoomTiledImport/Tiled.swift
+      - name: Run identical tests with the original and shared parsers
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-j 4)
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          fi
+          "${prefix[@]}" swift --version
+          for rev in HEAD~2 HEAD; do
+            echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
+            git restore --source="$rev" --worktree -- Sources/LoomCore/PathData.swift Sources/LoomCompiler/SVG.swift
+            "${prefix[@]}" swift test "${flags[@]}" > suites.log 2>&1 || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
+            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testCloseReopensAtTheStart.*passed|testCloseAndPointLimit.*passed' suites.log | tail -52
+            for suite in PathDataTests PathMorphTests NumericTextTests ColorsSVGShadersTests SVGAttributesTests SVGContextPaintTests SVGEntityTests SVGFilterTests SVGGradientRulesTests SVGInlineCommentPriorityTests SVGInlineDeclarationBoundaryTests SVGMarkerPathTests SVGMarkerTests SVGMaskTests SVGNamespaceScopeTests SVGNestedClipTests SVGPaintFallbackTests SVGPatternTests SVGShapeRulesTests SVGStyleSheetTests SVGSwitchTests SVGTests SVGWarningTests; do
+              grep -q "$suite.*passed" suites.log
+            done
+            grep -q 'testCloseReopensAtTheStart.*passed' suites.log
+            grep -q 'testCloseAndPointLimit.*passed' suites.log
+          done
+          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
+          git diff --exit-code HEAD -- Sources Tests
