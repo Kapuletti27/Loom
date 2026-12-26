@@ -84,7 +84,8 @@ public enum LoomPathData {
     }
 }
 
-private protocol SVGPathSink {
+@usableFromInline
+package protocol SVGPathSink {
     static var isRuntimePath: Bool { get }
     var coordinateCount: Int { get }
     mutating func move(_ x: Double, _ y: Double)
@@ -99,21 +100,29 @@ private struct RuntimePathSink: SVGPathSink {
     static let isRuntimePath = true
     let path: LoomPathSink
     var coordinateCount: Int { 0 }
+    private let origin = CGPoint.zero
+
+    private func point(_ x: Double, _ y: Double) -> CGPoint {
+        var point = origin
+        point.x = CGFloat(x)
+        point.y = CGFloat(y)
+        return point
+    }
 
     func move(_ x: Double, _ y: Double) {
-        path.pathMove(CGPoint(x: CGFloat(x), y: CGFloat(y)))
+        path.pathMove(point(x, y))
     }
 
     func line(_ x: Double, _ y: Double) {
-        path.pathLine(CGPoint(x: CGFloat(x), y: CGFloat(y)))
+        path.pathLine(point(x, y))
     }
 
     func cubic(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ x: Double, _ y: Double) {
-        path.pathCurve(CGPoint(x: CGFloat(x), y: CGFloat(y)), control1: CGPoint(x: CGFloat(a), y: CGFloat(b)), control2: CGPoint(x: CGFloat(c), y: CGFloat(d)))
+        path.pathCurve(point(x, y), control1: point(a, b), control2: point(c, d))
     }
 
     func quad(_ a: Double, _ b: Double, _ x: Double, _ y: Double) {
-        path.pathQuad(CGPoint(x: CGFloat(x), y: CGFloat(y)), control: CGPoint(x: CGFloat(a), y: CGFloat(b)))
+        path.pathQuad(point(x, y), control: point(a, b))
     }
 
     func continueArc() {}
@@ -123,101 +132,28 @@ private struct RuntimePathSink: SVGPathSink {
     }
 }
 
-package struct PathSink: SVGPathSink {
-    static let isRuntimePath = false
-    var coordinateCount: Int { points.count }
+@usableFromInline
+package struct SVGPathParser<Sink: SVGPathSink> {
+    @usableFromInline
+    package typealias Point = (x: Double, y: Double)
 
-    package var points: [Float]
-    package var verbs: [UInt8]
-    package var joins: Set<Int>?
-    package var x: Double = 0, y: Double = 0
-    package var sx: Double = 0, sy: Double = 0
+    @usableFromInline
+    package let bytes: [UInt8]
+    @usableFromInline
+    package var index: Int
+    @usableFromInline
+    package let end: Int
 
-    package init(points: [Float], verbs: [UInt8], joins: Set<Int>? = nil) {
-        self.points = points
-        self.verbs = verbs
-        self.joins = joins
-    }
-
-    @inline(__always)
-    package mutating func move(_ px: Double, _ py: Double) {
-        verbs.append(VectorVerb.move.rawValue)
-        points.append(Float(px))
-        points.append(Float(py))
-        x = px; y = py; sx = px; sy = py
-    }
-
-    @inline(__always)
-    package mutating func line(_ px: Double, _ py: Double) {
-        verbs.append(VectorVerb.line.rawValue)
-        points.append(Float(px))
-        points.append(Float(py))
-        x = px; y = py
-    }
-
-    @inline(__always)
-    package mutating func cubic(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ px: Double, _ py: Double) {
-        verbs.append(VectorVerb.cubic.rawValue)
-        points.append(Float(a))
-        points.append(Float(b))
-        points.append(Float(c))
-        points.append(Float(d))
-        points.append(Float(px))
-        points.append(Float(py))
-        x = px; y = py
-    }
-
-    @inline(__always)
-    package mutating func quad(_ a: Double, _ b: Double, _ px: Double, _ py: Double) {
-        verbs.append(VectorVerb.quad.rawValue)
-        points.append(Float(a))
-        points.append(Float(b))
-        points.append(Float(px))
-        points.append(Float(py))
-        x = px; y = py
-    }
-
-    @inline(__always)
-    package mutating func close() {
-        verbs.append(VectorVerb.close.rawValue)
-        x = sx; y = sy
-    }
-
-    mutating func continueArc() {
-        joins?.insert(verbs.count - 1)
-    }
-
-    package mutating func parse(bytes b: [UInt8], range: Range<Int>, maxPoints: Int) -> Bool {
-        let count = range.upperBound - range.lowerBound
-        if count >= 32 {
-            let estPoints = min(maxPoints, count >> 1)
-            if points.capacity < points.count + estPoints { points.reserveCapacity(points.count + estPoints) }
-            let estVerbs = min(maxPoints >> 1, count >> 3)
-            if verbs.capacity < verbs.count + estVerbs { verbs.reserveCapacity(verbs.count + estVerbs) }
-        }
-        var output = self
-        self = PathSink(points: [], verbs: [])
-        defer { self = output }
-        var parser = SVGPathParser<PathSink>(b, range: range)
-        return parser.parse(from: (output.x, output.y), maxPoints: maxPoints, into: &output)
-    }
-}
-
-private struct SVGPathParser<Sink: SVGPathSink> {
-    typealias Point = (x: Double, y: Double)
-
-    let bytes: [UInt8]
-    var index: Int
-    let end: Int
-
-    init(_ bytes: [UInt8], range: Range<Int>) {
+    @inlinable
+    package init(_ bytes: [UInt8], range: Range<Int>) {
         self.bytes = bytes
         index = range.lowerBound
         end = range.upperBound
     }
 
     @inline(__always)
-    mutating func skipSeparators() {
+    @inlinable
+    package mutating func skipSeparators() {
         while index < end {
             let c = bytes[index]
             guard c == 0x20 || c == 0x2c || c == 0x09 || c == 0x0a || c == 0x0d || (Sink.isRuntimePath && c == 0x0c) else { return }
@@ -226,13 +162,15 @@ private struct SVGPathParser<Sink: SVGPathSink> {
     }
 
     @inline(never)
-    mutating func number() -> Double? {
+    @inlinable
+    package mutating func number() -> Double? {
         guard let value = LoomNumberText.read(bytes, at: &index, end: end), !Sink.isRuntimePath || abs(value) <= 1e9 else { return nil }
         skipSeparators()
         return value
     }
 
-    mutating func flag() -> Bool? {
+    @inlinable
+    package mutating func flag() -> Bool? {
         guard index < end, bytes[index] == 0x30 || bytes[index] == 0x31 else { return nil }
         let value = bytes[index] == 0x31
         index &+= 1
@@ -240,7 +178,8 @@ private struct SVGPathParser<Sink: SVGPathSink> {
         return value
     }
 
-    mutating func parse(from origin: Point, maxPoints: Int, into sink: inout Sink) -> Bool {
+    @inlinable
+    package mutating func parse(from origin: Point, maxPoints: Int, into sink: inout Sink) -> Bool {
         let runtime = Sink.isRuntimePath
         let initialCount = sink.coordinateCount
         var command: UInt8 = 0
@@ -347,6 +286,7 @@ private struct SVGPathParser<Sink: SVGPathSink> {
     }
 }
 
+@usableFromInline
 package enum LoomNumberText {
     @inline(__always)
     @inlinable
@@ -369,26 +309,40 @@ package enum LoomNumberText {
                 k &+= 1
             }
         }
-        var digits = 0
         var significand: UInt64 = 0
         var scale: UInt64 = 1
+        let wholeStart = k
+        if k &+ 1 < limit {
+            let first = bytes[k] &- 0x30
+            let next = bytes[k &+ 1]
+            if first < 10, next < 0x2e {
+                index = k &+ 1
+                return neg ? -Double(first) : Double(first)
+            }
+            let second = next &- 0x30
+            if first < 10, second < 10 {
+                significand = UInt64(first * 10 + second)
+                k &+= 2
+            }
+        }
         while k < limit {
             let d = bytes[k] &- 0x30
             if d > 9 { break }
             significand = significand &* 10 &+ UInt64(d)
             k &+= 1
-            digits &+= 1
         }
+        var digits = k &- wholeStart
         if k < limit, bytes[k] == 0x2e {
             k &+= 1
+            let fractionStart = k
             while k < limit {
                 let d = bytes[k] &- 0x30
                 if d > 9 { break }
                 significand = significand &* 10 &+ UInt64(d)
                 scale = scale &* 10
                 k &+= 1
-                digits &+= 1
             }
+            digits &+= k &- fractionStart
         }
         guard digits > 0 else { return nil }
         let end = k

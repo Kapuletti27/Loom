@@ -1948,7 +1948,55 @@ struct SVGBuilder {
     }
 }
 
-extension PathSink {
+struct PathSink: SVGPathSink {
+    static let isRuntimePath = false
+    var coordinateCount: Int { points.count }
+
+    var points: [Float]
+    var verbs: [UInt8]
+    var joins: Set<Int>?
+    var x: Double = 0, y: Double = 0
+    var sx: Double = 0, sy: Double = 0
+
+    mutating func move(_ px: Double, _ py: Double) {
+        verbs.append(VectorVerb.move.rawValue)
+        points.append(Float(px))
+        points.append(Float(py))
+        x = px; y = py; sx = px; sy = py
+    }
+
+    mutating func line(_ px: Double, _ py: Double) {
+        verbs.append(VectorVerb.line.rawValue)
+        points.append(Float(px))
+        points.append(Float(py))
+        x = px; y = py
+    }
+
+    mutating func cubic(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ px: Double, _ py: Double) {
+        verbs.append(VectorVerb.cubic.rawValue)
+        points.append(Float(a))
+        points.append(Float(b))
+        points.append(Float(c))
+        points.append(Float(d))
+        points.append(Float(px))
+        points.append(Float(py))
+        x = px; y = py
+    }
+
+    mutating func quad(_ a: Double, _ b: Double, _ px: Double, _ py: Double) {
+        verbs.append(VectorVerb.quad.rawValue)
+        points.append(Float(a))
+        points.append(Float(b))
+        points.append(Float(px))
+        points.append(Float(py))
+        x = px; y = py
+    }
+
+    mutating func close() {
+        verbs.append(VectorVerb.close.rawValue)
+        x = sx; y = sy
+    }
+
     static let kappa = 0.5522847498307936
 
     mutating func ellipse(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) {
@@ -1984,6 +2032,22 @@ extension PathSink {
     mutating func parse(_ d: String, maxPoints: Int) -> Bool {
         let bytes = Array(d.utf8)
         return parse(bytes: bytes, range: 0..<bytes.count, maxPoints: maxPoints)
+    }
+
+    mutating func parse(bytes b: [UInt8], range: Range<Int>, maxPoints: Int) -> Bool {
+        let count = range.upperBound - range.lowerBound
+        if count >= 32 {
+            let estPoints = min(maxPoints, count >> 1)
+            if points.capacity < points.count + estPoints { points.reserveCapacity(points.count + estPoints) }
+            let estVerbs = min(maxPoints >> 1, count >> 3)
+            if verbs.capacity < verbs.count + estVerbs { verbs.reserveCapacity(verbs.count + estVerbs) }
+        }
+        var parser = SVGPathParser<PathSink>(b, range: range)
+        return parser.parse(from: (x, y), maxPoints: maxPoints, into: &self)
+    }
+
+    mutating func continueArc() {
+        joins?.insert(verbs.count - 1)
     }
 }
 
