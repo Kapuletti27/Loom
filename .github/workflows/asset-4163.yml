@@ -22,7 +22,7 @@ jobs:
   measure:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: windows-2022
-    timeout-minutes: 135
+    timeout-minutes: 155
     defaults:
       run:
         shell: pwsh
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 1e614e991cb3c3a423438112bdea8d5f2ba096f5
+          ref: 374bc3aec1328c000d2a9f83c36d5b1d2bb1e150
           persist-credentials: false
           sparse-checkout: |
             experiments/4163
