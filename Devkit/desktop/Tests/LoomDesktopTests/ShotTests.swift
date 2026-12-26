@@ -6,9 +6,7 @@ import XCTest
 
 final class ShotTests: XCTestCase {
     private func shot(_ source: String, _ steps: [String] = [], reading name: String? = nil) throws -> (picture: Data, value: Value?) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let document = folder.appendingPathComponent("shot.loom"), picture = folder.appendingPathComponent("out.png")
         try Data(source.utf8).write(to: document)
         let options = try Options([document.path, "--size", "160x120"] + steps + ["--shot", picture.path])

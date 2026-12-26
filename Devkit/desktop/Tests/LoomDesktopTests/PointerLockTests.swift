@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PointerLockTests: XCTestCase {
+final class PointerLockTests: ScreenTestCase {
     private final class Mouse {
         var moves: [CGSize] = []
         var locks = 0
@@ -21,8 +21,7 @@ final class PointerLockTests: XCTestCase {
         }
     }
 
-    private let size = CGSize(width: 200, height: 200), mouse = Mouse()
-    private var events: [String] = []
+    private let mouse = Mouse()
 
     override func setUp() {
         PointerLock.capture = mouse.capture
@@ -53,12 +52,8 @@ final class PointerLockTests: XCTestCase {
     """
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.painter.isActive = { true }
-        screen.emitted = { [unowned self] name, arguments in
-            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
         Desktop.screen = screen
         draw(0)
         return screen
@@ -263,7 +258,7 @@ final class PointerLockTests: XCTestCase {
 
     func testANestedScreenLocksAtItsOwnPlace() throws {
         let parent = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 100); Media(\"game\").frame(width: 200, height: 100) }")
-        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onTap { emit(\"tap\") }"), title: "", size: size, state: [:])
+        let child = try make("Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onTap { emit(\"tap\") }")
         child.painter.isActive = { true }
         child.emitted = parent.emitted
         parent.embedded = { $0 == "game" ? child : nil }

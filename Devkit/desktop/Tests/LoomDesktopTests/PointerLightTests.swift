@@ -89,11 +89,7 @@ final class PointerLightTests: XCTestCase {
     }
 
     private func shot(_ source: String, _ steps: [String] = []) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(Self.shaders + source, trust: .app), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["light.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        try pictureData(Self.shaders + source, CGSize(width: 100, height: 100), steps, trust: .app)
     }
 
     func testFillsEffectsAndPassesShowTheArgumentOfThePointer() throws {

@@ -5,7 +5,6 @@ import LoomCore
 import XCTest
 
 final class GlassTests: DesktopTextTestCase {
-    private var time = 0.0
     private var programs: [[UInt8]] = []
 
     override func setUp() {
@@ -644,9 +643,7 @@ final class GlassTests: DesktopTextTestCase {
     }
 
     func testGlassInASwipedRowFollowsTheSwipe() throws {
-        let lift = Screen.reportsLift
-        Screen.reportsLift = true
-        defer { Screen.reportsLift = lift }
+        hold(Screen.reportsLift, true) { Screen.reportsLift = $0 }
         let (_, rest, swiped) = try swipeList(false)
         XCTAssertLessThan(swiped.minX, rest.minX - 20)
         XCTAssertEqual(swiped.minY, rest.minY)
@@ -1064,8 +1061,7 @@ final class GlassTests: DesktopTextTestCase {
         let size = CGSize(width: 44, height: 24)
         let screen = try screen("Toggle(value: false).onChange { emit(\"on\", newValue) }", size: size)
         func shot(at moment: Double) throws -> Data {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             time = moment
             Desktop.draw = { _ in
                 PressFades.areInstant = false

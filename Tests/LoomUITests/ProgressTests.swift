@@ -227,9 +227,7 @@ final class ProgressTests: XCTestCase {
     }
 
     func testReducedMotionKeepsAGlyphChangeStillAcrossARelayout() throws {
-        let previous = RadialProgressLayer.reduceMotion
-        RadialProgressLayer.reduceMotion = { true }
-        defer { RadialProgressLayer.reduceMotion = previous }
+        hold(RadialProgressLayer.reduceMotion, { true }) { RadialProgressLayer.reduceMotion = $0 }
         let v = try view("""
         state s = "play"
         state tint = "#ffffff"

@@ -86,9 +86,7 @@ final class ChartFadeTests: XCTestCase {
         let still = try open(", animated: false")
         tap(still, 200, 100)
         XCTAssertNil(chart(still).fading(at: 1, still: false))
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let reduced = try open()
         tap(reduced, 200, 100)
         reduced.frame(size, scale: 1, time: 1)

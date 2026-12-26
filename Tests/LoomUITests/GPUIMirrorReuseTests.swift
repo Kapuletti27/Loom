@@ -7,13 +7,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
     private let size = CGSize(width: 200, height: 160)
     private var shown: (mirror: GPUIMirror, sequence: Int, records: [[UInt8]])?
 
-    private func makeRoot() -> CALayer {
-        let root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(origin: .zero, size: size)
-        root.backgroundColor = color(1, 1, 1)
-        return root
-    }
+    private func makeRoot() -> CALayer { whiteRoot(size) }
 
     @discardableResult
     private func box(_ frame: CGRect, _ fill: CGColor?, in parent: CALayer) -> CALayer {
@@ -66,20 +60,6 @@ final class GPUIMirrorReuseTests: XCTestCase {
         }
     }
 
-    private func word(_ bytes: [UInt8], _ index: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(bytes[index + $1]) << (8 * $1) } }
-
-    private func records(_ data: Data) -> [[UInt8]] {
-        let bytes = [UInt8](data)
-        var result: [[UInt8]] = []
-        var index = 0
-        while index < bytes.count {
-            let length = word(bytes, index + 4)
-            result.append(Array(bytes[index ..< index + length]))
-            index += length
-        }
-        return result
-    }
-
     private func check(_ mirror: GPUIMirror, _ root: CALayer, _ step: String, line: UInt = #line) {
         CATransaction.flush()
         if shown?.mirror !== mirror {
@@ -127,7 +107,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
     func testRandomChangesMatchAFreshWalk() throws {
         let images = try (0 ..< 4).map { try picture(CGFloat($0) / 4) }
         for seed in 1 ... 12 {
-            var generator = SeededRandom(state: UInt64(seed) &* 104_729)
+            var generator = Seeded(state: UInt64(seed) &* 104_729)
             func chance(_ odds: Double) -> Bool { Double.random(in: 0 ..< 1, using: &generator) < odds }
             func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator).rounded() }
             func pick<T>(_ values: [T]) -> T { values[Int.random(in: 0 ..< values.count, using: &generator)] }
@@ -204,7 +184,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
     func testChangesDuringAnimationsMatchAFreshWalk() throws {
         let images = try (0 ..< 3).map { try picture(CGFloat($0) / 3) }
         for seed in 1 ... 8 {
-            var generator = SeededRandom(state: UInt64(seed) &* 15_485_863)
+            var generator = Seeded(state: UInt64(seed) &* 15_485_863)
             func number(_ range: ClosedRange<Int>) -> CGFloat { CGFloat(Int.random(in: range, using: &generator)) }
             let root = makeRoot()
             root.speed = 0
@@ -443,7 +423,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
     func testScrollingMatchesAFreshWalkAndReusesTheRows() throws {
         let icon = try picture(0.5)
         for seed in 1 ... 8 {
-            var generator = SeededRandom(state: UInt64(seed) &* 7_919)
+            var generator = Seeded(state: UInt64(seed) &* 7_919)
             func number(_ range: ClosedRange<Int>) -> CGFloat { CGFloat(Int.random(in: range, using: &generator)) }
             let root = makeRoot()
             let viewport = box(CGRect(x: 10, y: 10, width: 180, height: 140), color(1, 1, 1), in: root)
@@ -492,7 +472,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
 
     func testSeveralChildChangesInOneFrameMatchAFreshWalk() {
         for seed in 1 ... 8 {
-            var generator = SeededRandom(state: UInt64(seed) &* 32_452_843)
+            var generator = Seeded(state: UInt64(seed) &* 32_452_843)
             func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
             let root = makeRoot(), mirror = GPUIMirror()
             let columns = (0 ..< 2).map { box(CGRect(x: $0 * 100, y: 0, width: 100, height: 160), nil, in: root) }

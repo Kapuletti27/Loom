@@ -61,11 +61,7 @@ final class TimePickerTests: XCTestCase {
     }
 
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.frame(width: 100, height: 40)"), title: "", size: CGSize(width: 100, height: 40), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["time.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.frame(width: 100, height: 40)", CGSize(width: 100, height: 40))
     }
 
     func testAClippedPickerIsDrawnOnlyInItsFrame() throws {

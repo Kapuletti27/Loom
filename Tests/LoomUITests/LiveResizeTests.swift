@@ -655,9 +655,7 @@ final class LiveResizeTests: LoomUITestCase {
         }
         XCTAssertGreaterThanOrEqual(compactCount, 14)
 
-        let wasStores = TextLayer.drawsIntoStores
-        TextLayer.drawsIntoStores = false
-        defer { TextLayer.drawsIntoStores = wasStores }
+        hold(TextLayer.drawsIntoStores, false) { TextLayer.drawsIntoStores = $0 }
         let view2 = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
         let window2 = makeWindow(frame: view2.frame, style: [.titled, .resizable])
         window2.colorSpace = .sRGB
@@ -985,11 +983,7 @@ final class LiveResizeTests: LoomUITestCase {
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testAnimatedChipAndItsHostedMediaStayTogetherThroughALiveResize() throws {
         final class FollowingMedia: LoomNativeControl {
-            let view: NSView = {
-                let view = NSView()
-                view.wantsLayer = true
-                return view
-            }()
+            let view: NSView = layerBackedView()
             var followsAncestorOpacity: Bool { true }
             var followsAncestorMotion: Bool { true }
             func update(_ element: Element, theme: LoomTheme, animated: Bool) {}

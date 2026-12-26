@@ -991,9 +991,7 @@ extension MetalGlassTests {
 
     func testContentChangesOutsideARenderPassRedrawTheIdleGlass() throws {
         try requireGPU()
-        let savedStills = LoomMetalGlass.stills
-        LoomMetalGlass.stills = true
-        defer { LoomMetalGlass.stills = savedStills }
+        hold(LoomMetalGlass.stills, true) { LoomMetalGlass.stills = $0 }
         let source = """
         ZStack(alignment: .topLeading) {
             Rect().fill("#808080").frame(width: 400, height: 300).id("back")
@@ -1024,9 +1022,7 @@ extension MetalGlassTests {
     }
 
     func testSegmentsFollowTheValueBackAfterATapOnTheSelectedSegment() {
-        let savedStills = LoomMetalGlass.stills
-        LoomMetalGlass.stills = true
-        defer { LoomMetalGlass.stills = savedStills }
+        hold(LoomMetalGlass.stills, true) { LoomMetalGlass.stills = $0 }
         let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
         let point = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
         control.press(at: point)
@@ -1039,9 +1035,7 @@ extension MetalGlassTests {
 
     func testContentMovedByStateRedrawsTheIdleGlass() throws {
         try requireGPU()
-        let savedStills = LoomMetalGlass.stills
-        LoomMetalGlass.stills = true
-        defer { LoomMetalGlass.stills = savedStills }
+        hold(LoomMetalGlass.stills, true) { LoomMetalGlass.stills = $0 }
         let source = """
         state x = 0
         ZStack(alignment: .topLeading) {

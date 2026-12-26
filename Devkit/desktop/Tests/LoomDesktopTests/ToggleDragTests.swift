@@ -143,8 +143,7 @@ final class ToggleDragTests: XCTestCase {
         defer { GlassSetting.requested = requested }
         func shot(_ on: Bool, dx: CGFloat?) throws -> Data {
             let screen = try Screen(document: LoomCompiler.compile("Toggle(value: \(on)).onChange { emit(\"on\", newValue) }"), title: "", size: size, state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             let held = dx.map { ["--mouse-down", "20,12", "--mouse-drag", "\(20 + $0),12"] } ?? []
             XCTAssertTrue(try Desktop.run(screen, Options(["toggle.loom", "--shot", file.path] + held)))
             return try Data(contentsOf: file)

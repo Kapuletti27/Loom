@@ -1,12 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class EditMenuWordsTests: XCTestCase {
-    private static var draws: () -> Void = {}
     private let size = CGSize(width: 900, height: 300)
     private let russian = ["VoiceOver.Common.Undo": "Отменить", "VoiceOver.Common.Redo": "Повторить", "uRl-iY-unG.title": "Вырезать", "x3v-GG-iWU.title": "Копировать", "gVA-U4-sdL.title": "Вставить",
                            "pa3-QI-u2k.title": "Удалить", "Ruw-6m-B2m.title": "Выбрать все", "Text.Context.Copy.Link": "Копировать ссылку"]
@@ -80,13 +78,9 @@ final class EditMenuWordsTests: XCTestCase {
 
     func testAWordWiderThanTheWidestMenuEndsInsideIt() throws {
         func picture(_ word: String) throws -> Data {
-            let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), size = size, file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), size = size
             XCTAssertEqual(menu.frame.width, 320)
-            Self.draws = { for time in [1.0, 3] { screen.frame(size, scale: 1, time: time) } }
-            defer { Self.draws = {} }
-            XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in EditMenuWordsTests.draws() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-            return Data(try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgba)
+            return Data(try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in for time in [1.0, 3] { screen.frame(size, scale: 1, time: time) } })).rgba)
         }
         let cut = try picture(String(repeating: "W", count: 40))
         XCTAssertEqual(cut, try picture(String(repeating: "W", count: 400)))

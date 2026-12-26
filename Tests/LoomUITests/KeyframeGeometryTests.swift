@@ -174,9 +174,7 @@ func wFlightFrames(from, to, dismissing, src, card) = map(range(121), i => wCard
     private func makeView(_ source: String, native: Bool = false) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 400), trust: .app)
         if native { view.media = { _, _ in MotionNative() } }
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func numbers(_ v: Value?) -> [CGFloat] { (v?.asList ?? []).map { CGFloat($0.asDouble ?? .nan) } }

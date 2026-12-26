@@ -10,9 +10,7 @@ final class ScreenBudgetPortableTests: XCTestCase {
     }
 
     private func fixture(_ text: String, body: (URL) throws -> Void) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let file = directory.appendingPathComponent("example.loom")
         let budget = directory.appendingPathComponent("example.budget.json")
         try Data(text.utf8).write(to: budget)

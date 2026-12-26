@@ -24,8 +24,7 @@ final class PaddedViewTests: XCTestCase {
     }
 
     private func shot(_ view: String, rightToLeft: Bool) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen(view, rightToLeft: rightToLeft), Options(["padded.loom", "--shot", file.path])))
         return try Data(contentsOf: file)
     }

@@ -217,11 +217,7 @@ final class PointerTiltTests: XCTestCase {
     func testThePictureMovesWithThePointer() throws {
         func shot(_ modifiers: String, _ steps: [String]) throws -> Data {
             let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers) }.fillWidth().fillHeight().id(\"card\")"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["tilt.loom"] + steps + ["--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 100, height: 100), steps)
         }
         let tilt = ".pointerTransform(reference: \"card\", parallaxX: 20, raw: true)", waits = Array(repeating: ["--wait", "0.1"], count: 30).flatMap { $0 }
         let rest = try shot("", [])

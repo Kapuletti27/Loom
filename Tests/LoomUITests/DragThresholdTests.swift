@@ -20,9 +20,7 @@ final class DragThresholdTests: LoomUITestCase {
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         if let threshold { view.dragThreshold = threshold }
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func press(_ view: LoomView, from a: CGPoint, to b: CGPoint) {

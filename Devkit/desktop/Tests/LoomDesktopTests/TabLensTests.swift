@@ -176,9 +176,7 @@ final class TabLensTests: XCTestCase {
     }
 
     func testReducedMotionMovesTheLensAtOnceAndNeverLiftsIt() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(Self.elastic + Self.bar)
         press(screen, item(2))
         try play(screen, 0.02)

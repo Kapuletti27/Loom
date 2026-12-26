@@ -329,9 +329,7 @@ final class RowPinsTests: LoomUITestCase {
         try check("older rows loaded")
         self.scroll(list, scroll, to: scroll.scrollOffset.y - 60)
         try check("scrolled after loading")
-        let ignored = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = ignored }
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         try fling(list, step: -24)
         XCTAssertNotNil(list.glidePath(of: scroll))
         try check("in a fling")
@@ -358,9 +356,7 @@ final class RowPinsTests: LoomUITestCase {
     }
 
     func testDuringAFlingTheRenderServerKeepsEveryPinWhereTheRulePutsIt() throws {
-        let ignored = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = ignored }
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         for (start, step) in [(CGFloat(60), CGFloat(-24)), (1400, 24)] {
             let (list, pins, scroll) = try pair(headers)
             self.scroll(list, scroll, to: start)
@@ -485,9 +481,7 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue.y, 28 - 60)
         XCTAssertEqual(slide.duration, LoomRowPinPlan.hopDuration)
         layer.removeAllAnimations()
-        let previousOverride = LoomStandardLibrary.reduceMotionOverride
-        LoomStandardLibrary.reduceMotionOverride = true
-        defer { LoomStandardLibrary.reduceMotionOverride = previousOverride }
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         self.scroll(list, scroll, to: 440)
         XCTAssertEqual(try y("topic", in: pins), 28)
         XCTAssertNil(layer.animationKeys())

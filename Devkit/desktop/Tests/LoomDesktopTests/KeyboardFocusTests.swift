@@ -5,16 +5,11 @@ import LoomCore
 import XCTest
 
 final class KeyboardFocusTests: DesktopTextTestCase {
-    private let size = CGSize(width: 200, height: 100)
-    private var events: [String] = []
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
 
     private func make(_ source: String, _ size: CGSize) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        let screen = try make(source)
         return screen
     }
 
@@ -380,8 +375,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {
         let screen = try make(source, size)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
         return screen
     }

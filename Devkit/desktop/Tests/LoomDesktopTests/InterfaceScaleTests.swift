@@ -66,8 +66,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
 
     /// `hostScales: false` lays out as at that scale, but the host shows the window as it is.
     private func shot(_ screen: Screen, percent: Int, monitor: Double, hostScales: Bool = true, _ steps: [Options.Step]) throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         var options = try Options(["scale.loom", "--shot", file.path, "--scale", "\(monitor)"])
         options.steps = steps
         Desktop.window.percent = percent
@@ -129,8 +128,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
             (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
         }
         for (percent, width) in [(100, 600.0), (150, 400)] {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             let window = LoomViewWindow(size: CGSize(width: 600, height: 300))
             window.root.frame.size = CGSize(width: 600, height: 300)
             let stage = try DesktopStage(window, title: "")

@@ -4,9 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class KeyTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100)
-    private var events: [String] = []
+final class KeyTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
 
     override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
 
@@ -26,13 +25,11 @@ final class KeyTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> Screen {
-        show(try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]))
+        show(try make(source))
     }
 
     private func openWithPass(_ source: String) throws -> Screen {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let library = #"""
         [{"name":"ui","summary":"","functions":[{"name":"pass","summary":"","kind":"action","access":"user"}, {"name":"unfocus","summary":"","kind":"action","access":"user"},
         {"name":"focus","summary":"","kind":"action","access":"user","parameters":["id","selectAll"],"parameterTypes":["string","bool"],"optional":1}]}]
@@ -42,8 +39,6 @@ final class KeyTests: XCTestCase {
         }
         return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])))
     }
-
-    private var time = 1.0
 
     private func frame(_ screen: Screen, after seconds: Double) {
         time += seconds
@@ -286,9 +281,7 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(list.scrollOffset.y, page)
         _ = try press("down")
         XCTAssertEqual(list.scrollOffset.y, page + 40)
-        let override = LoomStandardLibrary.reduceMotionOverride
-        LoomStandardLibrary.reduceMotionOverride = true
-        defer { LoomStandardLibrary.reduceMotionOverride = override }
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         _ = try press("pagedown")
         frame(screen, after: 1)
         XCTAssertEqual(list.scrollOffset.y, page * 2 + 40)

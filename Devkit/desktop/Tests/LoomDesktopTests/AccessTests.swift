@@ -1,22 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import XCTest
 
-final class AccessTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class AccessTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 200) }
 
     private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan, text: String = "") throws {
         let node = try XCTUnwrap(screen.accessNodes().first { $0.label == label })
@@ -545,11 +533,7 @@ final class AccessTests: XCTestCase {
     }
 
     func testRevealShowsALinkInsideTheContentInsets() throws {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        prepareDesktopText()
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { Text(spans: [["text": "Read the "], ["text": "rules", "link": "https://example.com/rules"]]).frame(width: 300, height: 200); Rect().frame(width: 10, height: 500) } }.contentInsets(top: 130).fillWidth().fillHeight()
         """)
@@ -757,11 +741,7 @@ final class AccessTests: XCTestCase {
     }
 
     func testAPartlyStyledLinkIsOneLink() throws {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        prepareDesktopText()
         let screen = try open("""
         VStack {
             Text("[Read the **full** rules](https://example.com/rules)").markdown()

@@ -510,9 +510,7 @@ final class GPUIHostTests: XCTestCase {
 
     func testEmptyLayersShowTheWindowBackgroundOffscreen() throws {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "needs Metal")
-        let before = LoomGPUIHost.enabled
-        LoomGPUIHost.enabled = false
-        defer { LoomGPUIHost.enabled = before }
+        hold(LoomGPUIHost.enabled, false) { LoomGPUIHost.enabled = $0 }
         let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         defer { window.close() }
         window.backgroundColor = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)

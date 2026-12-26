@@ -22,10 +22,8 @@ final class ThreadMeasureTests: DesktopStageTextTestCase {
     }
 
     override func tearDown() {
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         LoomTextShapers.reset()
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
         super.tearDown()
     }
 

@@ -4,13 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PaintTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String, _ state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
-    }
-
+final class PaintTests: ScreenTestCase {
     private func painted(_ screen: Screen, at time: Double = 0) -> [String] {
         var log: [String] = []
         screen.draw { name, canvas, rect in
@@ -45,11 +39,11 @@ final class PaintTests: XCTestCase {
         }.hidden(change == "empty")
         """
         for rightToLeft in [false, true] {
-            let screen = try open(source, rightToLeft: rightToLeft), plain = painted(screen)
+            let screen = try make(source, rightToLeft: rightToLeft), plain = painted(screen)
             XCTAssertEqual(plain.count, 2)
             var seen: Set = [plain], time = 0.0
             for change in ["raised", "faded", "hidden", "moved", "grown", "turned", "padded", "added", "empty"] {
-                let fresh = painted(try open(source, ["change": .string(change)], rightToLeft: rightToLeft))
+                let fresh = painted(try make(source, ["change": .string(change)], rightToLeft: rightToLeft))
                 XCTAssertTrue(seen.insert(fresh).inserted, change)
                 for (state, expected) in [(change, fresh), ("", plain)] {
                     time += 1
@@ -63,8 +57,8 @@ final class PaintTests: XCTestCase {
 
     func testADirectionalImageIsMirroredOnlyRightToLeft() throws {
         let source = "ZStack { Media(\"arrow\").frame(width: 40, height: 40).flipsForRightToLeft() }"
-        XCTAssertEqual(painted(try open(source)), ["arrow at 80 80 width 40 alpha 1.0"])
-        XCTAssertEqual(painted(try open(source, rightToLeft: true)), ["arrow at 120 80 width 40 alpha 1.0"])
+        XCTAssertEqual(painted(try make(source)), ["arrow at 80 80 width 40 alpha 1.0"])
+        XCTAssertEqual(painted(try make(source, rightToLeft: true)), ["arrow at 120 80 width 40 alpha 1.0"])
     }
 
     func testAPaddedImageTurnsAroundThePointInsideItsPadding() throws {
@@ -76,13 +70,13 @@ final class PaintTests: XCTestCase {
             ("flipsForRightToLeft()", true, "arrow at 100 80 width 40 alpha 1.0"),
         ]
         for (modifier, rightToLeft, expected) in cases {
-            let screen = try open("ZStack { Media(\"arrow\").padding(leading: 40).frame(width: 80, height: 40).\(modifier) }", rightToLeft: rightToLeft)
+            let screen = try make("ZStack { Media(\"arrow\").padding(leading: 40).frame(width: 80, height: 40).\(modifier) }", rightToLeft: rightToLeft)
             XCTAssertEqual(painted(screen), [expected], modifier)
         }
     }
 
     func testAPaddedImageTakesTheClickWhereItIsDrawn() throws {
-        let screen = try open("ZStack { Media(\"arrow\").padding(leading: 40).frame(width: 80, height: 40).scale(0.5).onTap { emit(\"tap\") } }")
+        let screen = try make("ZStack { Media(\"arrow\").padding(leading: 40).frame(width: 80, height: 40).scale(0.5).onTap { emit(\"tap\") } }")
         XCTAssertEqual(painted(screen), ["arrow at 110 90 width 20 alpha 1.0"])
         XCTAssertEqual(click(screen, 125, 100), ["tap"])
         XCTAssertEqual(click(screen, 135, 100), [])
@@ -97,7 +91,7 @@ final class PaintTests: XCTestCase {
             Rect().frame(width: 100, height: 100).hidden(change == "hidden").offset(x: change == "moved" ? 90 : 0).scale(change == "shrunk" ? 0.1 : 1).onTap { emit("front") }
         }
         """
-        let screen = try open(source)
+        let screen = try make(source)
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(click(screen, 55, 60), ["front"])
         for (index, change) in ["raised", "hidden", "moved", "shrunk"].enumerated() {
@@ -108,7 +102,7 @@ final class PaintTests: XCTestCase {
             screen.frame(size, scale: 1, time: Double(index) * 2 + 2)
             XCTAssertEqual(click(screen, 55, 60), ["front"], change)
         }
-        let mirrored = try open(source, ["change": .string("moved")], rightToLeft: true)
+        let mirrored = try make(source, ["change": .string("moved")], rightToLeft: true)
         mirrored.frame(size, scale: 1, time: 0)
         XCTAssertEqual(click(mirrored, 55, 60), ["front"])
         XCTAssertEqual(click(mirrored, 100, 60), ["back"])
@@ -116,7 +110,7 @@ final class PaintTests: XCTestCase {
     }
 
     func testOnlyTheFrameOfAChildlessElementTakesTheClick() throws {
-        let screen = try open("""
+        let screen = try make("""
         state shown = false
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading) {
@@ -140,7 +134,7 @@ final class PaintTests: XCTestCase {
     func testARaisedViewInABlockCoversLaterSiblings() throws {
         let loop = "for item in [1] key item {"
         for (opening, closing) in [("if shown {", "}"), (loop, "}"), ("if shown { \(loop)", "} }"), (loop, "}.onMove { emit(\"move\") }")] {
-            let screen = try open("""
+            let screen = try make("""
             state shown = true
             ZStack {
                 \(opening) Media("menu").frame(width: 40, height: 40).zIndex(1).onTap { emit("menu") } \(closing)
@@ -154,7 +148,7 @@ final class PaintTests: XCTestCase {
     }
 
     func testARaisedRowCoversLaterRowsOfItsLoop() throws {
-        let screen = try open("""
+        let screen = try make("""
         ZStack {
             for name in ["first", "second"] key name { Media(name).frame(width: 40, height: 40).zIndex(name == "first" ? 1 : 0) }
         }
@@ -172,7 +166,7 @@ final class PaintTests: XCTestCase {
             }
             for surface in ["", ".shadow()", #".pathData("M0 0 L200 0 L200 200 Z")"#] {
                 let scenario = "\(axis) \(surface)"
-                let screen = try open("""
+                let screen = try make("""
                 ScrollView(.\(axis)) {
                     \(stack)(spacing: 0) {
                         Media("a").frame(width: \(width), height: \(height)).onTap { emit("a") }

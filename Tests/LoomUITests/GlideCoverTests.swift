@@ -6,9 +6,7 @@ import XCTest
 
 final class GlideCoverTests: XCTestCase {
     func testAHostedDrawingIsVisibleAheadOfAGlideAndGoesBackWhenItEnds() throws {
-        let ignored = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = ignored }
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         let hosted = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
         let view = LoomView(document: try LoomCompiler.compile("""
         ScrollView { Media("tall").fillWidth().frame(height: 3000) }.fillWidth().fillHeight().id("scroll")

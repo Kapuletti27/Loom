@@ -182,9 +182,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
     }
 
     func testSharedContractsValidationJournalRecordingAndPreviewAssembly() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("loom-shared-tools-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder()
 
         let versioned = dir.appendingPathComponent("versioned.json")
         try Data(#"{"version":1,"contracts":{"Btn":{"component":"RealBtn","family":"test","version":1,"summary":"","parameters":[],"events":{},"ids":[],"roles":[],"sample":""}}}"#.utf8).write(to: versioned)

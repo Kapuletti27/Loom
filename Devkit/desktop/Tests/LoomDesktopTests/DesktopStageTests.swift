@@ -356,9 +356,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testShownOpacityDropsThePreviousSampleWithReducedMotion() throws {
-        let previous = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = previous }
-        LoomStandardLibrary.reduceMotionOverride = false
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let source = """
             Rect().frame(width: 20, height: 20).opacity(0.75).keyframes(opacity: [0, 1], duration: 1, curve: "linear").id("item")
             """
@@ -732,8 +730,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         NavigationBarStyle.skinned = nil
@@ -988,9 +985,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAModalGrowsOutOfThePictureOfItsControlAndGoesBack() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let (modal, control, pixel) = try grow(), green: [UInt8] = [0, 255, 0, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255], yellow: [UInt8] = [0, 255, 255, 255]
         XCTAssertEqual([try pixel(50, 520), try pixel(200, 300)], [red, green])
         draw(after: 0.1)
@@ -1010,9 +1005,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAModalGrowsWithoutAPictureOfAProtectedControl() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         for protected in [false, true] {
             let bubble = try XCTUnwrap(grow(protected: protected).modal.rootView.containerHost.superview?.superview as? LoomNativeContainerView)
             XCTAssertEqual(bubble.subviews.compactMap { ($0 as? LoomLayerView)?.hosted.contents }.isEmpty, protected)
@@ -1533,9 +1526,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.shownFrame, rest, "the pointer left")
         mouse(2, 10, 10, 0, 1, 0)
 
-        let allowed = LoomView.allowsPressScaling
-        defer { LoomView.allowsPressScaling = allowed }
-        LoomView.allowsPressScaling = false
+        hold(LoomView.allowsPressScaling, false) { LoomView.allowsPressScaling = $0 }
         for host in [true, false] {
             view.scalesHostLayerOnPress = host
             press(1)
@@ -2875,9 +2866,7 @@ final class DesktopStageTests: XCTestCase {
     #endif
 
     func testRaisedPartsAreDrawnOverAHostedViewThatHasTheCornersOfItsPlace() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let source = """
         state title = true
         state corner = 20
@@ -2914,9 +2903,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testADocumentIsDrawnOverAViewSunkUnderItAndItsLoweredPartsStayBelow() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let source = """
         ZStack(alignment: .topLeading) {
             ZStack { Rect().fill("#ffff00").frame(width: 80, height: 80) }.belowNatives()
@@ -3071,9 +3058,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testARoundedHostViewCutsAViewThatFillsOnlyItsTop() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let card = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 80)), top = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
         (card.cornerRadius, top.backgroundColor) = (20, LoomColor(red: 0, green: 0, blue: 1, alpha: 1))
         card.addSubview(top)
@@ -3121,9 +3106,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testContentOverAHostedViewOfAScrollLiesOverItAndTakesItsPresses() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         var heard: [String] = []
         let view = try filmPage("""
         ZStack(alignment: .topLeading) {
@@ -3165,9 +3148,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testRowsDrawnBeforeAreLiftedOverTheirHostedViewsToo() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = try filmPage("""
         state rows = [1, 2, 3, 4]
         state shown = true
@@ -3196,9 +3177,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAPartAboveTheNativesOfAScrollIsRaisedOnlyWhenTheViewAllowsIt() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         var heard: [String] = []
         let view = try filmPage("""
         ZStack(alignment: .topLeading) {
@@ -3226,9 +3205,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.cornerRadius = 20
         view.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
@@ -3871,8 +3848,6 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(shown("fill").map { $0["turn"] }, [.double(0), .double(0)])
     }
 
-    private static var paint: () -> Void = {}
-
     private func colors(_ points: [(Int, Int)], _ steps: [(LoomHostView) -> Void]) throws -> [[Int]] {
         size = CGSize(width: 100, height: 100)
         let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100)), video = LoomHostView(frame: CGRect(x: 20, y: 30, width: 60, height: 40))
@@ -3880,18 +3855,13 @@ final class DesktopStageTests: XCTestCase {
         page.addSubview(video)
         try show(page)
         var left = steps[...]
-        Self.paint = {
+        let picture = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in
             while let step = left.popFirst() {
                 step(video)
                 self.draw()
             }
             self.draw()
-        }
-        defer { Self.paint = {} }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, 100, 100, 1, { _, _, _, _ in DesktopStageTests.paint() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        let picture = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        }))
         return points.map { let color = picture.rgb($0, $1); return [color.r, color.g, color.b] }
     }
 
@@ -4484,9 +4454,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAHostedTextKeepsTheLayoutOfItsHost() throws {
         let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 10)
-        let shaper = LoomTextShapers.current
-        LoomTextShapers.current = LoomEstimatedTextShaper()
-        defer { LoomTextShapers.current = shaper }
+        hold(LoomTextShapers.current, LoomEstimatedTextShaper()) { LoomTextShapers.current = $0 }
         var revealed = 0
         let label = LoomCoreTextBackend.Label("open the secret", font: font, color: .black), line = try XCTUnwrap(label.layout(width: 1000))
         let layout = try XCTUnwrap(label.hostLayout(lines: line.lines, origins: line.origins, size: CGSize(width: 90, height: 33), lineHeight: line.lineHeight, paletteIdentity: 0,
@@ -6118,9 +6086,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(first())
         view.runtime.set("protects", .bool(false))
         XCTAssertEqual(first(), [255, 0, 0, 255])
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = false
+        hold(Desktop.drawsFrames, false) { Desktop.drawsFrames = $0 }
         XCTAssertNil(first())
     }
 
@@ -6477,9 +6443,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testSnapshotDrawsTheDocumentBetweenFramesAtTheRequestedScale() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let body = """
         ZStack(alignment: .topLeading) {
             ZStack { Rect().fill("#ff000080").frame(width: 20, height: 16) }
@@ -6504,9 +6468,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testSnapshotRespectsCaptureProtectionAndBitmapLimits() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let frame = CGRect(x: 0, y: 0, width: 256, height: 1)
         let view = LoomView(document: try LoomCompiler.compile("ZStack { Rect().fill(.red).frame(width: 12, height: 1).preventsCapture() }"), context: context(.standard), frame: frame)
         XCTAssertNil(view.snapshotImage(scale: 1))
@@ -6521,9 +6483,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testSnapshotRespectsBothSidesOfAnEmbeddedDocument() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let frame = CGRect(x: 0, y: 0, width: 32, height: 16)
         func document(_ body: String) throws -> LoomView {
             LoomView(document: try LoomCompiler.compile("state hidden = false\n" + body), context: context(.standard), frame: frame, trust: .app)
@@ -6549,9 +6509,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testNothingIsDrawnUnderAMountedControl() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         func ink(_ control: LoomHostView?) throws -> [UInt8] {
             let view = LoomView(document: try LoomCompiler.compile("Media(\"field\").fillWidth().fillHeight()"), frame: CGRect(x: 0, y: 0, width: 32, height: 16), media: { _, _ in control.map { LoomViewSlot($0) } }, trust: .app)
             view.backgroundToken = "clear"
@@ -6565,9 +6523,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testSnapshotUpdatesTextWithoutAdvancingTheScreen() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = false
+        hold(Desktop.drawsFrames, false) { Desktop.drawsFrames = $0 }
         let body = try LoomCompiler.compile("state title = \"Loom\"\nText(title)")
         let view = LoomView(document: body, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 90, height: 32))
         XCTAssertNil(view.snapshotImage(scale: 2))
@@ -6583,9 +6539,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAViewWaitsForTheRendererBeforeItMeasuresText() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = false
+        hold(Desktop.drawsFrames, false) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile("Text(\"Hello\").id(\"text\")"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 40))
         XCTAssertTrue(view.hasPendingUpdate)
         view.updateNow()
@@ -6597,9 +6551,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testTheViewIsInspectedWhereItsScreenDrawsIt() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let source = """
         state name = ""
         VStack(alignment: .leading, spacing: 0) {

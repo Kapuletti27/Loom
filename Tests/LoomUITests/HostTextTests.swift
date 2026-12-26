@@ -5,12 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class HostTextTests: XCTestCase {
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
-    }
-
+final class HostTextTests: HostTextTestCase {
     func testPreparedParagraphKeepsLegacyLineSpacingAndAlignment() {
         let finished = expectation(description: "Prepare wrapped labels off main")
         DispatchQueue.global().async {

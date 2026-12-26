@@ -53,9 +53,7 @@ final class ControlTimelineTests: LoomUITestCase {
     }
 
     func testReduceMotionFreezesOnTheLastValuesWithoutEventsAndARecreatedControlGetsTheCurrentValues() throws {
-        let saved = LoomControlTimeline.reducesMotion
-        defer { LoomControlTimeline.reducesMotion = saved }
-        LoomControlTimeline.reducesMotion = { true }
+        hold(LoomControlTimeline.reducesMotion, { true }) { LoomControlTimeline.reducesMotion = $0 }
         var probes: [AnimatedProbe] = []
         let source = """
         state go = false

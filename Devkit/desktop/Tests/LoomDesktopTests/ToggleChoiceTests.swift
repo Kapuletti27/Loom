@@ -97,11 +97,7 @@ final class ToggleChoiceTests: XCTestCase {
         GlassSetting.requested = .flat
         defer { GlassSetting.requested = requested }
         func shot(_ body: String, width: CGFloat = 44, _ steps: String...) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: width, height: 24), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["toggle.loom", "--shot", file.path] + steps)))
-            return try Data(contentsOf: file)
+            return try pictureData(body, CGSize(width: width, height: 24), steps)
         }
         func toggle(_ on: Bool) -> String { "Toggle(value: \(on)).onChange { emit(\"set\", newValue) }" }
         func row(_ on: Bool) -> String { "HStack { Spacer(); Toggle(value: \(on)).frame(width: 44, height: 24) }.frame(width: 100, height: 24).pressOpacity(1).onTap { emit(\"row\") }" }

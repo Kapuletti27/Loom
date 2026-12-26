@@ -232,8 +232,7 @@ final class AnimationTests: XCTestCase {
     func testMaskKeyframesStayMaskedInShotAfterEnding() throws {
         func shot(_ source: String, wait: String? = nil) throws -> Data {
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             var args = ["mask.loom", "--scale", "1"]
             if let wait { args += ["--wait", wait] }
             args += ["--shot", file.path]
@@ -283,11 +282,7 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(dashStage.paint(2.5).look.dashPhase), 13, accuracy: 0.001)
 
         func shot(_ source: String, wait: String) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["svg.loom", "--scale", "1", "--wait", wait, "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 120, height: 120), ["--scale", "1", "--wait", wait])
         }
         let drawDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(strokeEnd: [0, 1], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
         let f1 = try shot(drawDoc, wait: "0.25"), f2 = try shot(drawDoc, wait: "0.5"), f3 = try shot(drawDoc, wait: "0.75")
@@ -2078,11 +2073,7 @@ final class AnimationTests: XCTestCase {
     }
 
     private func picture(_ view: String, _ steps: [String]) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("state on = false\n\(view).onTap { on = true }"), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["animation.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("state on = false\n\(view).onTap { on = true }", CGSize(width: 100, height: 100), steps)
     }
 
     func testAPictureShowsTheOldStateUntilTheAnimationStarts() throws {

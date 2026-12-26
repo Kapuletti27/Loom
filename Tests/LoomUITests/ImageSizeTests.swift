@@ -145,9 +145,7 @@ final class ImageSizeTests: XCTestCase {
     }
 
     func testAnswersFromTheExportedThemeInLoomTestAndLoomShot() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-image-size-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         LoomTheme.exportThemes([("day", theme(image(30, 42), imageScale: nil))], to: folder.appendingPathComponent("theme"), imageNames: ["icon.probe"])
         try source.write(to: folder.appendingPathComponent("probe.loom"), atomically: true, encoding: .utf8)
         try """

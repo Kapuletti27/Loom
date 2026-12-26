@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -9,7 +8,6 @@ import LoomUI
 import XCTest
 
 final class ListMembersTests: DesktopStageTestCase {
-    private static var paint: () -> Void = {}
     private static let size = CGSize(width: 100, height: 100)
     private static let plain = """
     state rows = range(0, 40)
@@ -33,9 +31,7 @@ final class ListMembersTests: DesktopStageTestCase {
 
     override func tearDown() {
         Desktop.drawsFrames = drew
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         super.tearDown()
     }
 
@@ -47,15 +43,7 @@ final class ListMembersTests: DesktopStageTestCase {
 
     private func picture(_ view: LoomView, _ times: [Double]) throws -> TestPNG.Picture {
         let screen = try XCTUnwrap(view.surface as? Screen)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.paint = { times.forEach { screen.frame(ListMembersTests.size, scale: 1, time: $0) } }
-        defer {
-            Self.paint = {}
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(Self.size.width), Float(Self.size.height), 1, { _, _, _, _ in ListMembersTests.paint() },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        return try XCTUnwrap(TestPNG.decode(paintedData(Self.size) { _ in times.forEach { screen.frame(ListMembersTests.size, scale: 1, time: $0) } }))
     }
 
     private func moving(_ source: String, _ key: Int, to index: Int, prepare: (LoomView) -> Void) throws -> LoomView {

@@ -10,27 +10,7 @@ final class GPUIMirrorKeepTests: XCTestCase {
     private var kept = 0
     private var drawn = 0
 
-    private func word(_ bytes: [UInt8], _ index: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(bytes[index + $1]) << (8 * $1) } }
-
-    private func records(_ data: Data) -> [[UInt8]] {
-        let bytes = [UInt8](data)
-        var result: [[UInt8]] = []
-        var index = 0
-        while index < bytes.count {
-            let length = word(bytes, index + 4)
-            result.append(Array(bytes[index ..< index + length]))
-            index += length
-        }
-        return result
-    }
-
-    private func makeRoot() -> CALayer {
-        let root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(origin: .zero, size: size)
-        root.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        return root
-    }
+    private func makeRoot() -> CALayer { whiteRoot(size) }
 
     private func check(_ mirror: GPUIMirror, _ root: CALayer, _ step: String, line: UInt = #line) {
         CATransaction.flush()
@@ -62,7 +42,7 @@ final class GPUIMirrorKeepTests: XCTestCase {
 
     func testKeptRecordsRebuildEveryFrame() {
         for seed in 1 ... 12 {
-            var generator = SeededRandom(state: UInt64(seed) &* 104_729)
+            var generator = Seeded(state: UInt64(seed) &* 104_729)
             func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator).rounded() }
             func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
             func frame() -> CGRect { CGRect(x: number(-20 ... 160), y: number(-20 ... 120), width: number(4 ... 90), height: number(4 ... 70)) }

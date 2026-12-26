@@ -164,8 +164,7 @@ final class RowPinsTests: XCTestCase {
 
     func testThePinsAreDrawnWhereTheyStand() throws {
         func shot(_ body: (URL) throws -> Bool) throws -> Data {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             XCTAssertTrue(try body(file))
             return try Data(contentsOf: file)
         }
@@ -321,9 +320,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertNotNil(pair.pins.painter.wake)
         pair.frame(after: 0.2)
         XCTAssertNil(pair.pins.painter.wake)
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         change(from: 150, Array(0..<40), to: 260)
         check(pair.path("next", over: 0.2), [0, 0, 0, 0, 0])
         XCTAssertNil(pair.pins.painter.wake)
@@ -399,9 +396,7 @@ final class RowPinsTests: XCTestCase {
             check(pair.tops(["t3"]), [top])
             check(pair.path("t3", over: 0.35), [0, 0, 0, 0, 0])
         }
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         pair.scroll(to: 440)
         check(pair.tops(["t3"]), [28])
         check(pair.path("t3", over: 0.35), [0, 0, 0, 0, 0])

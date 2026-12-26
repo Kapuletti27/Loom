@@ -301,8 +301,7 @@ final class FramePacingTests: LoomUITestCase {
     private func makeView(source: String = #"Rect().frame(height: 100)"#) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         let clock = LoomFrameClock(view: view)
         clock.visibilityOverride = true
         view.frameClock = clock

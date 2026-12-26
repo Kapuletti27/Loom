@@ -4,8 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class KeyEntryTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 120), inside = CGPoint(x: 30, y: 50), jump: UInt32 = 4
+final class KeyEntryTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 120) }
+    private let inside = CGPoint(x: 30, y: 50), jump: UInt32 = 4
     private let copy = Screen.copy
     private var records: [LoomRecord] = []
     private var submitted: [String] = []
@@ -21,7 +22,7 @@ final class KeyEntryTests: XCTestCase {
     override func tearDown() { Screen.copy = copy }
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.emitted = { [unowned self] name, args in
             if name == "submit" { submitted.append(args.map(\.text).joined()) } else if case let .record(fields)? = args.first { records.append(fields) }
             return true

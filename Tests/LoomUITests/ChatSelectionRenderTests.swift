@@ -82,9 +82,7 @@ final class ChatSelectionRenderTests: LoomUITestCase {
             "picked": .list(picked)
         ], frame: CGRect(x: 0, y: 0, width: 960, height: 720), trust: .app, rendersInitially: false)
         view.textSystem.sharedBoxes = nil
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     @MainActor private func textBoxes(_ view: LoomView) -> [String] {

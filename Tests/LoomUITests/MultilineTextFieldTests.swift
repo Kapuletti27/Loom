@@ -199,9 +199,7 @@ final class MultilineTextFieldTests: LoomUITestCase {
     }
 
     func testTestRunnerSeesTheHeight() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("multiline-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder()
         try ("state lines = 3\n" + source).write(to: dir.appendingPathComponent("composer.loom"), atomically: true, encoding: .utf8)
         try """
         test "grows to three lines" {

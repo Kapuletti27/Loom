@@ -1,12 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class PaintStage {
-    private static var shown: (stage: PaintStage, times: [Double])?
 
     let session: LoomLayoutSession
     let painter: Painter
@@ -28,17 +26,10 @@ final class PaintStage {
     }
 
     func shot(_ times: Double...) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.shown = (self, times.isEmpty ? [0] : times)
-        defer {
-            Self.shown = nil
-            try? FileManager.default.removeItem(at: file)
+        var times = times.isEmpty ? [0] : times
+        return try paintedData(size) { _ in
+            times.forEach { _ = self.frame($0) }
+            times.removeFirst(times.count - 1)
         }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in
-            guard let shown = PaintStage.shown else { return }
-            shown.times.forEach { _ = shown.stage.frame($0) }
-            PaintStage.shown?.times.removeFirst(shown.times.count - 1)
-        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
     }
 }

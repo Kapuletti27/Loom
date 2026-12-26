@@ -80,9 +80,7 @@ final class ChartMotionTests: XCTestCase {
     }
 
     func testRetargetingStartsFromTheDisplayedRangeAndReducedMotionFinishesIt() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = false
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open()
         _ = screen.runtime.handle("narrow", [])
         run(screen, frames: 4)

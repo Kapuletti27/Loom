@@ -49,9 +49,7 @@ final class HorizontalScrollViewTests: XCTestCase {
     let offStrip = CGPoint(x: 150, y: 200)
 
     func testWheelMovesHoverBetweenTilesUnderAStationaryPointer() throws {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        LoomView.primaryButtonDown = { false }
+        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
         let doc = try LoomCompiler.compile("""
         state events = ""
         ScrollView(.horizontal) {
@@ -91,9 +89,7 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func testWheelMovesTheHighlightBetweenTilesUnderAStationaryPointer() throws {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        LoomView.primaryButtonDown = { false }
+        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
         let view = LoomView(document: try LoomCompiler.compile("""
         ScrollView(.horizontal) {
             for i in range(6) key i { Rect().frame(width: 80, height: 80).hoverColor(.accent).id("t\\(i)") }
@@ -112,9 +108,7 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func testScrollingUnderAStationaryPointerMovesTheHoverToTheRowThatArrives() throws {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        LoomView.primaryButtonDown = { false }
+        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
         let view = LoomView(document: try LoomCompiler.compile("""
         state events = ""
         ScrollView {

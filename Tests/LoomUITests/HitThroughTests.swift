@@ -4,11 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
 final class HitThroughTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> (LoomView, NSView, FlippedContainer) {
         let size = NSSize(width: 300, height: 200)
@@ -19,7 +14,7 @@ final class HitThroughTests: LoomUITestCase {
         let view = LoomView(document: try Document(data: doc.encoded()), frame: container.bounds, trust: .app)
         view.backgroundToken = "clear"
         view.passesThroughUnpainted = true
-        view.media = { _, _ in Box() }
+        view.media = { _, _ in EmptyControl() }
         container.addSubview(view)
         keepWindow(container, deferred: true)
         view.updateNow()

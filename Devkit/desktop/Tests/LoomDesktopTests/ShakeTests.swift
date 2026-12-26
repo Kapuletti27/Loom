@@ -19,9 +19,7 @@ final class ShakeTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> Screen {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let library = #"""
         [{"name":"ui","summary":"","functions":[{"name":"shake","summary":"","kind":"action","access":"user","parameters":["id","silent"],"parameterTypes":["string","bool"],"optional":1},{"name":"shakeWhole","summary":"","kind":"action","access":"user","parameters":["id"],"parameterTypes":["string"],"optional":0}]}]
         """#

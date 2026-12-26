@@ -20,8 +20,7 @@ final class ToggleLensTests: LoomUITestCase {
     private func makeView(_ body: String = "Toggle(value: on).onTap { on = !on }") throws -> (LoomView, Element, ToggleLayer) {
         let doc = try Document(data: LoomCompiler.compile("state on = false\nVStack { \(body) }").encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let toggle = try XCTUnwrap(found)
@@ -120,8 +119,7 @@ final class ToggleLensTests: LoomUITestCase {
     private func hostedView(_ source: String) throws -> (LoomView, Element, ToggleLayer) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let toggle = try XCTUnwrap(found)

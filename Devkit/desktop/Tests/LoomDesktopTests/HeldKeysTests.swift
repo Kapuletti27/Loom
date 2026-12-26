@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class HeldKeysTests: XCTestCase {
-    private let size = CGSize(width: 320, height: 240)
-    private var time = 0.0
-    private var events: [String] = []
+final class HeldKeysTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 320, height: 240) }
     private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
 
     private static let platformer = """
@@ -39,7 +37,7 @@ final class HeldKeysTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         record(screen)
         Desktop.screen = screen
         run(0.2)
@@ -248,11 +246,7 @@ final class HeldKeysTests: XCTestCase {
 
     #if LOOM_CAPTURE
     private func shoot(_ source: String, _ steps: [String]) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        let screen = try make(source)
         let picture = folder.appendingPathComponent("picture.png")
         XCTAssertTrue(try Desktop.run(screen, Options(["game.loom"] + steps + ["--shot", picture.path])))
         return screen

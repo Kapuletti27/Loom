@@ -85,9 +85,7 @@ final class PieChartTests: XCTestCase {
     }
 
     func testParticlesStandStillInAnInactiveWindow() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try Data(#"<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="20"/></svg>"#.utf8).write(to: folder.appendingPathComponent("star.svg"))
         let file = folder.appendingPathComponent("pie.loom")
         try Data(#"PieChart([["id": "a", "count": 3, "color": "red", "particle": "star"], ["id": "b", "count": 1, "color": "blue"]], text: "4").frame(width: 300, height: 200)"#.utf8).write(to: file)

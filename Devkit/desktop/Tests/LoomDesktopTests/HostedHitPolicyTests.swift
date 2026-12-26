@@ -37,13 +37,7 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         return page
     }
 
-    private func draw(_ frames: Int = 1) {
-        for _ in 0..<frames {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(400, 300, 1, LoomHostClock.now)
-        }
-    }
+    private func draw(_ frames: Int = 1) { stageFrames(CGSize(width: 400, height: 300), frames, step: 0.5) }
 
     private func use(x: Float = 100, y: Float = 100) -> [String] {
         heard = []

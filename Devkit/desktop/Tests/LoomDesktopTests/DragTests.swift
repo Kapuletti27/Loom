@@ -4,20 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class DragTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
+final class DragTests: ScreenTestCase {
     private func drag(_ screen: Screen, _ points: CGPoint..., modifiers: UInt32 = 0) -> [String] {
         events = []
         screen.down(points[0], button: 0, clicks: 1, modifiers: modifiers)

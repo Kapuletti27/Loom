@@ -30,9 +30,7 @@ final class PerViewDragThresholdTests: LoomUITestCase {
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         if let viewThreshold { view.dragThreshold = viewThreshold }
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, flags: NSEvent.ModifierFlags = []) -> NSEvent {

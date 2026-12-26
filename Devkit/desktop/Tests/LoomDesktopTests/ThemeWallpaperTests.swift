@@ -13,9 +13,7 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
     private let colors = [0x7FA381, 0xFFF5C5, 0x336F55, 0xFBE37D].map { LoomTheme.rgb($0) }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         super.tearDown()
     }
 
@@ -35,8 +33,7 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Wallpaper")
         stage.show()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(stage.screen, Options(["wallpaper.loom", "--scale", "1", "--shot", file.path])))
         view.removeFromSuperview()
         return try Data(contentsOf: file)

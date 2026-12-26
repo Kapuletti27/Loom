@@ -20,26 +20,17 @@ final class HostImageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
+        Desktop.leaveStage()
         Desktop.drawsFrames = wasDrawing
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        LoomView.makeSurface = nil
         super.tearDown()
     }
 
-    private static var nextFrame: ((Int) -> Bool)?
-    private static var time: Double?
+    private var nextFrame: (Int) -> Bool = { _ in false }
+    private var shownTime: Double?
 
     private func capture() throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer {
-            (Self.nextFrame, Self.time) = (nil, nil)
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, HostImageTests.time ?? $3) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { HostImageTests.nextFrame?(Int($0)) ?? false }))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        defer { (nextFrame, shownTime) = ({ _ in false }, nil) }
+        return try XCTUnwrap(TestPNG.decode(captureData(size, 2, frame: shownTime == nil ? nil : { [size] in frame(Float(size.width), Float(size.height), Float($0), self.shownTime ?? 0) }, step: nextFrame)))
     }
 
     private func solid(_ color: [UInt8]) throws -> LoomPixelImage {
@@ -356,7 +347,7 @@ final class HostImageTests: XCTestCase {
         theme.icons = try packedIcon()
         let source = #"Image("portrait").holdsFirst().contentMode("center").frame(width: 112, height: 48)"#
         let view = try show(theme, images, in: window, source: source)
-        Self.nextFrame = { turn in
+        nextFrame = { turn in
             if turn == 0 { view.images = nil }
             return turn == 0
         }
@@ -432,7 +423,7 @@ final class HostImageTests: XCTestCase {
             let window = LoomViewWindow(size: size)
             try DesktopStage(window, title: "Rows").show()
             let view = try show(theme, adding ? nil : Pending(), in: window, source: source)
-            Self.nextFrame = { turn in
+            nextFrame = { turn in
                 if turn == 3 { view.images = adding ? Pending() : nil }
                 return turn < 6
             }
@@ -479,7 +470,7 @@ final class HostImageTests: XCTestCase {
     private func play(_ steps: [() -> Void]) throws -> (picture: TestPNG.Picture, asks: [Int]) {
         var asks = [0], drawn = 0
         LoomHostMotion.onNeedsFrame = { asks[asks.count - 1] += 1 }
-        Self.nextFrame = { _ in
+        nextFrame = { _ in
             while asks[asks.count - 1] == drawn {
                 guard asks.count <= steps.count else { return false }
                 (asks, drawn) = (asks + [0], 0)
@@ -917,15 +908,15 @@ final class HostImageTests: XCTestCase {
         let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
         try DesktopStage(window, title: "Peers").show()
         let view = try show(.light, peers, in: window, source: "state name = \"peer:1\"\nstate side = 40\n\(body).fillWidth().fillHeight()")
-        Self.time = 1
-        Self.nextFrame = { index in
+        shownTime = 1
+        nextFrame = { index in
             guard index < steps.count else { return false }
             switch steps[index] {
             case let .asks(name, side):
                 view.runtime.set("name", .string(name))
                 view.runtime.set("side", .int(side))
             case let .arrives(name, color): peers.deliver(color.map { $0 == "red" ? red : green }, to: name)
-            case let .passes(seconds): HostImageTests.time = (HostImageTests.time ?? 0) + seconds
+            case let .passes(seconds): self.shownTime = (self.shownTime ?? 0) + seconds
             }
             return true
         }

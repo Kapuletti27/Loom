@@ -27,8 +27,7 @@ final class ElementTapTests: XCTestCase {
             events.append(name)
             return true
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         let drawn = try Desktop.run(screen, Options(["tap.loom"] + steps.flatMap { ["--tap", $0] } + ["--shot", file.path]))
         XCTAssertTrue(drawn)
     }

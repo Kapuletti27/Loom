@@ -86,9 +86,7 @@ final class EditorAssistantSupportTests: XCTestCase {
     }
 
     func testRunningSiblingTestsUsesTheEditorText() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let screen = directory.appendingPathComponent("screen.loom")
         try source.write(to: screen, atomically: true, encoding: .utf8)
         try #"test "title" { expect(element("title").text == "Title") }"#

@@ -62,10 +62,7 @@ final class ScrollPathTests: XCTestCase {
     }
 
     private func shot(_ screen: Screen) throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["page.loom", "--size", "200x300", "--scale", "2", "--shot", file.path])))
-        return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)))
+        return try XCTUnwrap(TestPNG.decode(try pictureData(screen, ["--size", "200x300", "--scale", "2"])))
     }
 
     private func assertDrawn(_ view: String, with path: String, at offset: CGFloat, as placed: String, rightToLeft: Bool = false, within slack: Int = 0, line: UInt = #line) throws {

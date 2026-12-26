@@ -37,22 +37,10 @@ final class GPUIRecordingSink: GPUIDisplaySink {
     var images: [GPUIImage] { items.compactMap { if case let .image(image) = $0 { return image } else { return nil } } }
 }
 
-final class GPUIMirrorTests: XCTestCase {
+final class GPUIMirrorTests: GPUIMirrorTestCase {
     private let red: UInt32 = 0xFF0000FF
     private let green: UInt32 = 0x00FF00FF
     private let blue: UInt32 = 0x0000FFFF
-    private var root = CALayer()
-    private var mirror = GPUIMirror()
-    private var sink = GPUIRecordingSink()
-
-    override func setUp() {
-        root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
-        mirror = GPUIMirror()
-        mirror.hook = nil
-        sink = GPUIRecordingSink()
-    }
 
     private func color(_ value: UInt32) -> CGColor {
         CGColor(srgbRed: CGFloat(value >> 24) / 255, green: CGFloat(value >> 16 & 0xFF) / 255, blue: CGFloat(value >> 8 & 0xFF) / 255, alpha: CGFloat(value & 0xFF) / 255)
@@ -1690,7 +1678,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testSkippedGroupsMatchAFullWalk() throws {
-        var generator = SeededRandom(state: 11)
+        var generator = Seeded(state: 11)
         func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
         func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
         let wide = try image(160, 20), tall = try image(20, 300)
@@ -1795,7 +1783,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testRandomTreesMatchCoreAnimationGeometry() throws {
-        var generator = SeededRandom(state: 7)
+        var generator = Seeded(state: 7)
         func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
         for _ in 0 ..< 200 {
             root.sublayers = nil

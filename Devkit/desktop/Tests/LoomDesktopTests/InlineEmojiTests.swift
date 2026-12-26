@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -40,7 +39,6 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
         }
     }
 
-    private static var paint: () -> Void = {}, steps: [() -> Void] = []
     private static let green = [0, 255, 0], blue = [0, 0, 255], paper = [255, 255, 255]
 
     private static func solid(_ bgra: [UInt8], height: Int = 2) -> LoomPixelImage? {
@@ -51,9 +49,7 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
     private var window: LoomViewWindow!, stage: DesktopStage!
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
@@ -78,22 +74,15 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
     }
 
     private func draw() {
-        _ = RunLoop.main.run(mode: .default, before: .distantPast)
-        Desktop.ahead += 0.5
-        frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+        stageFrames(size, step: 0.5)
     }
 
     private func screenshot(after steps: [() -> Void] = []) throws -> TestPNG.Picture {
-        (Self.paint, Self.steps) = (draw, steps)
-        defer { Self.paint = {} }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in InlineEmojiTests.paint() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }) { index in
-            guard Int(index) < InlineEmojiTests.steps.count else { return false }
-            InlineEmojiTests.steps[Int(index)]()
+        try XCTUnwrap(TestPNG.decode(captureData(size, frame: { _ in self.draw() }, step: { index in
+            guard index < steps.count else { return false }
+            steps[index]()
             return true
-        })
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        })))
     }
 
     private func color(_ picture: TestPNG.Picture, _ point: CGPoint) -> [Int] {

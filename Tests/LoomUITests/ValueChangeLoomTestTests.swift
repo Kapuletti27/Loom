@@ -7,9 +7,7 @@ import XCTest
 
 final class ValueChangeLoomTestTests: XCTestCase {
     func testOnChangeOfRestartsATimerAndRunsUnderAdvance() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-value-change-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try #"""
 state weak = false
 state battery = false

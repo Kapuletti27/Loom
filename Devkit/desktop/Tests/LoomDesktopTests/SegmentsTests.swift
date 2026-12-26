@@ -4,15 +4,14 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SegmentsTests: XCTestCase {
+final class SegmentsTests: ScreenTestCase {
     override func setUpWithError() throws { prepareDesktopText() }
 
     private func picks(_ modifier: String = "", rightToLeft: Bool, at positions: [CGFloat]) throws -> [String] {
-        let document = try LoomCompiler.compile("""
-        Segments(titles: ["One", "Two", "Three"], selected: -1).fillWidth()\(modifier).onChange { emit("pick", newValue) }
-        """)
         let size = CGSize(width: 306, height: 40)
-        let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rightToLeft)
+        let screen = try make("""
+        Segments(titles: ["One", "Two", "Three"], selected: -1).fillWidth()\(modifier).onChange { emit("pick", newValue) }
+        """, size: size, rightToLeft: rightToLeft)
         var picked = ""
         screen.emitted = { picked = $1.map(\.text).joined(); return true }
         screen.frame(size, scale: 1, time: 0)
@@ -58,11 +57,10 @@ final class SegmentsTests: XCTestCase {
     }
 
     func testNonSegmentMenuPreservesCoordinatesAndReportsNoSegment() throws {
-        let document = try LoomCompiler.compile("""
-        Rect().frame(width: 40, height: 30).margin(leading: 20, top: 10).onMenu { emit("menu", x, y, rootX, rootY, segment) }
-        """)
         let size = CGSize(width: 100, height: 60)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        let screen = try make("""
+        Rect().frame(width: 40, height: 30).margin(leading: 20, top: 10).onMenu { emit("menu", x, y, rootX, rootY, segment) }
+        """, size: size)
         var values: [String] = []
         screen.emitted = { _, args in values = args.map(\.text); return true }
         screen.frame(size, scale: 1, time: 0)
@@ -79,11 +77,7 @@ final class SegmentsTests: XCTestCase {
     }
 
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 200, height: 60), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["segments.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(body, CGSize(width: 200, height: 60))
     }
 
     func testPaddingInsetsTheControlAndItsClicks() throws {

@@ -39,7 +39,39 @@ func node(_ screen: Screen, _ label: String) throws -> Access.Node {
 
 func slot(_ index: Int) -> CGRect { CGRect(x: 4 + 98 * index, y: 4, width: 98, height: 40) }
 
-class DesktopTextTestCase: XCTestCase {
+func stageFrames(_ size: CGSize, _ count: Int = 1, step: Double) {
+    for _ in 0..<count {
+        _ = RunLoop.main.run(mode: .default, before: .distantPast)
+        Desktop.ahead += step
+        frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+    }
+}
+
+class ScreenTestCase: XCTestCase {
+    var size: CGSize { CGSize(width: 200, height: 200) }
+    var holdsClock: Bool { false }
+    var events: [String] = []
+    var time = 0.0
+
+    func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
+        if held || holdsClock { screen.clock.uptime = { 0 } }
+        screen.emitted = { [unowned self] name, arguments in
+            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
+            return true
+        }
+        (events, time) = ([], 0)
+        return screen
+    }
+
+    func open(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
+        let screen = try make(source, state, size: size, rightToLeft: rightToLeft, trust: trust, held: held)
+        screen.frame(size ?? self.size, scale: 1, time: 0)
+        return screen
+    }
+}
+
+class DesktopTextTestCase: ScreenTestCase {
     override class func setUp() {
         super.setUp()
         prepareDesktopText()
@@ -57,5 +89,54 @@ class DesktopStageTextTestCase: DesktopStageTestCase {
     override class func setUp() {
         super.setUp()
         prepareDesktopText()
+    }
+}
+
+func pictureData(_ screen: Screen, _ options: [String] = []) throws -> Data {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    XCTAssertTrue(try Desktop.run(screen, Options(["page.loom"] + options + ["--shot", file.path])))
+    return try Data(contentsOf: file)
+}
+
+func pictureData(_ source: String, _ size: CGSize, _ options: [String] = [], trust: LoomTrust? = nil) throws -> Data {
+    let document = try trust.map { try LoomCompiler.compile(source, trust: $0) } ?? LoomCompiler.compile(source)
+    return try pictureData(Screen(document: document, title: "", size: size, state: [:]), options)
+}
+
+private var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
+
+func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    capture = (frame, step)
+    defer {
+        capture = nil
+        try? FileManager.default.removeItem(at: file)
+    }
+    XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
+        if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
+    }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { capture?.step(Int($0)) ?? false }))
+    return try Data(contentsOf: file)
+}
+
+func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }
+
+extension XCTestCase {
+    func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
+        write(new)
+        addTeardownBlock { write(old) }
+    }
+
+    func temporaryFile(_ name: String) -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + name)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
     }
 }

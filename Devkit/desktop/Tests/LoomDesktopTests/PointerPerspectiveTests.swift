@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PointerPerspectiveTests: DesktopTextTestCase {
+final class PointerPerspectiveTests: XCTestCase {
     private let size = CGSize(width: 240, height: 160)
     private let tilt = ".transform(matrix: [1, 0, 0, -0.004, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])"
     private var events: [[Double]] = []

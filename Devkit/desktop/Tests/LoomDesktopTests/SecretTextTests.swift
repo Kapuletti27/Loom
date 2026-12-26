@@ -165,10 +165,7 @@ final class SecretTextTests: XCTestCase {
                 screen.setSecretText(next, for: "phrase.0")
                 return true
             }
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["code.loom", "--shot", file.path, "--click", "20,20", "--wait", "0.05"])))
-            return try Data(contentsOf: file)
+            return try pictureData(screen, ["--click", "20,20", "--wait", "0.05"])
         }
         XCTAssertNotEqual(try shot("9876"), try shot(" "))
     }

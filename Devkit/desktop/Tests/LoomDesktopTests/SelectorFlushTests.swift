@@ -4,12 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SelectorFlushTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 120)
+final class SelectorFlushTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 120) }
+    override var holdsClock: Bool { true }
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["items": .list((0..<200).map { .record(["id": .int($0)]) })])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source, ["items": .list((0..<200).map { .record(["id": .int($0)]) })])
         draw(screen)
         return screen
     }

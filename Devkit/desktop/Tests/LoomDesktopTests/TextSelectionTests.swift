@@ -115,9 +115,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     private func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data("{\"Mine\": {\"isDark\": \(dark), \"fonts\": {}, \"colors\": {\(colors)}}}".utf8).write(to: theme)
         try Data("Text(\"one two three\").selectable().frame(width: 200, height: 40)".utf8).write(to: page)
@@ -165,9 +163,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testMultiLineSelectedTextFillsOneRoundedShapeAcrossLineGap() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"text": "#000000", "selection": "#ff0000"}}}"##.utf8).write(to: theme)
         try Data(##"Text("First line of text\nSecond").fontSize(20).lineHeight(1.6).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)
@@ -191,9 +187,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testASelectedBlankLineJoinsTheLinesAroundIt() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"selection": "#ff0000"}}}"##.utf8).write(to: theme)
         try Data(##"Text("some words here\n\nand more").font(size: 16).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)

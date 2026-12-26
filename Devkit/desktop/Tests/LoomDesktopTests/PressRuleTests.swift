@@ -3,21 +3,9 @@
 import LoomCompiler
 import XCTest
 
-final class PressRuleTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class PressRuleTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
     private let start = CGPoint(x: 100, y: 100)
-    private var events: [String] = []
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func press(_ screen: Screen, _ points: CGPoint..., clicks: Int = 1) -> [String] {
         events = []

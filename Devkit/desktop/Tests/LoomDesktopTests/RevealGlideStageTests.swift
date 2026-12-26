@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -29,12 +28,10 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     override func tearDown() {
         Desktop.main.documents?.end()
         (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         LoomStandardLibrary.reduceMotionOverride = nil
         LoomPortableInput.shared.reducesMotion = false
         Desktop.ahead += 2
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
         (view, stage) = (nil, nil)
         super.tearDown()
     }

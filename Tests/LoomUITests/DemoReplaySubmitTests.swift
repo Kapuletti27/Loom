@@ -30,9 +30,7 @@ final class DemoReplaySubmitTests: XCTestCase {
         try replay.play(view)
         XCTAssertEqual(view.runtime.value(of: "sent"), .list([.string("Hello")]))
 
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-submit-replay-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try source.write(to: folder.appendingPathComponent("submit.loom"), atomically: true, encoding: .utf8)
         let test = folder.appendingPathComponent("submit.test.loom")
         try XCTUnwrap(replay.test).write(to: test, atomically: true, encoding: .utf8)

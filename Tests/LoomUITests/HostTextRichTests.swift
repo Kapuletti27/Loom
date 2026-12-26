@@ -5,12 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class HostTextRichTests: XCTestCase {
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
-    }
-
+final class HostTextRichTests: HostTextTestCase {
     private let font = NSFont.systemFont(ofSize: 13)
 
     private func lines(_ string: NSAttributedString) -> (lines: [CTLine], origins: [CGPoint], size: CGSize, lineHeight: CGFloat) {

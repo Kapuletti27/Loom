@@ -22,10 +22,7 @@ class HostedStageTestCase: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, hosted, heard) = (nil, nil, [:], [])
         super.tearDown()
     }
@@ -63,13 +60,7 @@ final class HostedWheelTests: HostedStageTestCase {
         return try XCTUnwrap(view.element(id: "page"))
     }
 
-    private func draw(_ frames: Int = 1) {
-        for _ in 0..<frames {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.01
-            frame(400, 300, 1, LoomHostClock.now)
-        }
-    }
+    private func draw(_ frames: Int = 1) { stageFrames(CGSize(width: 400, height: 300), frames, step: 0.01) }
 
     private func wheel(_ dy: Float, dx: Float = 0, precise: Bool = true, y: Float = 100) {
         scroll(100, y, dx, dy, precise)

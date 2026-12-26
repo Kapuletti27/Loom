@@ -81,9 +81,7 @@ final class EditMenuMotionTests: XCTestCase {
     }
 
     func testReducedMotionShowsAndRemovesTheMenuAtOnce() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(at: CGPoint(x: 50, y: 40)), shown = try pose(screen.openMenu, at: 1, still: true)
         XCTAssertEqual(shown.scale, 1)
         XCTAssertEqual(shown.opacity, 1)

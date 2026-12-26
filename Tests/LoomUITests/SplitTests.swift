@@ -810,9 +810,7 @@ final class SplitTests: XCTestCase {
     }
 
     func testSharedTickerRunsTheShowAndStops() {
-        let saved = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = saved }
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
         let (split, main, window, _) = trailingSplit(width: 1100)
         defer { window.close() }
         split.clockNow = nil

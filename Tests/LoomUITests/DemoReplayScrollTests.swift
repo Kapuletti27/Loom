@@ -162,9 +162,7 @@ final class DemoReplayScrollTests: XCTestCase {
     }
 
     private func checkExport(_ body: String, screen: String, expectedOffset: Int = 75) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-scroll-replay-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try screen.write(to: folder.appendingPathComponent("scroll.loom"), atomically: true, encoding: .utf8)
         let test = folder.appendingPathComponent("scroll.test.loom")
         let end = try XCTUnwrap(body.lastIndex(of: "}"))

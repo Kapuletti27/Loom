@@ -4,9 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class CopyMenuTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 100)
-    private var events: [String] = [], copies: [String] = []
+final class CopyMenuTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 100) }
+    private var copies: [String] = []
     private var copy: (String) -> Bool = { _ in false }
 
     override func setUp() {
@@ -19,16 +19,6 @@ final class CopyMenuTests: XCTestCase {
     }
 
     override func tearDown() { Screen.copy = copy }
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func point(_ screen: Screen, _ word: String) throws -> CGPoint {
         var label: Element?

@@ -4,16 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class RightToLeftOverlayTests: XCTestCase {
-    private let size = CGSize(width: 420, height: 300)
+final class RightToLeftOverlayTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 420, height: 300) }
 
     override func setUp() { prepareDesktopText() }
-
-    private func open(_ source: String, rightToLeft: Bool) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func menu(at p: CGPoint, _ source: String = "ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()", rightToLeft: Bool) throws -> EditMenu {
         let screen = try open(source, rightToLeft: rightToLeft)
@@ -60,9 +54,8 @@ final class RightToLeftOverlayTests: XCTestCase {
     }
 
     private func shot(_ source: String, _ options: [String], rightToLeft: Bool) throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+        let file = temporaryFile(".png")
+        let screen = try make(source, rightToLeft: rightToLeft)
         XCTAssertTrue(try Desktop.run(screen, Options(["overlay.loom", "--scale", "1"] + options + ["--shot", file.path])))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
     }

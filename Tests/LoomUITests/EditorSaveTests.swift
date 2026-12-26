@@ -26,9 +26,7 @@ final class EditorSaveTests: LoomUITestCase {
     }
 
     private func makeEditor(_ source: String) throws -> (LoomEditorView, URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("loom-save-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let root = try temporaryFolder()
         let bundled = root.appendingPathComponent("player.loom")
         try source.write(to: bundled, atomically: true, encoding: .utf8)
         let overrides = root.appendingPathComponent("overrides")

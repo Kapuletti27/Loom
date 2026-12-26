@@ -52,10 +52,7 @@ final class TabGroupTests: LoomUITestCase {
                 .accessibility("Tabs", role: "tabGroup").disabled(locked).busy(waiting)
         }
         """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200)))
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, at time: TimeInterval) -> NSEvent {

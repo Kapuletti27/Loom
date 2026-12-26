@@ -4,12 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class HostTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 50, y: 50)
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-    }
+final class HostTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    private let point = CGPoint(x: 50, y: 50)
 
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
@@ -17,7 +14,7 @@ final class HostTests: XCTestCase {
     }
 
     func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
-        let screen = try open("""
+        let screen = try make("""
         ViewThatFits {
             HStack { Text("wide").onAppear { emit("wide") }.onDisappear { emit("hideWide") } }.frame(minWidth: 500)
             Text("narrow").onAppear { emit("narrow") }.onDisappear { emit("hideNarrow") }
@@ -50,7 +47,7 @@ final class HostTests: XCTestCase {
     }
 
     func testGeometryReturnsToAnEarlierWindowSize() throws {
-        let screen = try open("""
+        let screen = try make("""
         state bounds = nil
         Rect().fillWidth().fillHeight().geometry($bounds).onChange { emit("width", newValue.width) }
         """)
@@ -63,7 +60,7 @@ final class HostTests: XCTestCase {
     }
 
     func testGeometryAcceptsALaterReturnWithoutResizingTheWindow() throws {
-        let screen = try open("""
+        let screen = try make("""
         state width = 50
         state bounds = nil
         HStack {
@@ -82,7 +79,7 @@ final class HostTests: XCTestCase {
     }
 
     func testGeometryFeedbackDoesNotOscillateDuringLayout() throws {
-        let screen = try open("""
+        let screen = try make("""
         state bounds = nil
         HStack {
             Rect().frame(width: bounds.width == 50 ? 100 : 50, height: 10).geometry($bounds).onChange { emit("width", newValue.width) }
@@ -97,7 +94,7 @@ final class HostTests: XCTestCase {
     }
 
     func testControlClickUsesThePlatformContextMenuGesture() throws {
-        let screen = try open("""
+        let screen = try make("""
         Rect().fillWidth().fillHeight()
             .onTap { emit("tap", contains(modifiers, "ctrl")) }
             .onMenu { emit("menu") }
@@ -251,7 +248,7 @@ final class HostTests: XCTestCase {
     }
 
     func testSourcesFeedTheirState() throws {
-        let screen = try open("""
+        let screen = try make("""
         import time
         state now = 0 from time.now(1000)
         Rect().fillWidth().fillHeight().onTap { emit("now", now > 0) }
@@ -265,7 +262,7 @@ final class HostTests: XCTestCase {
 
     func testTheDocumentStartsWithTheDirection() throws {
         for rightToLeft in [false, true] {
-            let screen = try open("""
+            let screen = try make("""
             VStack { Rect().onAppear { emit("appeared", env.rtl) }.onChange(of: env.rtl) { emit("changed", env.rtl) } }
             """, rightToLeft: rightToLeft)
             var events: [String] = []
@@ -284,7 +281,7 @@ final class HostTests: XCTestCase {
             (".anchor(x: 0.25, y: 1)", true, CGPoint(x: 25, y: 50)),
             ("", false, CGPoint(x: 50, y: 25)),
         ] {
-            let screen = try open("""
+            let screen = try make("""
             Rect().fill("red").frame(width: 200, height: 100).scale(0.5)\(modifier).id("box")
             """, rightToLeft: rtl)
             screen.frame(size, scale: 1, time: 0)
@@ -296,7 +293,7 @@ final class HostTests: XCTestCase {
     }
 
     func testScrollAnchorDoesNotMoveTheScaleOrigin() throws {
-        let screen = try open("""
+        let screen = try make("""
         ScrollView { Rect().frame(width: 200, height: 300) }
             .frame(width: 200, height: 100).scale(0.5).anchor(.bottom).id("scroll")
         """)
@@ -306,7 +303,7 @@ final class HostTests: XCTestCase {
     }
 
     func testAnEmbeddedScreenTakesThePress() throws {
-        let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
+        let window = try make("Media(\"screen:child\").fillWidth().fillHeight()"), child = try make("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
         var events: [String] = []
         window.embedded = { $0 == "screen:child" ? child : nil }
         child.emitted = { name, _ in events.append(name); return true }
@@ -316,7 +313,7 @@ final class HostTests: XCTestCase {
     }
 
     func testDocumentTokensFollowTheirStateAndTheTheme() throws {
-        let screen = try open("""
+        let screen = try make("""
         meta background = "card"
         meta tokens = ["card": "accent"]
         meta tokensState = "t"
@@ -342,7 +339,7 @@ final class HostTests: XCTestCase {
     }
 
     func testBoundTextChangeRunsOnceAfterEachCommit() throws {
-        let screen = try open("""
+        let screen = try make("""
         state name = ""
         VStack { TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) } }
         """)
@@ -358,7 +355,7 @@ final class HostTests: XCTestCase {
     }
 
     func testRepeatedInputAfterTheHandlerClearsTheField() throws {
-        let screen = try open("""
+        let screen = try make("""
         state name = ""
         TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "" }
         """)
@@ -373,7 +370,7 @@ final class HostTests: XCTestCase {
     }
 
     func testTheNextKeyStartsFromTheTextThatReturnAndBackspaceLeave() throws {
-        let screen = try open("""
+        let screen = try make("""
         state draft = ""
         TextField("Message", text: $draft).id("input").onTap { emit("send", draft); draft = "" }.onRemove { draft = "bob" }
         """)
@@ -394,7 +391,7 @@ final class HostTests: XCTestCase {
 
     func testBackspaceAtTheStartOfATokenFieldWithoutTokensRunsOnRemove() throws {
         func removals(_ field: String, _ text: String) throws -> Int {
-            let screen = try open("""
+            let screen = try make("""
             state query = "\(text)"
             VStack { \(field).id("input").onRemove { if id == nil { emit("remove") } } }
             """)
@@ -414,7 +411,7 @@ final class HostTests: XCTestCase {
     }
 
     func testTypingInsideATextInCapitalsKeepsTheCaret() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = "ABCD"
         TextField("Code", text: $code).id("input").onChange { code = upper(newValue) }.onTap { emit("code", code) }
         """)
@@ -431,7 +428,7 @@ final class HostTests: XCTestCase {
     }
 
     func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
-        let screen = try open("""
+        let screen = try make("""
         state name = ""
         TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "x" }
         """)
@@ -546,7 +543,7 @@ final class HostTests: XCTestCase {
     }
 
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = ""
         VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) } }
         """)
@@ -560,7 +557,7 @@ final class HostTests: XCTestCase {
     }
 
     func testTheSoftKeyboardTypesOnlyDigitsIntoACode() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = ""
         VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", newValue.code) } }
         """)
@@ -577,7 +574,7 @@ final class HostTests: XCTestCase {
     }
 
     func testTheKeyboardActionSubmitsOnlyACompleteCodeOnce() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = ""
         VStack { CodeField(count: 4, code: $code).id("input").onTap { emit("submit", code) } }
         """)
@@ -597,7 +594,7 @@ final class HostTests: XCTestCase {
     }
 
     func testCodePasteReplacesAllCellsAndSubmitsOnce() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = ""
         VStack {
             CodeField(count: 4, code: $code).id("input")
@@ -621,7 +618,7 @@ final class HostTests: XCTestCase {
     }
 
     func testCodePasteRejectsWrongLengthWithoutChangingSelection() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = "98"
         VStack {
             CodeField(count: 4, code: $code).id("input")
@@ -643,7 +640,7 @@ final class HostTests: XCTestCase {
 
     func testAnInputMethodComposesNothingInACode() throws {
         for text in ["1", ""] {
-            let screen = try open("""
+            let screen = try make("""
             state code = ""
             VStack { CodeField(count: 4, code: $code).id("input") }
             """)
@@ -656,7 +653,7 @@ final class HostTests: XCTestCase {
     }
 
     func testDigitsFillTheFocusedCellOfACode() throws {
-        let screen = try open("""
+        let screen = try make("""
         state code = ""
         VStack {
             CodeField(count: 4, code: $code).id("input")
@@ -689,12 +686,8 @@ final class HostTests: XCTestCase {
 
     func testTheFocusedCellOfACodeIsFramed() throws {
         func shot(_ steps: String...) throws -> Data {
-            let document = try LoomCompiler.compile("state code = \"123\"\nVStack { CodeField(count: 4, code: $code) }")
-            let screen = try Screen(document: document, title: "", size: CGSize(width: 220, height: 40), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["code.loom"] + steps + ["--shot", file.path])))
-            return try Data(contentsOf: file)
+            let screen = try make("state code = \"123\"\nVStack { CodeField(count: 4, code: $code) }", size: CGSize(width: 220, height: 40))
+            return try pictureData(screen, steps)
         }
         let cells = try [35, 85, 135, 185].map { try shot("--click", "\($0),20") }
         XCTAssertEqual(Set(cells).count, 4)
@@ -702,7 +695,7 @@ final class HostTests: XCTestCase {
     }
 
     func testSecretCodePasteKeepsDigitsOutOfTheChangeRecord() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack {
             CodeField(count: 4).secretField("input")
                 .onChange { emit("changed", newValue.kind, newValue.length, newValue.code == nil) }
@@ -718,7 +711,7 @@ final class HostTests: XCTestCase {
     }
 
     func testKnobSliderDragsBetweenKnobCenters() throws {
-        let screen = try open("""
+        let screen = try make("""
         state exposure = 50
         Slider(value: $exposure, min: 0, max: 100, step: 39, knob: 40, origin: 35).frame(width: 200, height: 100)
             .onChange { emit("changed", newValue) }
@@ -735,7 +728,7 @@ final class HostTests: XCTestCase {
     }
 
     func testKnobSliderCanReturnToItsUnboundValueBeforeRedraw() throws {
-        let screen = try open("""
+        let screen = try make("""
         Slider(50, min: 0, max: 100, knob: 40).frame(width: 200, height: 100)
             .onChange { emit("changed", newValue) }
         """)
@@ -748,7 +741,7 @@ final class HostTests: XCTestCase {
     }
 
     func testKnobSliderReportsEachSampleUntilRemoved() throws {
-        let screen = try open("""
+        let screen = try make("""
         state exposure = 50
         state shown = true
         VStack {
@@ -773,7 +766,7 @@ final class HostTests: XCTestCase {
     }
 
     func testADraggedSliderWithAStepKeepsTheValueUnderThePointer() throws {
-        let screen = try open("""
+        let screen = try make("""
         state volume = 0
         Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100)
             .onChange { emit("changed", volume, newValue) }
@@ -792,7 +785,7 @@ final class HostTests: XCTestCase {
     }
 
     func testReleasingTheSecondButtonKeepsTheSliderDrag() throws {
-        let screen = try open("""
+        let screen = try make("""
         state volume = 0
         Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100)
             .onChange { emit("changed", newValue) }
@@ -811,8 +804,8 @@ final class HostTests: XCTestCase {
 
     func testTheSecondButtonKeepsASliderDragInAnEmbeddedScreen() throws {
         for second in [CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 70)] {
-            let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60) }")
-            let child = try open("""
+            let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60) }")
+            let child = try make("""
             state volume = 0
             Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 60)
                 .onChange { emit("changed", newValue) }
@@ -832,7 +825,7 @@ final class HostTests: XCTestCase {
     }
 
     func testPaddedVerticalSliderUsesTheKnobCentersAsItsLimits() throws {
-        let screen = try open("""
+        let screen = try make("""
         state volume = 0
         Slider(value: $volume, min: 0, max: 10, step: 1, vertical: true).padding(h: 6, v: 11)
             .frame(width: 30, height: 100).onChange { emit("volume", newValue) }
@@ -855,7 +848,7 @@ final class HostTests: XCTestCase {
 
     func testVerticalSliderWithoutKnobTravelStillAcceptsInput() throws {
         for height in [8, 16] {
-            let screen = try open("""
+            let screen = try make("""
             state volume = 0
             Slider(value: $volume, min: 0, max: 4, step: 1, vertical: true)
                 .frame(width: 30, height: \(height)).onChange { emit("volume", newValue) }
@@ -874,7 +867,7 @@ final class HostTests: XCTestCase {
     }
 
     func testSliderDragPassesTheLastStepTowardsTheMaximum() throws {
-        let screen = try open("""
+        let screen = try make("""
         state volume = 0
         Slider(value: $volume, min: 0, max: 10, step: 6).frame(width: 200, height: 100)
             .onChange { emit("changed", volume, newValue) }
@@ -894,7 +887,7 @@ final class HostTests: XCTestCase {
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
-        let screen = try open("""
+        let screen = try make("""
         state tab = 1
         Segments(titles: ["A", "B"], binding: $tab).frame(width: 200, height: 100)
             .onChange { emit("changed", tab, newValue) }.onTap { emit("tap") }
@@ -908,7 +901,7 @@ final class HostTests: XCTestCase {
     }
 
     func testBoundToggleTakesBothClicksBeforeRedraw() throws {
-        let screen = try open("""
+        let screen = try make("""
         state enabled = false
         Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
         """)
@@ -921,7 +914,7 @@ final class HostTests: XCTestCase {
     }
 
     func testOpeningAnEditMenuOverUndoDoesNotUndoTheEdit() throws {
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
         screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
@@ -938,7 +931,7 @@ final class HostTests: XCTestCase {
     }
 
     func testArrowsStepThroughTheEnabledEditCommandsAndReturnRunsOne() throws {
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
         screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
@@ -959,7 +952,7 @@ final class HostTests: XCTestCase {
 
     func testTypingWithAnOpenEditMenuSelectsACommandAndLeavesTheTextAlone() throws {
         let size = CGSize(width: 240, height: 240)
-        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
+        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
         var session: UInt32 = 0
         screen.onFieldSync = { field, _ in session = field?.session ?? session }
         screen.frame(size, scale: 1, time: 0)
@@ -995,8 +988,8 @@ final class HostTests: XCTestCase {
     }
 
     func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
-        let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
-        let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
+        let window = try make("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
+        let child = try make("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
         var selected = 0
         child.onFieldSync = { field, _ in selected = field?.edit.selection.count ?? 0 }
         window.embedded = { $0 == "screen:child" ? child : nil }
@@ -1020,9 +1013,7 @@ final class HostTests: XCTestCase {
     }
 
     func testAnImageTakesItsNaturalSizeOnceDecoded() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
         try """
         state box = ["width": 0]
@@ -1044,12 +1035,12 @@ final class HostTests: XCTestCase {
     }
 
     func testAnEmbeddedScreenPassesTheWheelOnAtTheEndOfItsScroll() throws {
-        let window = try open("""
+        let window = try make("""
         ScrollView { VStack {
             Media("screen:child").frame(width: 200, height: 60)
             Rect().frame(width: 200, height: 300).onTap { emit("below") }
         } }
-        """), child = try open("""
+        """), child = try make("""
         ScrollView { Rect().frame(width: 200, height: 200).onTap { emit("card") } }
         """)
         var events: [String] = []
@@ -1067,7 +1058,7 @@ final class HostTests: XCTestCase {
     }
 
     func testTabScrollsTheFocusedFieldIntoView() throws {
-        let screen = try open("""
+        let screen = try make("""
         ScrollView { VStack { TextField("First"); Rect().frame(height: 300); TextField("Last") } }
         """)
         var focused: Element?
@@ -1088,7 +1079,7 @@ final class HostTests: XCTestCase {
     }
 
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack { TextField("Password").secretField("password").frame(width: 200, height: 100).onChange { emit("changed", newValue.length) } }
         """)
         var submitted = "", events: [String] = []
@@ -1104,7 +1095,7 @@ final class HostTests: XCTestCase {
 
     func testARightToLeftViewReportsLogicalScrollValues() throws {
         for (modifier, expected) in [("", "-5 3 150 50"), (".flipsForRightToLeft()", "-5 3 150 50"), (".layoutDirection(.leftToRight)", "5 3 50 50")] {
-            let screen = try open("Rect().frame(width: 200, height: 100)\(modifier).onScroll { emit(\"scroll\", dx, dy, x, y) }", rightToLeft: true)
+            let screen = try make("Rect().frame(width: 200, height: 100)\(modifier).onScroll { emit(\"scroll\", dx, dy, x, y) }", rightToLeft: true)
             var events: [String] = []
             screen.emitted = { events.append($1.map(\.text).joined(separator: " ")); return true }
             screen.frame(size, scale: 1, time: 0)
@@ -1114,7 +1105,7 @@ final class HostTests: XCTestCase {
     }
 
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
-        let screen = try open("""
+        let screen = try make("""
         state showKnob = true
         ScrollView {
             Rect().frame(height: 400).fillWidth()
@@ -1137,11 +1128,11 @@ final class HostTests: XCTestCase {
     }
 
     func testAnEmbeddedScreenTakesDroppedFiles() throws {
-        let window = try open("""
+        let window = try make("""
         VStack { Media("screen:child").fillWidth().fillHeight() }.onDrop { emit("window") }
-        """), child = try open("""
+        """), child = try make("""
         Rect().fillWidth().fillHeight().onDropHover { emit("hover", hovering) }.onDrop { emit("drop", files.count) }
-        """), hoverOnly = try open("""
+        """), hoverOnly = try make("""
         Rect().fillWidth().fillHeight().onDropHover { emit("hover", hovering) }
         """)
         var events: [String] = []
@@ -1166,7 +1157,7 @@ final class HostTests: XCTestCase {
     }
 
     func testRootFieldKeepsClickFocusAcrossFrames() throws {
-        let screen = try open("""
+        let screen = try make("""
         TextField("Name").id("name").frame(width: 200, height: 100)
         """)
         screen.frame(size, scale: 1, time: 0)
@@ -1180,7 +1171,7 @@ final class HostTests: XCTestCase {
     }
 
     func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
-        let screen = try open("""
+        let screen = try make("""
         state locked = false
         TextField("Name").id("name").disabled(locked)
         """)
@@ -1200,9 +1191,7 @@ final class HostTests: XCTestCase {
     }
 
     func testATextMakesRoomForEachPictureOnceDecoded() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
         try """
         state box = nil
@@ -1230,7 +1219,7 @@ final class HostTests: XCTestCase {
     }
 
     func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack {
             for side in ["start", "center", "end"] {
                 Text(spans: [["text": "A longer first line\\n"], ["image": side, "text": "*"]]).textAlign(side).fillWidth()
@@ -1239,8 +1228,7 @@ final class HostTests: XCTestCase {
         """)
         var pictures: [String: CGRect] = [:]
         screen.draw { name, _, rect in pictures[name] = rect; return true }
-        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: shot) }
+        let shot = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
         XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 1.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2 + 1, accuracy: 1)
@@ -1248,7 +1236,7 @@ final class HostTests: XCTestCase {
     }
 
     func testFirstLineIndentFollowsTheAvailableWidth() throws {
-        let screen = try open("""
+        let screen = try make("""
         state width = 24
         state bounds = nil
         HStack {
@@ -1270,7 +1258,7 @@ final class HostTests: XCTestCase {
 
     func testAnUnboundedIndentIsRecheckedAtTheWidthLimit() throws {
         let label = "Text(\" \").firstLineIndent(60)"
-        let screen = try open(label)
+        let screen = try make(label)
         let engine = LayoutEngine(measurer: screen.type)
         for source in [label, "ZStack { \(label) }"] {
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
@@ -1282,7 +1270,7 @@ final class HostTests: XCTestCase {
     }
 
     func testAFirstLineIndentMovesOnlyTheFirstLine() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack {
             for side in ["start", "center", "end"] {
                 Text(spans: [["image": side + "1", "text": "*"], ["text": "\\n"], ["image": side + "2", "text": "*"]])
@@ -1293,8 +1281,7 @@ final class HostTests: XCTestCase {
         """)
         var pictures: [String: CGRect] = [:]
         screen.draw { name, canvas, rect in pictures[name] = canvas.t.bounds(rect); return true }
-        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: shot) }
+        let shot = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
         XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 41.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 1.25, accuracy: 0.25)

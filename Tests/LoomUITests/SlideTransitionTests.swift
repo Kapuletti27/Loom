@@ -5,11 +5,7 @@ import XCTest
 @testable import LoomUI
 
 private final class SlideMedia: LoomNativeControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 

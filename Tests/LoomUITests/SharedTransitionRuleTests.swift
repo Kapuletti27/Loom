@@ -8,8 +8,7 @@ final class SharedTransitionRuleTests: LoomUITestCase {
     private func view(_ source: String, structural: Double = 0) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         view.structuralAnimation = structural
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         CATransaction.flush()
         return view
     }

@@ -22,10 +22,7 @@ final class LazyAppearanceTests: LoomUITestCase {
             }
         }.frame(width: 300, height: 300)
         """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300)))
     }
 
     private func ints(_ view: LoomView, _ name: String) -> [Int] {
@@ -96,8 +93,7 @@ final class LazyAppearanceTests: LoomUITestCase {
         }.frame(width: 300, height: 300)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         XCTAssertEqual(ints(view, "appeared"), [0, 1, 2])
         view.runtime.set("items", .list([0, 0, 1].map { .int($0) }))
         view.updateNow()
@@ -121,8 +117,7 @@ final class LazyAppearanceTests: LoomUITestCase {
         }.frame(width: 300, height: 300)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
         XCTAssertEqual(log(), [])
         view.runtime.set("open", .bool(true))

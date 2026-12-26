@@ -3,15 +3,9 @@
 import LoomCompiler
 import XCTest
 
-final class AppearanceTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String) throws -> Screen {
-        try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-    }
-
+final class AppearanceTests: ScreenTestCase {
     func testRootAppearsOnceAndCanCreateAnotherView() throws {
-        let screen = try open("""
+        let screen = try make("""
         state ready = false
         VStack {
             if ready { Text("Loaded").onAppear { emit("child") } }
@@ -26,7 +20,7 @@ final class AppearanceTests: XCTestCase {
     }
 
     func testRemovalRunsBeforeTheReplacementAppears() throws {
-        let screen = try open("""
+        let screen = try make("""
         state done = false
         VStack {
             if done { Text("Ready").onAppear { emit("in") } }
@@ -44,7 +38,7 @@ final class AppearanceTests: XCTestCase {
     }
 
     func testLazyRowsReportOnlyRemovedAndAddedKeys() throws {
-        let screen = try open("""
+        let screen = try make("""
         state items = [1, 2]
         ScrollView {
             LazyVStack {

@@ -4,11 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
 private final class DiscShape: LoomHostedHitShape {
     let layer = CALayer()
     var center = CGPoint(x: 40, y: 40)
@@ -45,7 +40,7 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         configure(view)
         view.media = { [weak self] e, _ in
             if e.style.image == "avatar", let framed { return framed }
-            let box = Box()
+            let box = EmptyControl()
             self?.boxes[e.style.image] = box.view
             return box
         }

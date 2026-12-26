@@ -845,9 +845,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheHoverFollowsTheRowsThatGlideUnderAStationaryPointer() throws {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        LoomView.primaryButtonDown = { false }
+        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
         let view = LoomView(document: try LoomCompiler.compile("""
         state over = -1
         ScrollView {

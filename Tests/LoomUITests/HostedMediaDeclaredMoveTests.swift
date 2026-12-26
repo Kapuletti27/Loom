@@ -6,31 +6,19 @@ import XCTest
 @testable import LoomUI
 
 private final class PlainMedia: LoomNativeControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class FollowingMedia: LoomNativeControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     var followsAncestorOpacity: Bool { true }
     var followsAncestorMotion: Bool { true }
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class FramedMedia: LoomHostFramedControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 

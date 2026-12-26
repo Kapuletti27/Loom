@@ -23,10 +23,7 @@ final class PinchFollowsPointerGestureTests: LoomUITestCase {
                 .id("other")
         }
         """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
     }
 
     private func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? -1 }

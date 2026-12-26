@@ -1,14 +1,14 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomSpelling
 import XCTest
 
 final class FieldSpellingTests: DesktopTextTestCase {
-    private var size = CGSize(width: 400, height: 560)
+    private var width: CGFloat = 400
+    override var size: CGSize { CGSize(width: width, height: 560) }
 
     override func tearDown() {
         Screen.speller = nil
@@ -144,7 +144,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
         field.edit.redo()
         try look("redo")
         for width in [150.0, 220, 400] {
-            size.width = width
+            self.width = width
             try look("width \(width)")
             XCTAssertEqual(try Double(XCTUnwrap(field.element).frame.width), width)
         }

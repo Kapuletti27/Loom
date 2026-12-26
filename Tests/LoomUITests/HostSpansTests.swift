@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class HostSpansTests: XCTestCase {
+final class HostSpansTests: HostTextTestCase {
     func testLineFramesFollowParagraphTruncationAndBaseline() throws {
         for size in [13, 17] {
             let font = FontSpec(size: CGFloat(size), weight: "regular")
@@ -21,11 +21,6 @@ final class HostSpansTests: XCTestCase {
                 }
             }
         }
-    }
-
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
     }
 
     private let samples = ["Alice", "🤡 Bob Smith", "Hello world ", " lead", "中文测试 群组", "Ünïcødé façade", "1", "99+",

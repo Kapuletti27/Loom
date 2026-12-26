@@ -33,10 +33,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
 
     private func makeView(_ theme: LoomTheme, height: CGFloat = 900, source: String? = nil) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile(source ?? self.source).encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height)))
     }
 
     private func snapshot(_ view: LoomView) -> [UInt8] {
@@ -167,8 +164,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         context.makeNativeControl = { _, _ in let f = FakeControl(); made.append(f); return f }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         XCTAssertEqual(made.count, 1)
         var dark = context
         dark.theme = .dark

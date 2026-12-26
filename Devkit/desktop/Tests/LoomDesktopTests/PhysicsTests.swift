@@ -7,9 +7,9 @@ import LoomCore
 import LoomNavigation
 import XCTest
 
-final class PhysicsTests: XCTestCase {
-    private let size = CGSize(width: 320, height: 480)
-    private var time = 0.0
+final class PhysicsTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 320, height: 480) }
+    override var holdsClock: Bool { true }
 
     private static let example = """
     import p2d
@@ -33,9 +33,7 @@ final class PhysicsTests: XCTestCase {
     """
 
     private func open(_ source: String = PhysicsTests.example) throws -> Screen {
-        time = 0
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source)
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -180,10 +178,7 @@ final class PhysicsTests: XCTestCase {
     private func shot(_ source: String, _ prepare: (LoomPhysicsSimulation) -> Void = { _ in }) throws -> Data {
         let screen = try open(source)
         prepare(try XCTUnwrap(screen.physicsSimulation))
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["physics.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testTheLinksOfARopeAreDrawn() throws {
@@ -572,7 +567,7 @@ final class PhysicsTests: XCTestCase {
         defer { GlassSetting.requested = nil }
         var programs: [[UInt8]] = []
         time = 0
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.clock.uptime = { 0 }
         screen.painter.glass.keyWindow = { true }
         screen.painter.glass.send = {

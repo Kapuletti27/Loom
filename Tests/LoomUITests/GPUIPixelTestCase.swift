@@ -3,25 +3,65 @@ import AppKit
 import XCTest
 @testable import LoomUI
 
-class GPUIPixelTestCase: XCTestCase {
-    private static let bridge: ValueTransformer? = {
-        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
-              let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
-        return type.init()
-    }()
+let gpuiBridge: ValueTransformer? = {
+    guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
+          let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
+    return type.init()
+}()
 
+func saveShot(_ size: CGSize, _ pixels: [UInt8], _ density: CGFloat, _ name: String) {
+    let width = Int(size.width * density), height = Int(size.height * density)
+    guard let folder = ProcessInfo.processInfo.environment["LOOM_GPUI_SHOTS"], let provider = CGDataProvider(data: Data(pixels) as CFData),
+          let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
+                              bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+}
+
+func word(_ bytes: [UInt8], _ index: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(bytes[index + $1]) << (8 * $1) } }
+
+func records(_ data: Data) -> [[UInt8]] {
+    let bytes = [UInt8](data)
+    var result: [[UInt8]] = []
+    var index = 0
+    while index < bytes.count {
+        let length = word(bytes, index + 4)
+        result.append(Array(bytes[index ..< index + length]))
+        index += length
+    }
+    return result
+}
+
+
+func whiteRoot(_ size: CGSize) -> CALayer {
+    let root = CALayer()
+    root.isGeometryFlipped = true
+    root.frame = CGRect(origin: .zero, size: size)
+    root.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    return root
+}
+
+class GPUIMirrorTestCase: XCTestCase {
+    var root = CALayer()
+    var mirror = GPUIMirror()
+    var sink = GPUIRecordingSink()
+
+    override func setUp() {
+        root = CALayer()
+        root.isGeometryFlipped = true
+        root.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        mirror = GPUIMirror()
+        mirror.hook = nil
+        sink = GPUIRecordingSink()
+    }
+}
+
+class GPUIPixelTestCase: XCTestCase {
     var size: CGSize { CGSize(width: 160, height: 120) }
     let scale: CGFloat = 2
     private var width: Int { Int(size.width * scale) }
     private var height: Int { Int(size.height * scale) }
 
-    func makeRoot() -> CALayer {
-        let root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(origin: .zero, size: size)
-        root.backgroundColor = color(1, 1, 1)
-        return root
-    }
+    func makeRoot() -> CALayer { whiteRoot(size) }
 
     @discardableResult
     func box(_ frame: CGRect, _ fill: CGColor?, in parent: CALayer) -> CALayer {
@@ -85,11 +125,11 @@ class GPUIPixelTestCase: XCTestCase {
     }
 
     private func mirrored(_ root: CALayer) throws -> [UInt8] {
-        guard let bridge = Self.bridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
+        guard let gpuiBridge = gpuiBridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
         let mirror = GPUIMirror()
         let frame = mirror.frame(root: root, size: size, scale: scale, time: 1)
         let request: [Any] = ["render", width, height, Double(scale), frame.data]
-        return [UInt8](try XCTUnwrap(bridge.transformedValue(request) as? Data))
+        return [UInt8](try XCTUnwrap(gpuiBridge.transformedValue(request) as? Data))
     }
 
     private func save(_ pixels: [UInt8], _ name: String) {

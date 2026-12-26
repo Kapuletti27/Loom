@@ -7,6 +7,7 @@ import XCTest
 @testable import LoomCoreAnimation
 @testable import LoomCoreAnimationCA
 @testable import LoomNavigation
+@testable import LoomTools
 @testable import LoomUI
 
 class LoomUITestCase: XCTestCase {
@@ -27,6 +28,13 @@ class LoomUITestCase: XCTestCase {
     func keepWindow(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) -> NSWindow {
         windows.append(makeWindow(view, frame: frame, style: style, deferred: deferred))
         return windows[windows.count - 1]
+    }
+
+    @discardableResult
+    func shown(_ view: LoomView) -> LoomView {
+        keepWindow(view)
+        view.updateNow()
+        return view
     }
 }
 
@@ -102,14 +110,6 @@ func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.renderer.root.render(in: context)
     let image = try XCTUnwrap(context.makeImage())
     return try XCTUnwrap(image.dataProvider?.data as Data?)
-}
-
-struct SeededRandom: RandomNumberGenerator {
-    var state: UInt64
-    mutating func next() -> UInt64 {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return state ^ state >> 29
-    }
 }
 
 func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
@@ -220,6 +220,9 @@ struct Seeded: RandomNumberGenerator {
         state = state &* 6364136223846793005 &+ 1442695040888963407
         return state ^ (state >> 29)
     }
+
+    mutating func pick<T>(_ values: [T]) -> T { values[Int.random(in: values.indices, using: &self)] }
+    mutating func chance(_ share: Double) -> Bool { Double.random(in: 0..<1, using: &self) < share }
 }
 
 func continuousWheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
@@ -364,4 +367,63 @@ func document(_ source: String) throws -> Document {
 
 func pumpIdle(_ view: LoomView) {
     for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
+}
+
+func layerBackedView() -> NSView {
+    let view = NSView()
+    view.wantsLayer = true
+    return view
+}
+
+class EmptyControl: LoomNativeControl {
+    let view = NSView()
+    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+}
+
+class HostTextTestCase: XCTestCase {
+    override func tearDown() {
+        LoomHostText.shared.removeAll()
+        super.tearDown()
+    }
+}
+
+extension XCTestCase {
+    func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
+        write(new)
+        addTeardownBlock { write(old) }
+    }
+
+    func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+}
+
+func textKitEditor(_ size: CGSize, font: NSFont = .systemFont(ofSize: 15), container: NSTextContainer? = nil, inset: CGSize? = nil) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
+    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 120, y: 140), size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+    let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
+    view.frame = NSRect(origin: .zero, size: size)
+    window.contentView?.addSubview(view)
+    let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black], textContainer: container)
+    editor.caretBlinkInterval = 0
+    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    editor.isAutomaticDashSubstitutionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false
+    if let inset { editor.textInset = inset }
+    editor.attach(to: view)
+    return (editor, view, window)
+}
+
+extension XCTestCase {
+    func editorConfiguration(_ title: String, _ source: String, compiles: Bool = true) throws -> LoomEditorConfiguration {
+        let suite = "loom.editor.tests." + UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        var config = LoomEditorConfiguration(title: title, source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
+        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        config.compilesSource = compiles
+        return config
+    }
 }

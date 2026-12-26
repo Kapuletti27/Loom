@@ -177,9 +177,7 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
         let owner = CALayer()
         view.renderer.metalGlass.register(control: control, owner: owner)
         defer { view.renderer.metalGlass.drop(control: owner) }
-        let saved = LoomMetalGlass.stillKey
-        LoomMetalGlass.stillKey = false
-        defer { LoomMetalGlass.stillKey = saved }
+        hold(LoomMetalGlass.stillKey, false) { LoomMetalGlass.stillKey = $0 }
         control.key = false
         control.dirty = false
         LoomView.withSoftwareSnapshot {

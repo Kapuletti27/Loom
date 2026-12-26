@@ -63,4 +63,25 @@ func view(_ source: String) throws -> LoomView {
 }
 
 func numbers(_ keys: [Int]) -> Value { .list(keys.map { .int($0) }) }
+
+class HeldMotionTestCase: XCTestCase {
+    var now = 0.0
+
+    override func setUp() {
+        super.setUp()
+        now = max(LoomHostClock.now, LoomHostMotion.latest)
+        LoomHostMotion.now = { [unowned self] in now }
+    }
+
+    override func tearDown() {
+        pass(1000)
+        LoomHostMotion.now = { LoomHostClock.now }
+        super.tearDown()
+    }
+
+    func pass(_ seconds: Double) {
+        now += seconds
+        LoomHostMotion.advance(to: now)
+    }
+}
 #endif

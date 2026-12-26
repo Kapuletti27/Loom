@@ -335,10 +335,7 @@ final class ChartTests: XCTestCase {
         ChartPreview(type: .\(type), series: series, x: days, visible: $visible).fillWidth()
         """)
         let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 48), state: ["visible": .list(visible.map { .string($0) })])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["preview.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testGroupedBarPreviewFitsTheVisibleStack() throws {

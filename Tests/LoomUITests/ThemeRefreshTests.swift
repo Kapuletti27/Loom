@@ -51,9 +51,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         let doc = try Document(data: LoomCompiler.compile(source, libraries: libraries(probe), trust: .app).encoded())
         let view = LoomView(document: doc, context: context(theme, libraries(probe)), frame: NSRect(x: 0, y: 0, width: 300, height: 320))
         view.trust = .app
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func drain() {
@@ -193,8 +191,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
         let view = LoomView(document: doc, context: ctx(.light), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         XCTAssertEqual(made.count, 1)
         view.update(context: ctx(.dark))
         XCTAssertEqual(made.count, 2, "native views are made again for the new theme, like a fresh open")

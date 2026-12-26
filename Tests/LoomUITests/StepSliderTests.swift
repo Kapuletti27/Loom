@@ -43,8 +43,7 @@ final class StepSliderTests: LoomUITestCase {
     private func makeView(source: String) throws -> (LoomView, Element, StepSliderLayer) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         let e = try XCTUnwrap(view.element(id: "slider"))
         return (view, e, try XCTUnwrap(e.renderObject as? StepSliderLayer))
     }

@@ -30,9 +30,7 @@ final class SpanStyleTests: DesktopTextTestCase {
     }
 
     func testAPictureKeepsItsOwnSizeAndAnEmojiFillsItsPlace() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
         try "Text { Span(\"#\").image(\"badge\"); Span(\"🙂\").emoji(\"smile\"); Span(\"🙂\").emoji(\"tall\") }.font(size: 16)".write(to: page, atomically: true, encoding: .utf8)
         try "{\"badge\": \"badge.png\", \"smile\": \"smile.png\", \"tall\": \"tall.png\"}".write(to: media, atomically: true, encoding: .utf8)

@@ -3,15 +3,15 @@
 import LoomCompiler
 import XCTest
 
-final class ScrollEventTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 80), point = CGPoint(x: 100, y: 40)
-    private var events: [String] = []
+final class ScrollEventTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 80) }
+    override var holdsClock: Bool { true }
+    private let point = CGPoint(x: 100, y: 40)
     private let input = "on windowInput(kind, dx, dy, phase, precise, over, momentum) { emit(\"input\", kind, dy, phase, over, momentum) }\n"
     private let live = "import scroll\non liveScroll(phase, y, id, t) { emit(\"live\", phase, y, id) }\n"
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source)
         screen.emitted = { [unowned self] _, args in
             events.append(args.map { $0.text.isEmpty ? "-" : $0.text }.joined(separator: " "))
             return true
@@ -62,9 +62,7 @@ final class ScrollEventTests: XCTestCase {
     }
 
     func testEmbeddedScreensHearOneGestureBeforeTheirViews() throws {
-        let rests = Screen.endsScrollAtRest
-        defer { Screen.endsScrollAtRest = rests }
-        Screen.endsScrollAtRest = false
+        hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
         let halves = "VStack(spacing: 0) { Media(\"screen:feed\").frame(width: 200, height: 40); Rect().frame(width: 200, height: 40) }"
         let upper = CGPoint(x: 100, y: 20), lower = CGPoint(x: 100, y: 60)
         func opened(_ source: String) throws -> Screen {

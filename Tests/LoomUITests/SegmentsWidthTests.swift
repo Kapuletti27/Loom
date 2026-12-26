@@ -44,9 +44,7 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertNil(segments.release(at: CGPoint(x: segmentBoundary.x, y: 70)))
         XCTAssertEqual(segments.selectedIndex, 0)
 
-        let originalReduceMotion = LoomSelectionLens.reduceMotion
-        defer { LoomSelectionLens.reduceMotion = originalReduceMotion }
-        LoomSelectionLens.reduceMotion = { false }
+        hold(LoomSelectionLens.reduceMotion, { false }) { LoomSelectionLens.reduceMotion = $0 }
         segments.press(at: segmentBoundary)
         XCTAssertEqual(segments.release(at: segmentBoundary)?.index, 1)
         view.runtime.set("selected", .int(1))
@@ -106,9 +104,7 @@ final class SegmentsWidthTests: XCTestCase {
     }
 
     func testDefaultWidthFitsLongTitlesAndKeepsExplicitWidths() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-segments-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         try """
         state t = 0
         VStack(alignment: .leading, spacing: 8) {

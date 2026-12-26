@@ -16,9 +16,7 @@ final class BindingFormsTests: XCTestCase {
     }
 
     private func run(_ screen: String, tests: String, trust: LoomTrust = .app) throws -> LoomTestReport {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-bindings-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try screen.write(to: folder.appendingPathComponent("s.loom"), atomically: true, encoding: .utf8)
         try tests.write(to: folder.appendingPathComponent("s.test.loom"), atomically: true, encoding: .utf8)
         return try LoomDeveloperTools(trust: trust).test(folder.appendingPathComponent("s.loom"))

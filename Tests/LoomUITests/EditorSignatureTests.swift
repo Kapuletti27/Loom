@@ -6,11 +6,7 @@ import XCTest
 final class EditorSignatureTests: XCTestCase {
     func testCaretSelectionReusesSignatureHelpAndManualRefreshStillResolves() throws {
         let source = #"VStack { Text("Example") }"#
-        let suite = "EditorSignatureTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Example", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        let config = try editorConfiguration("Example", source)
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         let editor = LoomEditorView(config, frame: window.contentView!.bounds)
         window.contentView = editor

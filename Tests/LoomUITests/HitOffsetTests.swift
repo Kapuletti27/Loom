@@ -4,11 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable @_spi(LoomTools) import LoomUI
 
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
 private final class PointerWindow: NSWindow {
     var cursor = CGPoint.zero
     override var mouseLocationOutsideOfEventStream: NSPoint { cursor }
@@ -45,7 +40,7 @@ final class HitOffsetTests: LoomUITestCase {
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: trust)
         configure(view)
         view.media = { [weak self] e, _ in
-            let box = Box()
+            let box = EmptyControl()
             self?.boxes[e.style.image] = box.view
             return box
         }

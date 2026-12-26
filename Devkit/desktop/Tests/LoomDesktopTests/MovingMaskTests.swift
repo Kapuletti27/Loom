@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -24,20 +23,9 @@ final class MovingMaskTests: XCTestCase {
         }
     }
 
-    private static var stage: Stage?
-    private static var time = 0.0
-
     private func shot(_ source: String, at time: Double) throws -> Data {
-        Self.stage = try Stage(source)
-        Self.time = time
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer {
-            Self.stage = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, 200, 100, 1, { _, _, _, _ in _ = MovingMaskTests.stage?.frame(at: MovingMaskTests.time) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
+        let stage = try Stage(source)
+        return try paintedData(CGSize(width: 200, height: 100)) { _ in _ = stage.frame(at: time) }
     }
 
     func testStripsCoverTheViewOnWholePixels() throws {

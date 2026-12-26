@@ -4,8 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ElasticEdgeTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class ElasticEdgeTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
     private var now = 0.0
     private var usual = false
@@ -18,7 +17,7 @@ final class ElasticEdgeTests: XCTestCase {
     override func tearDown() { Screen.endsScrollAtRest = usual }
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         now = 0
         screen.clock.uptime = { [unowned self] in self.now }
         frame(screen, after: 0)

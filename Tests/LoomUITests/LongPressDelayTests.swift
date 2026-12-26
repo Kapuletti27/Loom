@@ -33,10 +33,7 @@ final class LongPressDelayTests: LoomUITestCase {
                 .id("tile")
         }
         """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200)))
     }
 
     func testHoldUsesThePerViewDelayThenDragsOnEveryMoveAndNeverTaps() throws {

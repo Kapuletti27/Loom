@@ -25,9 +25,7 @@ final class ChildDocumentTests: LoomUITestCase {
         """)
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: trust)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try card(), trust: childTrust)
-        keepWindow(view)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     func testTheChildDocumentIsPlacedAsAnElementWithItsOwnRuntimeAndState() throws {
@@ -117,8 +115,7 @@ final class ChildDocumentTests: LoomUITestCase {
         state title = ""
         VStack(spacing: 0) { Text(title); Rect().frame(height: 120) }.fillWidth()
         """))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         let child = try XCTUnwrap(view.childView(id: "card"))
         XCTAssertEqual(child.frame.width, 300)
         XCTAssertGreaterThan(child.frame.height, 120)
@@ -135,8 +132,7 @@ final class ChildDocumentTests: LoomUITestCase {
         state title = ""
         VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
         """))
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         let child = try XCTUnwrap(view.childView(id: "card"))
         let below = try XCTUnwrap(view.element(id: "below"))
         let height = child.frame.height
@@ -160,8 +156,7 @@ final class ChildDocumentTests: LoomUITestCase {
         """))
         configure(spec)
         view.childDocuments["wallet.card"] = spec
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         CATransaction.flush()
         return view
     }

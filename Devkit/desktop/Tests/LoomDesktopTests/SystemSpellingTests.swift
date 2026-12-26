@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomSpelling
 import XCTest
@@ -244,9 +243,7 @@ final class SystemSpellingTests: XCTestCase {
     }
 
     func testADictionaryOfTheUserWinsOverTheSystem() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("speller-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try temporaryFolder()
         try "SET UTF-8\n".write(to: folder.appendingPathComponent("en_US.aff"), atomically: true, encoding: .utf8)
         try "1\nloomish\n".write(to: folder.appendingPathComponent("en_US.dic"), atomically: true, encoding: .utf8)
         let fake = Fake(), environment = ["DICPATH": folder.path, "LANG": "en_US.UTF-8", "XDG_DATA_HOME": folder.path, "XDG_DATA_DIRS": folder.path, "LOCALAPPDATA": folder.path]

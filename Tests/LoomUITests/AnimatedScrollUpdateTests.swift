@@ -76,7 +76,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
             instant.runtime.set("tick", .int(jump * 10 + moments.count - 1))
             turnMainQueue()
             XCTAssertEqual(state(animated), state(instant), "jump \(jump)")
-            XCTAssertEqual(shown(animated), shown(instant), "jump \(jump)")
+            XCTAssertEqual(visibleRows(animated), visibleRows(instant), "jump \(jump)")
         }
         let moved = try XCTUnwrap(picture(animated)), jumped = try XCTUnwrap(picture(instant))
         XCTAssertEqual(moved.count, jumped.count)
@@ -149,7 +149,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
         view.runtime.document.state.map { "\($0.name) = \(view.runtime.value(of: $0.name) ?? .null)" }
     }
 
-    private func shown(_ view: LoomView) -> [String] {
+    private func visibleRows(_ view: LoomView) -> [String] {
         var out: [String] = []
         func visit(_ element: Element) {
             let frame = view.layoutFrame(of: element)

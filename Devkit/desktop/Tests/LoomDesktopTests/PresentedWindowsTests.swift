@@ -320,13 +320,11 @@ final class PresentedWindowsTests: XCTestCase {
 
     #if LOOM_CAPTURE
     func testAPictureKeepsTheMainWindowWhileAnotherIsAskedFor() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
         Desktop.followWindows()
         let window = try window()
         window.makeKeyAndOrderFront(nil)
         for _ in 0 ..< 2 {
-            XCTAssertTrue(loom_host_capture(file.path, 300, 200, 1, { frame($0, $1, $2, $3) }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+            _ = try captureData(CGSize(width: 300, height: 200))
             XCTAssertTrue(Desktop.main.stage?.window === main)
         }
         XCTAssertEqual(main.seen, ["shown"])

@@ -12,12 +12,6 @@ private final class DenseWindow: NSWindow {
 }
 
 final class GPUIFlatSceneTests: LoomUITestCase {
-    private static let bridge: ValueTransformer? = {
-        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
-              let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
-        return type.init()
-    }()
-
     private let size = CGSize(width: 360, height: 420)
 
     override func tearDown() {
@@ -67,18 +61,10 @@ final class GPUIFlatSceneTests: LoomUITestCase {
     }
 
     private func render(_ view: LoomView, _ density: CGFloat) throws -> [UInt8] {
-        guard let bridge = Self.bridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
+        guard let gpuiBridge = gpuiBridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
         let frame = GPUIMirror().frame(root: try XCTUnwrap(view.layer), size: size, scale: density, time: 1)
         let request: [Any] = ["render", Int(size.width * density), Int(size.height * density), Double(density), frame.data]
-        return [UInt8](try XCTUnwrap(bridge.transformedValue(request) as? Data))
-    }
-
-    private func save(_ pixels: [UInt8], _ density: CGFloat, _ name: String) {
-        let width = Int(size.width * density), height = Int(size.height * density)
-        guard let folder = ProcessInfo.processInfo.environment["LOOM_GPUI_SHOTS"], let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
-                                  bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        return [UInt8](try XCTUnwrap(gpuiBridge.transformedValue(request) as? Data))
     }
 
     func testDrawnBadgesShareAnImageButOrdinaryAndLargeFillsStayNative() {
@@ -117,8 +103,8 @@ final class GPUIFlatSceneTests: LoomUITestCase {
                 XCTAssertGreaterThan(flats(view).count, 4)
                 XCTAssertTrue(flats(view).allSatisfy { $0.contents == nil && $0.gpuiDrawing != nil })
                 let direct = try render(view, density)
-                save(raster, density, "rows-\(name)-\(Int(density))x-raster")
-                save(direct, density, "rows-\(name)-\(Int(density))x-scene")
+                saveShot(size, raster, density, "rows-\(name)-\(Int(density))x-raster")
+                saveShot(size, direct, density, "rows-\(name)-\(Int(density))x-scene")
                 var worst = 0, over = 0
                 for index in raster.indices {
                     let difference = abs(Int(raster[index]) - Int(direct[index]))

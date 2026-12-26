@@ -32,8 +32,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         (window, stage, heard) = (nil, nil, [])
@@ -48,13 +47,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
         return view
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func listen(_ view: LoomView, _ answer: Bool = true) {
         view.onUnconsumedScrollWheel = { [weak self] event in

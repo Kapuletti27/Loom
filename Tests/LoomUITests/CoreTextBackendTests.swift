@@ -870,16 +870,6 @@ final class PreparedTextSharingTests: XCTestCase {
 }
 
 final class CaretOffsetTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-        mutating func pick<T>(_ values: [T]) -> T { values[Int.random(in: values.indices, using: &self)] }
-        mutating func chance(_ share: Double) -> Bool { Double.random(in: 0..<1, using: &self) < share }
-    }
-
     private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "y.", "(ok)", "12:45", "naïve", "Zoë", "—", "…", "it’s", "«да»", "L’Oréal", "x=1;", "->"]
     private static let cyrillic = ["привет", "завтра", "в", "девять", "Где", "ТУ", "Ёж", "Україна", "р.", "к,"]
     private static let marks = ["e\u{301}clair", "a\u{308}\u{323}b", "и\u{306}", "o\u{338}", "\u{301}", "x\u{20DD}", "е\u{483}"]

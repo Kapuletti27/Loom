@@ -102,8 +102,7 @@ final class LiveReloadHostDataTests: LoomUITestCase {
         context.libraries = libs
         let view = LoomView(document: try document("Old", session), context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
         view.trust = .app
-        keepWindow(view)
-        view.updateNow()
+        shown(view)
         session.rows = [.string("a"), .string("b")]
         session.publish()
         view.updateNow()
