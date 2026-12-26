@@ -78,21 +78,22 @@ extension LoomSpellingDictionary {
         while let stem = words.next(hash, &steps, word, rest, rules.suffixes.letters, rules.suffixes.groups[group].strip) {
             let members = rules.suffixes.groups[group].affixes, set = words.flags(stem)
             guard spend(members.count * max(1, prefixes.count), &left) else { continue }
-            for member in members {
-                let suffix = rules.suffixes.members[member], affix = rules.suffixes.affixes[suffix]
-                let isListed = has(set, affix.flag)
-                guard isListed || !prefixes.isEmpty, rules.suffixes.holds(suffix, atEndOf: word, rest) else { continue }
-                if prefixes.isEmpty {
-                    if search.take(SpellingReader.Reading(word: stem, suffix: suffix)) { return true }
-                    continue
-                }
-                guard affix.crosses else { continue }
-                for prefix in prefixes {
-                    let front = rules.prefixes.affixes[prefix]
-                    guard front.crosses, isListed || has(front.next, affix.flag), has(set, front.flag) || has(affix.next, front.flag) else { continue }
-                    if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix)) { return true }
-                }
-            }
+            for member in members where fits(word, rest, stem, set, -1, rules.suffixes.members[member], prefixes, &search) { return true }
+        }
+        return false
+    }
+
+    @inline(__always)
+    private func fits(_ word: [UInt16], _ rest: Range<Int>, _ stem: Int, _ set: UInt32, _ inner: Int, _ suffix: Int, _ prefixes: [Int], _ search: inout some SpellingSearch) -> Bool {
+        let first = inner < 0 ? suffix : inner, affix = rules.suffixes.affixes[first], isListed = has(set, affix.flag)
+        guard isListed || !prefixes.isEmpty, rules.suffixes.holds(first, atEndOf: word, rest) else { return false }
+        if prefixes.isEmpty { return search.take(SpellingReader.Reading(word: stem, suffix: suffix, inner: inner)) }
+        guard affix.crosses, inner < 0 || rules.suffixes.affixes[suffix].crosses else { return false }
+        for prefix in prefixes {
+            let front = rules.prefixes.affixes[prefix]
+            guard front.crosses, isListed || has(front.next, affix.flag),
+                  has(set, front.flag) || has(affix.next, front.flag) || inner >= 0 && has(rules.suffixes.affixes[suffix].next, front.flag) else { continue }
+            if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix, inner: inner)) { return true }
         }
         return false
     }
@@ -123,22 +124,7 @@ extension LoomSpellingDictionary {
             }
             guard spend(pairs.count * max(1, prefixes.count), &left) else { continue }
             let set = words.flags(stem)
-            for (inner, suffix) in pairs {
-                let affix = rules.suffixes.affixes[inner], end = rules.suffixes.affixes[suffix]
-                let isListed = has(set, affix.flag)
-                guard isListed || !prefixes.isEmpty, rules.suffixes.holds(inner, atEndOf: word, rest) else { continue }
-                if prefixes.isEmpty {
-                    if search.take(SpellingReader.Reading(word: stem, suffix: suffix, inner: inner)) { return true }
-                    continue
-                }
-                guard affix.crosses, end.crosses else { continue }
-                for prefix in prefixes {
-                    let front = rules.prefixes.affixes[prefix]
-                    guard front.crosses, isListed || has(front.next, affix.flag),
-                          has(set, front.flag) || has(affix.next, front.flag) || has(end.next, front.flag) else { continue }
-                    if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix, inner: inner)) { return true }
-                }
-            }
+            for (inner, suffix) in pairs where fits(word, rest, stem, set, inner, suffix, prefixes, &search) { return true }
         }
         return false
     }
