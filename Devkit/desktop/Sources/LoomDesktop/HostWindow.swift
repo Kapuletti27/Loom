@@ -79,7 +79,7 @@ final class HostWindow: LoomRenderWindow {
 
     func lift() -> Bool {
         let velocity = fling.velocity(at: time)
-        if stage?.endScroll(.ended) == true || screen?.lift(velocity: -velocity.y) == true {
+        if stage?.endScroll(.ended) == true || screen?.lift(velocity: CGPoint(x: -velocity.x, y: -velocity.y)) == true {
             fling.stop()
             return true
         }
