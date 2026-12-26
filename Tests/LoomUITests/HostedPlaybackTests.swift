@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class TestPlayer: LoomHostedLayer {
+final class TestPlayer: LoomHostedLayer {
     let layer = CALayer()
     let key: String
     let playbackVisibleAncestorID: String?
@@ -72,6 +72,26 @@ final class HostedPlaybackTests: XCTestCase {
         return (view, window)
     }
 
+    private func isVisible(_ key: String, in view: LoomView) -> Bool {
+        view.element(id: key).map { view.rect(of: $0).intersects(view.visibleRect) } == true
+    }
+
+    private func scrolled(_ view: LoomView) throws -> (maxStartsPerPass: Int, firstVisible: [String: CFTimeInterval]) {
+        let scroller = try XCTUnwrap(view.firstScroll())
+        var maxStartsPerPass = 0
+        var firstVisible: [String: CFTimeInterval] = [:]
+        for _ in 0 ..< 82 {
+            now += 1.0 / 120
+            let before = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
+            view.scroll(scroller, by: 2)
+            view.refreshInlinePlayback()
+            let after = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
+            maxStartsPerPass = max(maxStartsPerPass, after - before)
+            for key in (0 ..< 60).map({ "cell\($0)" }) { firstVisible[key] = isVisible(key, in: view) ? firstVisible[key] ?? now : nil }
+        }
+        return (maxStartsPerPass, firstVisible)
+    }
+
     func testHostedPlayersFollowTheVisibleRectAndStopWhenReplaced() throws {
         var made: [TestPlayer] = []
         weak var weakView: LoomView?
@@ -123,7 +143,6 @@ final class HostedPlaybackTests: XCTestCase {
         XCTAssertNil(weakView)
         XCTAssertEqual(TestPlayer.live, 0, "hosted players end with their view")
     }
-
 
     func testVisibleAncestorPlaybackUsesTheRowEdgeWithoutKeyFocusOrHysteresis() throws {
         let source = """
@@ -214,25 +233,7 @@ final class HostedPlaybackTests: XCTestCase {
     func testHostedPlayersStartWhileScrollingWithinTheStartBudget() throws {
         let (view, window) = try pacedCells(60)
         defer { window.close() }
-        let scroller = try XCTUnwrap(view.firstScroll())
-        var maxStartsPerPass = 0
-        var firstVisible: [String: CFTimeInterval] = [:]
-        for _ in 0 ..< 82 {
-            now += 1.0 / 120
-            let before = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            view.scroll(scroller, by: 2)
-            view.refreshInlinePlayback()
-            let after = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            maxStartsPerPass = max(maxStartsPerPass, after - before)
-            for i in 0 ..< 60 {
-                guard let element = view.element(id: "cell\(i)") else { continue }
-                if view.rect(of: element).intersects(view.visibleRect) {
-                    if firstVisible["cell\(i)"] == nil { firstVisible["cell\(i)"] = now }
-                } else {
-                    firstVisible["cell\(i)"] = nil
-                }
-            }
-        }
+        let (maxStartsPerPass, firstVisible) = try scrolled(view)
         let settled = firstVisible.filter { now - $0.value > LoomHostedPace.dwell + 0.05 }.map { $0.key }
         XCTAssertFalse(settled.isEmpty)
         for key in settled {
@@ -281,39 +282,18 @@ final class HostedPlaybackTests: XCTestCase {
         defer { window.close() }
         XCTAssertGreaterThan(players.count, 10)
 
-        func visible(_ key: String) -> Bool {
-            guard let element = view.element(id: key) else { return false }
-            return view.rect(of: element).intersects(view.visibleRect)
-        }
-        let shown = players.keys.filter(visible)
+        let shown = players.keys.filter { isVisible($0, in: view) }
         XCTAssertFalse(shown.isEmpty)
         for key in shown {
             XCTAssertEqual(players[key]?.playable.last, true, "\(key) is visible and starts at once without scrolling")
         }
-        for (key, player) in players where !visible(key) && !shown.contains(key) {
+        for (key, player) in players where !isVisible(key, in: view) && !shown.contains(key) {
             XCTAssertNotEqual(player.playable.last, true, "\(key) is mounted below the viewport and does not play")
         }
 
-        let scroller = try XCTUnwrap(view.firstScroll())
-        var maxStartsPerPass = 0
-        var firstVisible: [String: CFTimeInterval] = [:]
-        for _ in 0 ..< 82 {
-            now += 1.0 / 120
-            let before = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            view.scroll(scroller, by: 2)
-            view.refreshInlinePlayback()
-            let after = players.values.reduce(0) { $0 + $1.playable.filter { $0 }.count }
-            maxStartsPerPass = max(maxStartsPerPass, after - before)
-            for key in players.keys {
-                if visible(key) {
-                    if firstVisible[key] == nil { firstVisible[key] = now }
-                } else {
-                    firstVisible[key] = nil
-                }
-            }
-        }
+        let (maxStartsPerPass, firstVisible) = try scrolled(view)
         XCTAssertLessThanOrEqual(maxStartsPerPass, LoomHostedPace.startsPerPass, "native starts while scrolling stay within the per-pass budget")
-        let leftViewport = shown.filter { !visible($0) }
+        let leftViewport = shown.filter { !isVisible($0, in: view) }
         XCTAssertFalse(leftViewport.isEmpty)
         for key in leftViewport {
             XCTAssertEqual(players[key]?.playable.last, false, "\(key) left the viewport and stops")

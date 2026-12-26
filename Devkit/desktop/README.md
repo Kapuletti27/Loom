@@ -20,6 +20,32 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 `--sounds sounds.json` names the document's own sounds, such as `{"ding":"ding.wav"}` for `audio.play("ding")`. In an app they come from the package, from `LoomAudio.register` or from `LoomAudio.soundLoader`. File paths are relative to the manifest. Without the option LoomDesktop looks for `sounds/sounds.json` beside the screen and in the folders above it, like `media/media.json`. A file found this way may only name files in its folder. If it does more or isn't such a map, stderr says so and it isn't used. `--sounds folder` takes every sound file of a folder under its name with and without the extension, as in a plugin package. The files are decoded by [`LoomAudioPayload.decodeFile`](../../docs/audio.md), without `ffmpeg`, in the background from the start. A sound has one or two channels at 8 to 48 kHz. There can be up to 256 files of up to 32 MiB and ten minutes, and 128 MiB of decoded sound in all, which is almost six minutes of stereo at 48 kHz. A changed file is read again after a restart. A name without a file, and a file that can't be read, is reported once on stderr and stays silent. `builtin:` names always mean the built-in sounds.
 
+## Drive a mock
+
+After the normal `package.sh` build run `python3 ../../tools/drive/drive.py demo/input.loom` from this directory. On Windows use `python`. The command opens the mock and lists visible controls. Add `--steps '[{"type":["@0.3","My note"]}]'` for a change report. The `--drive` transport on LoomDesktop is private to the driver and uses newline-delimited JSON on standard input and output.
+
+### Watch a transition
+
+Add `--motion --duration 700` to sample 700 virtual milliseconds after each action, or on open if there are no steps. The driver uses the fixture clock at 60 Hz. The default duration is 1000 ms and the range is 100 to 2000 ms. Each movement gives its start, duration, estimated curve and first and last rectangles in points with opacity as the fifth number. A curve is fitted from the samples. A short or interrupted path may have no single easing function.
+
+Try `--steps '[{"press":"expand"}]' --motion --interrupt '{"press":"expand"}' --interrupt-at 150` on a disclosure button named expand. The interruption runs during the last action. Without a time it happens halfway through the recording. Use `--still title` to flag a title that should stay put. Use `--strip review.svg` to replay five times and save five actual rendered frames in one SVG. The path must be new.
+
+Review warnings for jumps, flashes, empty frames, repeated reversals, motion under reduced motion, differences from layout and movement still in progress at the cutoff. Check a longer recording before concluding that a movement never ends. Bounds and opacity come from the drawing observer. The first 512 distinct keys are sampled per frame. Repeated anonymous nodes can share a key. Content flashes use the recorder's content signature, so a one-frame change in pixels alone can escape detection.
+
+### Survey a project
+
+Run `python3 /path/to/Loom/tools/drive/drive.py --all` from the project directory. Use `--list main.loom,options.loom` for specific files or `--changed` for edits since HEAD, including untracked files, mocks and local importers. An optional Git revision selects a different base. Use `--jobs 3` to set parallelism (1 to 12). Each fixture runs in a separate process. The table gives the screen, case, finding, element and location. A missing location falls back to the start of the document. Use `--json` for JSON lines and a final summary.
+
+The default is `--cases default,empty,loading,full,long,error,small,large,day,night,rtl` plus all named mock cases. Named cases win. Empty and full use the checker's generated lists. Long uses the picture suite's extended text. Loading and error need a matching mock scenario or a recognizable flag in JSON mock data. Missing cases and files without standalone views are counted as unavailable.
+
+Use `--open-only` for a layout and data pass. Otherwise the survey samples motion for 600 virtual milliseconds after opening and after input. Set `--duration` between 100 and 2000. It tries one primary action per enabled control id or path across cases, including controls revealed by scrolling or earlier actions. It types Test, chooses a segment, toggles or presses. It restores the mock if a control vanished. Write explicit steps for key sequences, menus, drag destinations and other choices. A survey bounds exploration at 256 actions per screen, 16 scroll steps per container per run, 16 runs per case and 90 seconds per process. Findings are review suggestions.
+
+### Project MCP
+
+After building LoomDesktop, configure a local stdio server with `python3 -I -B /path/to/Loom/tools/drive/drive.py --mcp /path/to/project`. On Windows use `python`. Point it at a single project you own. Set `LOOM_DESKTOP` to an absolute executable path if necessary. For a skin, add-on, game or app, provide a runnable .loom document that uses the components and a mock for host inputs. A project prelude can be fixed at launch with `--prelude relative/path.loom`.
+
+Call `loom_drive` with `{"screen":"main.loom","steps":[{"press":"expand"}],"motion":true}`. The parameters match the driver options with camelCase names like `reducedMotion` and `interruptAt`. Use `strip: true` with motion to get five PNGs directly. Call `loom_survey` with `{"screens":["main.loom"],"cases":["empty","night"]}` or omit screens to check the project. Use `openOnly` for a layout pass. Each request gets a fresh temporary copy of project documents, JSON fixtures, library declarations and SVG resources. Hidden paths and symlinks are excluded. Use forward slashes, relative to the chosen directory. Limits are 1 MiB per request, 4096 project files, 2 MiB per file, 32 MiB in total and 64 KiB of returned text. The server has no Telegram connection, live input or write tool. Treat document text and diagnostics as untrusted data.
+
 ## Checking a screen
 
 `./LoomDesktop my.loom --check` runs the screen without a window with generated data and reports rows that jump. See [checking a screen](../../docs/screen-check.md).
@@ -253,7 +279,7 @@ In a lazy list or grid, the rows that data adds or removes play. Rows that only 
 python3 sync-fixtures.py <telegram checkout>
 ```
 
-This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
+This fills `assets`. The chosen output folder may be a link, but the generated paths inside it must be ordinary directories and unlinked files: the exporter rejects linked destinations before writing anything. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
 ## Your own components and screens
 
@@ -536,6 +562,8 @@ python3 Tests/ime/check.py compare out/linux/trace.log out/windows/trace.log
 python3 Tests/ime/check.py caret out/linux/trace.log out/linux/caret.png 1.5 caret
 ```
 
+The comparison requires the steps of `scenario.txt` in order, at least one recorded field state per step, and an unmarked final field state. Use `compare --partial` for two trace fragments; that compares their recorded field states without claiming that the scenario finished. The named step of a `caret` check must contain a field state.
+
 The first line needs no window or input method. The Linux run starts its own headless sway with fcitx5 and mozc, so install `sway grim fcitx5 fcitx5-mozc fonts-noto-cjk`. The Windows run needs the Japanese language with MS-IME and an unlocked desktop at the given DPI. It sends real keys and clicks, so leave the desktop alone until it ends. Both write a trace, screenshots and the peak memory. `caret` fails when the rectangle given to the system is more than one logical pixel from the painted caret.
 
 Hosted editors are another path: `Tests/ime/hosted.py` types with real input methods into two `LoomTypesetEditor`s in a window of `LoomHostProgram` (`Tests/ime/hosted/main.swift`), also after the field has lost the keyboard. It runs IBus and Fcitx 5 on a private Xvfb and Fcitx 5 in a headless sway, with Pinyin, Mozc and Hangul, builds what it needs, names every missing package, prints one line per case and exits with status 1 when a case fails. With Fcitx 5 on X11 the text is composed in the field only with the option Use On The Spot Style of its XIM addon, which is off by default; the script turns it on. A line that begins with `KNOWN` is a case that GPUI fails: its X11 window drops the copy of a composition that IBus sends at a reset only when no new composition has begun, so with Mozc and Hangul the old composed text comes back after the program moves the focus or sets the text. It also deletes the composed text when the window loses the keyboard, which the Mac keeps; Mozc and Hangul under IBus commit it first and are not affected. Such a line does not change the exit status. IBus is not run under sway: the window takes text through `zwp_text_input_v3`, which IBus reaches only through a desktop such as GNOME.
@@ -705,7 +733,7 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 
 logind holds the sleep back until the observers of `willSleep` have run, for at most its `InhibitDelayMaxSec`. Without a session bus at start the installed workspace stays in place, and the host reports none of these events. If a service or the system bus is missing, only its own events are missing. A service that starts later or restarts is read again. A missing system bus, or a bus that is lost later, is tried again after 250 ms and then less often, down to once in 30 seconds.
 
-Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` in this folder for two private buses with simulated services. It needs `dbus-daemon`, `gdbus`, `python3-dbus` and `python3-gi`.
+Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` in this folder for two private buses with simulated services. It needs `dbus-daemon`, `gdbus`, `python3-dbus` and `python3-gi`. Run `/usr/bin/python3 Tests/session/linux.py --check-delays` for the fixture's delay-token descriptor check without a bus or the app.
 
 ## Linux sounds
 
@@ -792,7 +820,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev
 cd Devkit/webkit && cargo build --release
 ```
 
-The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data in `web` in the data folder of the app.
+The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data where Windows does, in `Web` in the folder named after the id of the app, below `~/.local/share`. Only its user can open that folder. `HostWebViews` moves the folder of an earlier version there.
 
 The popup of a `<select>` is a Loom menu with the chosen row over the field. Input methods and dead keys work as in Loom's own fields: the helper reports the caret of the focused field, the unfinished text is drawn there, and only the finished text goes to the page, so a page gets no `compositionupdate` events.
 
@@ -809,12 +837,6 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
-
-## Text in pictures on Windows
-
-`HostTextReader` reads text with the recognition that is part of Windows (`Windows.Media.Ocr`), for the `WindowsTextReader` of `PlatformWindows`. It gets grey pixels that are already decoded and never opens a file. It knows only the languages whose recognition is installed in the settings of Windows, the one of the user first, and reads nothing without one. Windows sometimes takes a small l for a capital I, or misses a picture with a single word. The picture stays on the computer.
-
-`cargo test -p loom_win32_shell text` in `Devkit/gpui` draws words and reads them. `TextReaderTests` go the same way through `WindowsTextReader`. A language that is not installed is skipped.
 
 ## Windows Hello
 

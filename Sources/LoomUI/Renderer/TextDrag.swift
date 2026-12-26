@@ -34,7 +34,7 @@ final class TextDrag {
     }
 
     func isCurrent(with focused: Field?) -> Bool {
-        source === focused && source.edit == edit
+        source === focused && source.edit == edit && source.ownsInput && source.element.map(Field.secret) == false
     }
 
     func lift(at p: CGPoint) -> Bool {

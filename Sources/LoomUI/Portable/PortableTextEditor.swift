@@ -7,7 +7,6 @@ import LoomSpelling
 public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public static var copiesText: (String) -> Bool = { _ in false }
     public static var dragsText: (String) -> Void = { _ in }
-    @_spi(LoomDesktop) public static var routesTextDrag: ((LoomView, CGPoint?, String?) -> Bool?)?
     public static var pastesText: () -> String? = { nil }
     public static var speller: LoomSpellingChecker?
     static var editors = LoomWeakSet<LoomTypesetEditor>()
@@ -23,7 +22,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         didSet {
             if oldValue != nil, draggedRange == nil {
                 Self.dragsText("")
-                if let view { _ = Self.routesTextDrag?(view, nil, nil) }
+                _ = view?.surface.routeTextDrag(at: nil, text: nil)
             }
         }
     }
@@ -72,7 +71,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     override func didDetach(from view: LoomView) {
         cancelTextDrag(in: view)
-        _ = Self.routesTextDrag?(view, nil, nil)
+        _ = view.surface.routeTextDrag(at: nil, text: nil)
         followKeyWindow(false)
         isPressed = false
         (below + above + carets + [page]).forEach { $0.removeFromSuperview() }
@@ -130,18 +129,13 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         guard isPressed || event.eventKind == .primaryDown else { return false }
         if event.eventKind == .primaryDown { cancelTextDrag() }
         isPressed = event.eventKind != .primaryUp
-        guard draggedRange != nil else {
+        guard let range = draggedRange else {
             guard let pressHandler, event.eventKind == .primaryDown else { return press(event, at: point) }
             var taken = true
             pressHandler(event) { taken = press(event, at: point) }
             return taken
         }
-        if isEditable, let view, let range = draggedRange,
-           Self.routesTextDrag?(view, event.locationInWindow, isPressed ? nil : exportedText(in: range).string) != nil {
-            if isPressed { endDrag() } else { cancelTextDrag() }
-            return true
-        }
-        guard isEditable, isVisible(point) else {
+        guard isEditable, view?.surface.routeTextDrag(at: point, text: isPressed ? nil : plainString(in: range)) == nil, isVisible(point) else {
             if isPressed { endDrag() } else { cancelTextDrag() }
             return true
         }
