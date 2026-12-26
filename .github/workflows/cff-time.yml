@@ -1,4 +1,4 @@
-name: Time the pinned CFF readers on fresh hosts
+name: Compare CFF lookup allocations and operand dispatch in Release
 on:
   push:
     branches: [experiment/time-cff-ranges]
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           if [[ "$RUNNER_OS" == Linux ]]; then
             docker pull --quiet "$SWIFT_IMAGE"
-            python3 -B bench/timing.py
+            python3 -B bench/variants.py
           else
-            python -B bench/timing.py
+            python -B bench/variants.py
           fi
