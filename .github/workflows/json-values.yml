@@ -1,4 +1,4 @@
-name: Check shared JSON value parsing on Windows Server 2022
+name: Check shared JSON values on Apple Swift with an explicit Tiled vector type
 on:
   push:
     branches: [experiment/json-value-comparison]
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -69,6 +69,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Apple Swift 6.3.3 cannot infer this unrelated rotation on the unmodified base.
+          # Use identical explicit types on both runs. Restore the source before checking the diff.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Sources/LoomTiledImport/Tiled.swift')
+          s = p.read_text()
+          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
+          PY
+          git diff -- Sources/LoomTiledImport/Tiled.swift
           flags=(-j 4)
           prefix=(env)
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -89,4 +100,5 @@ jobs:
             done
             if [[ "$rev" == HEAD ]]; then grep -q 'testMemberSeparatorSkipsWhitespaceOnBothSides.*passed' suites.log; grep -q 'testValueStartChecksDepthBeforeConsumingTheOpener.*passed' suites.log; fi
           done
+          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
           git diff --exit-code HEAD -- Sources Tests
