@@ -210,6 +210,10 @@ extension Desktop {
     static var drivesFrames = false {
         didSet {
             LoomWindowFrames.current = { drivesFrames ? stepping?.frames : nil }
+            LoomWindowFrames.driving = { window in
+                let all = RenderWindows.all, host = all.count == 1 ? all.first : all.first { window != nil && $0.stage?.window === window }
+                return host?.frameScreen as? LoomWindowFrames
+            }
             LoomWindowFrames.currentChanged()
         }
     }

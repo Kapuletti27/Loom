@@ -79,10 +79,15 @@ open class SimpleLayer: LoomHostLayer {
     open var contents: Any? {
         didSet {
             if contents == nil { enlarged = nil }
-            changed()
+            bump()
+            let time = LoomHostMotion.now(), isSlow = time - pictured >= Self.shortestShared
+            pictured = time
+            if !isSlow || !isInHierarchy || LoomWindowFrames.driving(movesIn)?.brings({ [weak self] in self?.redraw() }) != true { redraw() }
             didChangeContents?()
         }
     }
+    private static let shortestShared = 0.015
+    private var pictured = -Double.infinity
     public var didChangeContents: (() -> Void)?
     public var contentsFade: LoomContentsFade? { runs?.pose.arrival }
     open var contentsGravity = LoomLayerGravity.resize { didSet { if contentsGravity != oldValue { changed() } } }

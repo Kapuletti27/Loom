@@ -107,6 +107,8 @@ final class WindowFramesStageTests: XCTestCase {
         let other = try openOthers([true])[0]
         var hidden: Set<UInt32> = [0]
         Desktop.isHidden = { hidden.contains($0) }
+        XCTAssertTrue(LoomWindowFrames.driving(window) === Desktop.main.frames)
+        XCTAssertNil(LoomWindowFrames.driving(nil))
         Screen.isWindowActive = { false }
         Desktop.front = Desktop.main
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in }
