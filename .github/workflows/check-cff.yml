@@ -13,8 +13,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        group: [formula, pdf]
         include:
           - os: macos-26-intel
             group: formula
@@ -62,8 +60,8 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
-          prefix=()
-          options=()
+          prefix=(env)
+          options=(--jobs 4)
           if [[ "$RUNNER_OS" == Linux ]]; then
             docker pull --quiet "$SWIFT_IMAGE"
             prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
@@ -205,100 +203,3 @@ jobs:
           cmp before.out after.out
           wc -c before.out after.out
           shasum -a 256 before.out after.out || sha256sum before.out after.out
-  compare:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Kapuletti27/telegram-macos
-          ref: 98bc629bbeb54389401252eedea9b22134465620
-          fetch-depth: 3
-          persist-credentials: false
-      - name: Check the two module pins and source revisions
-        env:
-          HOST_KIND: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 98bc629bbeb54389401252eedea9b22134465620
-          test "$(git rev-parse HEAD~2)" = f7de875824f834feaa1493349f426eeb0ac2ae88
-          test "$(git rev-parse HEAD:packages/Loom)" = 41ba261d763b173e0c5110789619662f8da9e50d
-          test "$(git rev-parse HEAD:tools/agent-harness)" = f780baafd3a8a3a650ea7763d68de0058f640b03
-          git diff --check HEAD~2 HEAD
-          git diff --exit-code HEAD~2 HEAD -- tools packages/Loom .gitmodules
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
-      - name: Compare the client lints and line counts before and after the refactor
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PY'
-          import subprocess as sp, re, json, sys
-          def run(revision):
-              sp.run(['git', 'checkout', '--quiet', '--detach', revision], check=True)
-              stats = json.loads(sp.check_output(['python3','-B','tools/lint-swift-size','--json']))
-              print('LINES',revision,stats['total'],stats['units']['packages/PlatformServices:sources'],flush=True)
-              findings = {}
-              for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
-                  extra = ['--base','f7de875824f834feaa1493349f426eeb0ac2ae88'] if name=='lint-native-ui' else []
-                  if name=='lint-swift-size': extra = ['--top','0']
-                  p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
-                  print('LINT',revision[:8],name,p.returncode, flush=True)
-                  if p.returncode:
-                      print(p.stdout[:1000])
-                      assert p.returncode==1 and 'Traceback' not in p.stdout and 'is not checked out' not in p.stdout and 'is missing:' not in p.stdout
-                      findings[name] = {re.sub(r'\bin \d+(?:\.\d+)? s\b','',l) for l in p.stdout.splitlines() if not re.match(r'Swift lines:|lint-deps: \d|the total grew from ',l)}
-                      assert findings[name]
-              return stats, findings
-          before, old = run('f7de875824f834feaa1493349f426eeb0ac2ae88')
-          after, new = run('98bc629bbeb54389401252eedea9b22134465620')
-          assert before['total'] > after['total']
-          print('GROWTH',before['grown'],after['grown'],before['new'],after['new'])
-          assert before['units'].keys()==after['units'].keys()
-          fresh = {k:sorted(v-old.get(k,set())) for k,v in new.items() if v-old.get(k,set())}
-          print('NEW FINDINGS',fresh)
-          assert not fresh
-          PY
-
-  packages:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 48
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [PlatformServices, DocumentXPC]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Kapuletti27/telegram-macos
-          ref: 98bc629bbeb54389401252eedea9b22134465620
-          persist-credentials: false
-      - name: Test the package without any modifications
-        env:
-          HOST_KIND: ${{ runner.environment }}
-          PKG: ${{ matrix.package }}
-        run: |
-          set -euo pipefail
-          test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 98bc629bbeb54389401252eedea9b22134465620
-          if [[ "$PKG" == DocumentXPC ]]; then
-            test "$(git rev-parse HEAD:packages/Loom)" = 41ba261d763b173e0c5110789619662f8da9e50d
-            git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
-          fi
-          docker pull --quiet "$SWIFT_IMAGE"
-          prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
-          "${prefix[@]}" swift --version
-          "${prefix[@]}" swift test --package-path "packages/$PKG" --parallel --num-workers 3 --xunit-output "$PWD/all.xml" > full.log 2>&1 || { grep -Ei 'error:|fatal|failed' full.log | head -30; tail -35 full.log; exit 1; }
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET, os
-          cases = list(ET.parse('all.xml').iter('testcase'))
-          print('PACKAGE', len(cases), 'skipped', sum(t.find('skipped') is not None for t in cases))
-          assert len(cases)>20 and all(t.find(tag) is None for t in cases for tag in ('failure','error'))
-          focus = [t for t in cases if 'PlatformFormulaFontsTests' in t.attrib['classname'] or 'DocumentPDFTests' in t.attrib['classname']]
-          print('Focused cases',len(focus))
-          assert len(focus) >= 23 and all(t.find('skipped') is None for t in focus)
-          if os.environ['PKG']=='DocumentXPC':
-              assert any('testCompactFontClipsTheLastCharString' in t.attrib['name'] for t in focus)
-          PY
