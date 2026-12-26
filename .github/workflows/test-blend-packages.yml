@@ -1,0 +1,92 @@
+name: Run unmodified Linux packages and compare blend pixels in Release
+on:
+  push:
+    branches: [experiment/test-blend-packages]
+permissions:
+  contents: read
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  PYTHONUTF8: '1'
+jobs:
+  package:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: DocumentXPC
+            sha: 3212c522966d8b6ba5255c385a3fea580fab1ae0
+          - pkg: DocumentXPC
+            sha: 2d1aa26637f196042df1c75c010472d83eae9fae
+          - pkg: PlatformServices
+            sha: 3212c522966d8b6ba5255c385a3fea580fab1ae0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Run all package tests with the pinned dependencies
+        env:
+          HOST_KIND: ${{ runner.environment }}
+          PKG: ${{ matrix.pkg }}
+          REVISION: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          if [[ "$PKG" == DocumentXPC ]]; then
+            git ls-tree HEAD packages/Loom
+            git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            python3 -B tools/lint-deps
+          fi
+          docker pull --quiet "$SWIFT_IMAGE"
+          prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          "${prefix[@]}" swift --version
+          "${prefix[@]}" swift test --package-path "packages/$PKG" --jobs 4 > full.log 2>&1 || { grep -Ei 'error:|fatal|failed' full.log | head -30 || true; tail -25 full.log; exit 1; }
+          grep -E 'testBlendModes|DocumentPDFTests.*passed|Executed [0-9]+ tests' full.log | tail -12
+          tail -10 full.log
+          git diff --exit-code -- packages/DocumentXPC/Package.swift packages/PlatformServices/Package.swift
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: blend-probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 2d1aa26637f196042df1c75c010472d83eae9fae
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices/Sources/PathRaster
+            packages/DocumentXPC/Sources/DocumentPDF
+            packages/Svg/Sources/Svg
+      - name: Compare the original and shared pixel math in one optimized process
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git -C candidate rev-parse HEAD^)" = 3212c522966d8b6ba5255c385a3fea580fab1ae0
+          test "$(git -C candidate rev-parse HEAD)" = 2d1aa26637f196042df1c75c010472d83eae9fae
+          mkdir base
+          git -C candidate archive HEAD^ packages/DocumentXPC/Sources/DocumentPDF/PDFCanvas.swift packages/Svg/Sources/Svg/SvgBlend.swift | tar -xf - -C base
+          docker pull --quiet "$SWIFT_IMAGE"
+          prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD/blend-probe" "$SWIFT_IMAGE")
+          cd blend-probe
+          python3 -B compare.py
+          "${prefix[@]}" swiftc --version
+          "${prefix[@]}" swiftc -swift-version 5 -O -whole-module-optimization -parse-as-library -module-name PathRaster -emit-module -emit-object -static ../candidate/packages/PlatformServices/Sources/PathRaster/BlendMode.swift -o PathRaster.o
+          "${prefix[@]}" swiftc -swift-version 5 -O -whole-module-optimization -I . probe.swift PathRaster.o -o compare
+          "${prefix[@]}" ./compare compare
+          "${prefix[@]}" ./compare bench > bench.log
+          tail -1 bench.log
+          python3 -B compare.py

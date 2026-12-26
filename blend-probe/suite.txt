@@ -1,0 +1,143 @@
+typealias V = SIMD4<Float>
+let pdfNames = "Normal Multiply Screen Overlay Darken Lighten ColorDodge ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity".split(separator:" ").map(String.init)
+let svgNames = "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity".split(separator:" ").map(String.init)
+let p0 = pdfNames.map {Old.PDFBlend(rawValue:$0)!}, p1 = pdfNames.map {New.PDFBlend(rawValue:$0)!}
+let s0 = svgNames.map {Old.SvgBlend(rawValue:$0)!}, s1 = svgNames.map {New.SvgBlend(rawValue:$0)!}
+func bgra(_ c:V)->V {V(c.z*c.w,c.y*c.w,c.x*c.w,c.w)}
+func equal(_ a:V,_ b:V)->Bool {a.x.bitPattern == b.x.bitPattern && a.y.bitPattern == b.y.bitPattern && a.z.bitPattern == b.z.bitPattern && a.w.bitPattern == b.w.bitPattern}
+var seed:UInt64=0x8765A2EF7CA99115
+func rnd()->Float {
+    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+    return Float(seed >> 40) / 16777215
+}
+func randomColor()->V {V(rnd(),rnd(),rnd(),rnd())}
+func check() {
+    for name in pdfNames + svgNames + ["ColorDodge", "COLOR-DODGE", "dodge", "hue ", "softlight", "", "not-a-mode", "color-burn________", "Normal", "Ö"] {
+        for str in [name, name.uppercased(), name.lowercased()] {
+            let bytes = Array(str.utf8)[...]
+            precondition(Old.SvgBlend(bytes)?.rawValue == New.SvgBlend(bytes)?.rawValue)
+            precondition(Old.PDFBlend(rawValue:str)?.rawValue == New.PDFBlend(rawValue:str)?.rawValue)
+        }
+    }
+    var n=0, bad=0
+    var counts=[String:Int]()
+    func mismatch(_ name:String,_ j:Int, _ a:V,_ b:V, _ x:Any,_ y:Any) {
+        let key = name+"."+pdfNames[j]
+        if counts[key] == nil {print("mismatch",key,n,a,b,x,y)}
+        counts[key,default:0]+=1
+        bad+=1
+    }
+    func test(_ a:V,_ b:V) {
+        n+=1
+        let t=bgra(a), u=bgra(b)
+        var rgba=[UInt8](repeating:0,count:4)
+        for k in 0..<4 {rgba[k]=UInt8(min(255,max(0,((k==3 ? b.w : b[k]*b.w)*255).rounded())))}
+        let bg=[rgba[2],rgba[1],rgba[0],rgba[3]]
+        if Old.PDFBlend.light(b).bitPattern != New.PDFBlend.light(b).bitPattern {mismatch("light",15,a,b,Old.PDFBlend.light(b),New.PDFBlend.light(b))}
+        for j in 0..<16 {
+            let p=p0[j].mix(b,a), q=p1[j].mix(b,a)
+            if !equal(p,q) {mismatch("pdfFloat",j,a,b,p,q)}
+            let x=s0[j].mixed(t,over:u), y=s1[j].mixed(t,over:u)
+            if !equal(x,y) {mismatch("svgFloat",j,a,b,x,y)}
+            let v=Old.pdfBytes(p0[j],a,a.w,rgba), w=New.pdfBytes(p1[j],a,a.w,rgba)
+            if v != w {mismatch("pdfBytes",j,a,b,v,w)}
+            let l=Old.svgBytes(s0[j],t,bg), r=New.svgBytes(s1[j],t,bg)
+            if l != r {mismatch("svgBytes",j,a,b,l,r)}
+        }
+    }
+    let edges:[Float] = [0, 1/255, Float(0.25).nextDown, 0.25, Float(0.25).nextUp, Float(0.5).nextDown, 0.5, Float(0.5).nextUp, 254/255, Float(1).nextDown, 1]
+    let alphas:[Float]=[0,1/255,0.25,0.5,0.75,254/255,1]
+    for x in edges {for y in edges {for a in alphas {for b in alphas {
+        test(V(x,x,x,a),V(y,y,y,b))
+        test(V(x,1-x,y,a),V(y,1-y,x,b))
+        test(V(1,0,x,a),V(0,y,1,b))
+        test(V(x,0,1,a),V(1,y,0,b))
+    }}}}
+    print("edges",n)
+    for i in 0..<256 {for j in 0..<256 {
+        let x=Float(i)/255, y=Float(j)/255
+        test(V(x,y,1-x,1),V(y,x,1-y,1))
+        test(V(1-y,x,y,x),V(1-x,y,x,y))
+    }}
+    print("plus byte pairs",n)
+    for _ in 0..<65536 {test(randomColor(),randomColor())}
+    for x:Float in [-0.25,-0.0,1.05,1.25] {for y:Float in [0,0.25,0.5,1] {
+        test(V(y,x,1,1),V(x,y,0,1))
+        test(V(x,0,y,0.5),V(y,1,x,0.25))
+    }}
+    print("inputs",n,"modes",p0.count,"perAPI",n*p0.count,"light",n,"bad",bad,counts)
+    precondition(bad==0)
+}
+@inline(never) func f0(_ cases:[Int],_ data:[(V,V)],_ n:Int) -> SIMD4<UInt32> {
+    var out=SIMD4<UInt32>.zero
+    for _ in 0..<n {for j in cases {for pair in data {
+        let val=p0[j].mix(pair.0,pair.1)
+        out &+= SIMD4(val.x.bitPattern,val.y.bitPattern,val.z.bitPattern,val.w.bitPattern)
+    }}}
+    return out
+}
+@inline(never) func f1(_ cases:[Int],_ data:[(V,V)],_ n:Int) -> SIMD4<UInt32> {
+    var out=SIMD4<UInt32>.zero
+    for _ in 0..<n {for j in cases {for pair in data {
+        let val=p1[j].mix(pair.0,pair.1)
+        out &+= SIMD4(val.x.bitPattern,val.y.bitPattern,val.z.bitPattern,val.w.bitPattern)
+    }}}
+    return out
+}
+@inline(never) func f2(_ cases:[Int],_ data:[(V,V)],_ n:Int) -> SIMD4<UInt32> {
+    var out=SIMD4<UInt32>.zero
+    for _ in 0..<n {for j in cases {for pair in data {
+        let val=s0[j].mixed(pair.1,over:pair.0)
+        out &+= SIMD4(val.x.bitPattern,val.y.bitPattern,val.z.bitPattern,val.w.bitPattern)
+    }}}
+    return out
+}
+@inline(never) func f3(_ cases:[Int],_ data:[(V,V)],_ n:Int) -> SIMD4<UInt32> {
+    var out=SIMD4<UInt32>.zero
+    for _ in 0..<n {for j in cases {for pair in data {
+        let val=s1[j].mixed(pair.1,over:pair.0)
+        out &+= SIMD4(val.x.bitPattern,val.y.bitPattern,val.z.bitPattern,val.w.bitPattern)
+    }}}
+    return out
+}
+typealias Fn = ([Int],[(V,V)],Int)->SIMD4<UInt32>
+func bench(){
+    let data=(0..<1536).map { _ in (randomColor(),randomColor()) }
+    let svg=data.map{(bgra($0.0),bgra($0.1))}
+    var check=SIMD4<UInt32>.zero
+    let groups:[(String,[Int])] = [("all",Array(0..<16)),("separate",Array(1..<12)),("nonsep",Array(12..<16))]
+    for (label,cases) in groups {
+        for (api,t,a,b) in [("pdf", data, f0 as Fn, f1 as Fn), ("svg",svg,f2,f3)] {
+            var reps = 1
+            func run(_ f:Fn)->(Double,SIMD4<UInt32>) {
+                let start=ContinuousClock.now
+                let value=f(cases,t,reps)
+                let d=(ContinuousClock.now-start).components
+                let dt=Double(d.seconds)*1e9+Double(d.attoseconds)/1e9
+                return (dt,value)
+            }
+            while reps<1024 {
+                let (dt,c)=run(a)
+                check &+= c
+                if dt > 6000000 {break}
+                reps *= 2
+            }
+            for i in -2..<40 {
+                let rev=(i+4)%4==1 || (i+4)%4==2
+                for k in 0..<(label=="all" ? 2 : 1) {
+                    let same = label=="all" && (k==0)==(!i.isMultiple(of:2))
+                    let other=same ? a:b
+                    let left=run(rev ? other:a)
+                    let right=run(rev ? a:other)
+                    precondition(left.1==right.1)
+                    check &+= left.1
+                    let n=Double(reps*t.count*cases.count)
+                    if i>=0 {print("pair",api+"."+label+(same ? ".AA":".AB"),i,(rev ? right.0:left.0)/n,(rev ? left.0:right.0)/n)}
+                }
+            }
+        }
+    }
+    print("checksum",check)
+}
+if CommandLine.arguments[1]=="compare" {check()} else {bench()}
+
