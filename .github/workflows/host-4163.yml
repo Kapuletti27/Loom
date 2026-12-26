@@ -1,4 +1,4 @@
-name: Windows x64 rebuild after a Loom edit
+name: Windows x64 rebuild after a Loom edit with unmodified TelegramHost
 on:
   push:
     branches: [experiment/windows-loom-rebuild-4163]
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: a8bcfbe8b409a5e1597b25e3379fe8b8d9dd025a
+          ref: c82f0d17e2391e6e42bac3d7cf1328579cf36911
           persist-credentials: false
           sparse-checkout: |
             experiments/4163
@@ -85,7 +85,7 @@ jobs:
           git init -q D:/t
           Set-Location D:/t
           git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-          git fetch -q --depth 1 origin 63182acc299a069bc3df1a292d750bdba71a26d0
+          git fetch -q --depth 1 origin 814f749428b206e370756f23bbe8df62986d4e2d
           git checkout -q --detach FETCH_HEAD
           git submodule update --init --depth 1 --jobs 4 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
@@ -93,7 +93,7 @@ jobs:
           git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
           git submodule status
           git -C submodules/telegram-ios rev-parse HEAD
-          if ((git -C packages/Loom rev-parse HEAD) -ne '41ba261d763b173e0c5110789619662f8da9e50d') { throw 'Unexpected Loom revision' }
+          if ((git -C packages/Loom rev-parse HEAD) -ne '57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167') { throw 'Unexpected Loom revision' }
       - name: Verify toolchain and stage the public engine
         working-directory: D:/t
         run: |
@@ -135,28 +135,40 @@ jobs:
           python -B core-xprojects/calls/calls_windows.py core-xprojects/calls/build --arch x64 --jobs 4 > D:/calls.log 2>&1
           if ($LASTEXITCODE) { Get-Content D:/calls.log -Tail 65; throw 'Call engine build failed' }
           Get-Content D:/calls.log -Tail 16
-      - name: Build the complete Debug application with Release helpers
+      - name: Build the full app without experimental tracing
         working-directory: D:/t
         run: |
-          $path = 'D:/t/packages/TelegramHost/build.py'
-          $source = [IO.File]::ReadAllText($path)
-          $needle = '["--product", "Telegram"]'
-          if ([regex]::Matches($source,[regex]::Escape($needle)).Count -ne 1) { throw 'Host command changed' }
-          $instrumented = '["--product", "Telegram", "--experimental-task-backtraces", "--experimental-trace-events-file", "D:/trace.json"]'
-          [IO.File]::WriteAllText($path, $source.Replace($needle,$instrumented), [Text.UTF8Encoding]::new($false))
-          git diff -- packages/TelegramHost/build.py
-          python -B packages/TelegramHost/build.py --engine D:/e --jobs 4 > D:/app.log 2>&1
-          if ($LASTEXITCODE) {
-            Select-String -Path D:/app.log -Pattern 'error:|error [A-Z]+[0-9]+|[Ff]ailed|[Pp]anic' | Select-Object -First 28
-            Get-Content D:/app.log -Tail 65
-            throw 'Full build failed'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $attempt = 0
+          foreach ($jobs in 4,2) {
+            $attempt += 1
+            $logPath = "D:/full-$jobs.log"
+            Write-Host "Building the unmodified application with $jobs jobs"
+            Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory,FreeVirtualMemory,TotalVisibleMemorySize,TotalVirtualMemorySize
+            python -B packages/TelegramHost/build.py --engine D:/e --jobs $jobs > $logPath 2>&1
+            $status = $LASTEXITCODE
+            Get-Content -LiteralPath $logPath -Tail 21
+            if (-not $status) {
+              $app = (Get-Content -LiteralPath $logPath -Tail 1).Trim()
+              if (-not (Test-Path -LiteralPath $app -PathType Leaf) -or (Split-Path $app -Leaf) -ne 'Telegram.exe') { throw 'No app binary' }
+              "LOOM_JOBS=$jobs" >> $env:GITHUB_ENV
+              break
+            }
+            Select-String -LiteralPath $logPath -Pattern '(?i)error:|error [A-Z]+[0-9]+|fatal |panic|322122|failed to|access denied' | Select-Object -First 18
+            $diagnostics = Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue
+            foreach ($ev in $diagnostics) {
+              if ($ev.Message -match '(?i)swift.*\.exe') { $ev.Message.Split([char]10) | Select-Object -First 7 }
+            }
+            if ($attempt -gt 1 -or -not (Select-String -Quiet -LiteralPath $logPath -Pattern '3221226505|3221225477|out of memory|paging file is too small')) { throw 'Full build failed' }
           }
-          Get-Content D:/app.log -Tail 14
-          if (-not (Test-Path D:/trace.json)) { throw 'No Swift Build trace' }
-          Get-Item D:/trace.json | Format-List Length
+          git diff --exit-code -- packages/TelegramHost/build.py
+          if ($LASTEXITCODE) { throw 'Driver was modified' }
           Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
-      - name: Warm runs with private changes, public changes, no edits and reverts
-        run: python -B experiments/4163/measure.py D:/t D:/e D:/logs
+      - name: Check warm changes and reversions using observed build outputs
+        run: |
+          python -B experiments/4163/measure_files.py D:/t D:/e D:/logs $env:LOOM_JOBS
+          if ($LASTEXITCODE) { throw 'Output measurement failed' }
       - name: Preserve observed compiler and linker actions in the job log
         if: always()
         run: |
@@ -169,8 +181,8 @@ jobs:
             }
             if (Test-Path D:/logs/results.jsonl) { Get-Content D:/logs/results.jsonl }
           }
-          if (Test-Path D:/app.log) {
-            Select-String -Path D:/app.log -Pattern 'Compiling |Emitting module|Linking |VoiceBlob\.swift' | Select-Object -First 12 -ExpandProperty Line
+          if (Test-Path D:/full-4.log) {
+            Select-String -Path D:/full-4.log -Pattern 'Compiling |Emitting module|Linking |VoiceBlob\.swift' | Select-Object -First 12 -ExpandProperty Line
           }
       - name: Show selected failure diagnostics
         if: failure()
