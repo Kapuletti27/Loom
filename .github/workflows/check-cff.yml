@@ -17,40 +17,34 @@ jobs:
       fail-fast: false
       matrix:
         package: [PlatformServices]
+        revision: [f7de875824f834feaa1493349f426eeb0ac2ae88, c9c37d4892c7148da7e9da51fe64d8b2e8aa86d7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: c9c37d4892c7148da7e9da51fe64d8b2e8aa86d7
+          ref: ${{ matrix.revision }}
           persist-credentials: false
-      - name: Run all PlatformServices tests, then repeat the settings and audio cases
+      - name: Run the unmodified package with one test process at a time
         env:
           HOST_KIND: ${{ runner.environment }}
           PKG: ${{ matrix.package }}
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = c9c37d4892c7148da7e9da51fe64d8b2e8aa86d7
-          if [[ "$PKG" == DocumentXPC ]]; then
-            test "$(git rev-parse HEAD:packages/Loom)" = 41ba261d763b173e0c5110789619662f8da9e50d
-            git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
-          fi
+          test "$(git rev-parse HEAD)" = ${{ matrix.revision }}
           docker pull --quiet "$SWIFT_IMAGE"
           prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           "${prefix[@]}" swift --version
-          "${prefix[@]}" swift test --package-path "packages/$PKG" --parallel --num-workers 2 --xunit-output "$PWD/all.xml" > full.log 2>&1 || { grep -Ei 'error:|fatal|failed' full.log | head -30; tail -35 full.log; exit 1; }
+          "${prefix[@]}" swift build --package-path "packages/$PKG" --build-tests > build.log 2>&1 || { tail -25 build.log; exit 1; }
           for n in 1 2 3; do
-            "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --filter "testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead|testASeekThatCannotStartTheDeviceAgainIsTold" > "repeat-$n.log" 2>&1 || { tail -25 "repeat-$n.log"; exit 1; }
-            grep -E "testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed|testASeekThatCannotStartTheDeviceAgainIsTold.*passed" "repeat-$n.log"
+            "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --filter 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead|testASeekThatCannotStartTheDeviceAgainIsTold' > "repeat-$n.log" 2>&1 || tail -22 "repeat-$n.log"
+            grep -E 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*(passed|failed)|testASeekThatCannotStartTheDeviceAgainIsTold.*(passed|failed)' "repeat-$n.log"
           done
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET, os
-          cases = list(ET.parse('all.xml').iter('testcase'))
-          print('PACKAGE', len(cases), 'skipped', sum(t.find('skipped') is not None for t in cases))
-          assert len(cases)>20 and all(t.find(tag) is None for t in cases for tag in ('failure','error'))
-          focus = [t for t in cases if 'PlatformFormulaFontsTests' in t.attrib['classname'] or 'DocumentPDFTests' in t.attrib['classname']]
-          print('Focused cases',len(focus))
-          assert len(focus) >= 23 and all(t.find('skipped') is None for t in focus)
-          if os.environ['PKG']=='DocumentXPC':
-              assert any('testCompactFontClipsTheLastCharString' in t.attrib['name'] for t in focus)
-          PY
+          "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --no-parallel > full.log 2>&1 || { grep -E 'error:|failed|Executed [0-9]+ tests,' full.log | tail -18; tail -12 full.log; exit 1; }
+          grep -E "Test Suite .*passed|Executed [0-9]+ tests,|testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed|testASeekThatCannotStartTheDeviceAgainIsTold.*passed" full.log | tail -16
+          grep -q 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed' full.log
+          grep -q 'testASeekThatCannotStartTheDeviceAgainIsTold.*passed' full.log
+          for n in 1 2 3; do
+            grep -q 'testAnIncompleteSettingsFileIsRepairedBeforeTheFirstRead.*passed' "repeat-$n.log"
+            grep -q 'testASeekThatCannotStartTheDeviceAgainIsTold.*passed' "repeat-$n.log"
+          done
