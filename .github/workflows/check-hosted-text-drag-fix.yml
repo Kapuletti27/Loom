@@ -15,8 +15,8 @@ env:
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
   BASE: 42d749f28b558207edcc4614c83af290be764733
-  CANDIDATE: ae1532a22bab63444afe1d47e07b6b3dd31a409b
-  PREVIOUS: ecceba45b7e47e06138a3f1b8015f0aff924a1e7
+  CANDIDATE: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
+  PREVIOUS: ae1532a22bab63444afe1d47e07b6b3dd31a409b
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: ae1532a22bab63444afe1d47e07b6b3dd31a409b
+          ref: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
           persist-credentials: false
           fetch-depth: 3
       - name: Verify exact product candidate (no workflow changes)
@@ -44,7 +44,7 @@ jobs:
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$PREVIOUS"
-          test "$(git rev-parse HEAD^2)" = "$BASE"
+          test "$(git rev-parse HEAD^1^2)" = "$BASE"
           git merge-base --is-ancestor "$BASE" HEAD
           test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 8
           test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
@@ -87,8 +87,28 @@ jobs:
           else
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
+          editor=Sources/LoomUI/Portable/PortableTextEditor.swift
+          test "$(git diff --name-only "$PREVIOUS" HEAD | sort)" = "$(printf '%s\n' Devkit/desktop/Tests/LoomDesktopTests/HostedPrimarySelectionTests.swift "$editor" | sort)"
+          git restore --source="$PREVIOUS" --worktree -- "$editor"
+          trap 'git restore --worktree -- "$editor"' EXIT
+          test "$(git hash-object "$editor")" = "$(git rev-parse "$PREVIOUS:$editor")"
+          case_name=testRestoringEditabilityDoesNotResumeAnEditorDrag
+          before="$RUNNER_TEMP/before-readonly.log"
+          set +e
+          "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]HostedPrimarySelectionTests/$case_name" > "$before" 2>&1
+          rc=$?
+          set -e
+          git restore --worktree -- "$editor"
+          trap - EXIT
+          git diff --exit-code -- Sources Devkit
+          tail -30 "$before" | sed 's/::/ : : /g'
+          test "$rc" -eq 1
+          grep -E "HostedPrimarySelectionTests[.]swift:400:.*$case_name.*XCTAssertNil failed" "$before"
+          grep -Eq 'Executed 1 tests?, with [1-9][0-9]* failures? \(0 unexpected\)' "$before"
+          echo 'Confirmed the stale drag on the previous editor, now testing the fixed source'
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/selection.log"
-          grep -Eq 'Executed 40 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
+          grep -F "$case_name" "$RUNNER_TEMP/selection.log" | grep -F 'passed'
+          grep -Eq 'Executed 41 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
       - name: Check the wider desktop stage and hosted routing suite
         run: |
           set -euo pipefail
