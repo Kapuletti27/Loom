@@ -328,8 +328,13 @@ fn restage(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        NEXT.set(Some(Shown { scene, steps: None, ..shown }));
-        window.refresh();
+        let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        if steps.is_some() {
+            cx.notify(shown.view);
+        } else {
+            window.refresh();
+        }
+        NEXT.set(Some(Shown { scene, steps, ..shown }));
     }
 }
 

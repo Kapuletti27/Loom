@@ -124,6 +124,13 @@ class HostedEditorTestCase: DesktopStageTextTestCase {
 }
 #endif
 
+extension DesktopStage {
+    func draw(in size: CGSize, at time: Double = 0) {
+        arrange(in: size, scale: 1, time: time)
+        screen.frame(size, scale: 1, time: time)
+    }
+}
+
 final class TestRenderWindow: LoomRenderWindow {
     let id: UInt32
     var isOccluded = false

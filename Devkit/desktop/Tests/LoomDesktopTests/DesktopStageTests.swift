@@ -112,8 +112,7 @@ final class DesktopStageTests: XCTestCase {
         let (stage, view, _) = try slotted("state ticks = 0\non run { after(1) { ticks += 1 } every(1) { ticks += 1 } }\nText(str(ticks))")
         let root = try XCTUnwrap(view.superview), size = CGSize(width: 100, height: 100)
         func draw(_ time: Double) {
-            stage.arrange(in: size, scale: 1, time: time)
-            stage.screen.frame(size, scale: 1, time: time)
+            stage.draw(in: size, at: time)
         }
         draw(0)
         XCTAssertTrue(view.runtime.handle("run", []))
@@ -131,8 +130,7 @@ final class DesktopStageTests: XCTestCase {
 
     private func drawFrames(of stage: DesktopStage) {
         for _ in 0 ..< 3 {
-            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: 0)
-            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: 0)
+            stage.draw(in: CGSize(width: 100, height: 100))
         }
     }
 
@@ -166,8 +164,7 @@ final class DesktopStageTests: XCTestCase {
         defer { LoomHostMotion.now = clock }
         func draw(at time: Double) {
             LoomHostMotion.now = { start + time }
-            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: time)
-            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: time)
+            stage.draw(in: CGSize(width: 100, height: 100), at: time)
         }
         draw(at: 0)
         XCTAssertEqual(slot.view.shownFrame.minY, 40)
@@ -671,8 +668,7 @@ final class DesktopStageTests: XCTestCase {
         defer { sheet.picture.map(loom_image_close) }
         func show(_ composed: String, isSecret: Bool = false) {
             sheet.text = PaneText(caret: CGRect(x: 5, y: 10, width: 1, height: 16), fontSize: 14, ink: Ink(0, 0, 0, 1), paper: Ink(1, 1, 1, 1), isSecret: isSecret, composed: composed)
-            stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
-            stage.screen.frame(CGSize(width: 200, height: 100), scale: 1, time: 0)
+            stage.draw(in: CGSize(width: 200, height: 100))
         }
         func texts() -> [String] { (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap { $0.fields?["text"]?.asString }.filter { !$0.isEmpty } }
         show("")
@@ -4788,8 +4784,7 @@ final class DesktopStageTests: XCTestCase {
         let listScreen = try XCTUnwrap(list.surface as? Screen)
         let start = max(listScreen.clock.now, stage.screen.clock.now) + 1
         for clock in [listScreen.clock, stage.screen.clock] { clock.uptime = { 0 } }
-        stage.arrange(in: size, scale: 1, time: start)
-        stage.screen.frame(size, scale: 1, time: start)
+        stage.draw(in: size, at: start)
         let stale = LoomView(document: try LoomCompiler.compile("""
         state got = []
         Rect().fill("#00ff00").frame(width: 40, height: 30).flightTarget("send", hold: 0.2).onFlight { got = got + [landing] }.id("stale")
@@ -4805,8 +4800,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(notifications.value, 1)
         XCTAssertTrue(LoomFlights.isPending("send", in: window))
         XCTAssertTrue(input.isLifted(source))
-        stage.arrange(in: size, scale: 1, time: start + 0.05)
-        stage.screen.frame(size, scale: 1, time: start + 0.05)
+        stage.draw(in: size, at: start + 0.05)
         XCTAssertEqual(stale.runtime.value(of: "got"), .list([]))
         XCTAssertTrue(LoomFlights.isPending("send", in: window))
         let policy = LoomRowMotionPolicy(document: try LoomCompiler.compile("""
@@ -4827,8 +4821,7 @@ final class DesktopStageTests: XCTestCase {
         let hosted2 = try XCTUnwrap(row2.children.compactMap(list.nativeView).first)
         XCTAssertNotNil(listScreen.painter.rowMoves.pose(of: row2, at: listScreen.clock.now))
         XCTAssertTrue(hosted2.isSliding && hosted2.isFading)
-        stage.arrange(in: size, scale: 1, time: start + 0.1)
-        stage.screen.frame(size, scale: 1, time: start + 0.1)
+        stage.draw(in: size, at: start + 0.1)
         XCTAssertTrue(LoomFlights.isLanding("send", in: window))
         XCTAssertEqual(notifications.value, 2)
         XCTAssertTrue(list.isLifted(row2))
@@ -4848,8 +4841,7 @@ final class DesktopStageTests: XCTestCase {
         motion.end(LoomRowMotionPlan(slides: true), view: list, rows: rows)
         XCTAssertNil(listScreen.painter.rowMoves.pose(of: row2, at: listScreen.clock.now))
         XCTAssertNotNil(listScreen.painter.rowMoves.pose(of: try XCTUnwrap(list.element(id: "row-1")), at: listScreen.clock.now))
-        stage.arrange(in: size, scale: 1, time: start + 0.35)
-        stage.screen.frame(size, scale: 1, time: start + 0.35)
+        stage.draw(in: size, at: start + 0.35)
         XCTAssertFalse(LoomFlights.isActive("send", in: window))
         XCTAssertFalse(input.isLifted(source))
         XCTAssertEqual(notifications.value, 3)
@@ -4866,13 +4858,11 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(stage.screen.showsGuarded)
         XCTAssertNotNil(FlightPicture.taken(of: photo, in: screen))
         holder.preventsCapture = true
-        stage.arrange(in: size, scale: 1, time: 0)
-        stage.screen.frame(size, scale: 1, time: 0)
+        stage.draw(in: size)
         XCTAssertTrue(stage.screen.showsGuarded)
         XCTAssertNil(FlightPicture.taken(of: photo, in: screen))
         holder.isHidden = true
-        stage.arrange(in: size, scale: 1, time: 0)
-        stage.screen.frame(size, scale: 1, time: 0)
+        stage.draw(in: size)
         XCTAssertFalse(stage.screen.showsGuarded)
     }
 
@@ -5057,8 +5047,7 @@ final class DesktopStageTests: XCTestCase {
         let scroll = try XCTUnwrap(view.firstScroll()), middle = CGPoint(x: size.width / 2, y: size.height / 2), edge = CGPoint(x: size.width - 4, y: size.height - 4)
         func arrange(after interval: Double = 0) {
             time += interval
-            stage.arrange(in: size, scale: 1, time: time)
-            stage.screen.frame(size, scale: 1, time: time)
+            stage.draw(in: size, at: time)
         }
         let stops: [(name: String, stop: () -> Void)] = [
             ("trackpad", { self.stage.screen.scroll(middle, dx: 0, dy: -30, precise: true) }),
@@ -6990,8 +6979,7 @@ final class DesktopStageTests: XCTestCase {
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
         for _ in 0 ..< 3 {
-            stage.arrange(in: size, scale: 1, time: 0)
-            stage.screen.frame(size, scale: 1, time: 0)
+            stage.draw(in: size)
         }
         return Walk(window: window, stage: stage, views: views)
     }
@@ -7056,8 +7044,7 @@ final class DesktopStageTests: XCTestCase {
         ])
         walk.views["ghost"]?.isHidden = true
         for _ in 0 ..< 3 {
-            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
-            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.draw(in: CGSize(width: 600, height: 400))
         }
         try begin(walk, at: "a")
         var seen: [String] = []
@@ -7076,14 +7063,12 @@ final class DesktopStageTests: XCTestCase {
         try begin(walk, at: "field")
         try press("tab")
         for _ in 0 ..< 4 {
-            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
-            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.draw(in: CGSize(width: 600, height: 400))
         }
         XCTAssertEqual(holder(walk), "next")
         try press("tab", 1)
         for _ in 0 ..< 4 {
-            walk.stage.arrange(in: CGSize(width: 600, height: 400), scale: 1, time: 0)
-            walk.stage.screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
+            walk.stage.draw(in: CGSize(width: 600, height: 400))
         }
         XCTAssertEqual(holder(walk), "field")
     }

@@ -1403,7 +1403,7 @@ public final class DesktopStage: LoomWindowSystem {
         let next = Value.list(views)
         if shown != next {
             shown = next
-            screen.show(["views": next])
+            screen.updates["views"] = next
         }
         resumeHandOver()
         if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }

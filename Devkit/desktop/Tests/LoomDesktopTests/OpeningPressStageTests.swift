@@ -287,6 +287,17 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testAViewThatComesOrFadesIsDrawnInOneFrame() throws {
+        try open()
+        let host = TestRenderWindow(), caret = LoomHostView(frame: CGRect(x: 40, y: 10, width: 2, height: 16))
+        for change in [{ self.view.addSubview(caret) }, { caret.alphaValue = 0 }, { caret.removeFromSuperview() }] {
+            change()
+            host.redraws = 0
+            host.perform { draw() }
+            XCTAssertEqual(host.redraws, LoomHostMotion.isRunning(in: window) ? 1 : 0)
+        }
+    }
+
     func testAReleaseBesideTheMenuKeepsItOpenAndEndsThePressedLook() throws {
         try open("ZStack(alignment: .topLeading) { Rect().frame(width: 60, height: 40).pressScale(0.9).tapOnPress().onTap { emit(\"open\") }.id(\"opener\") }.fillWidth().fillHeight()")
         let host = TestRenderWindow(), shown = RenderWindows.current
