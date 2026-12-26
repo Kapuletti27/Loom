@@ -15,13 +15,13 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 9ed73475acea047b89eeb0a6470208f4383c78f0
-          fetch-depth: 4
+          ref: d8f1b07e2719ec567ea5bf20b14437dc8d967eaf
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify source and patch
         shell: bash
@@ -30,11 +30,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~3)" = "fa2fbbfa4f9050aa49932b25e22dfdbc7136723d"
-          test "$(git rev-parse HEAD)" = "9ed73475acea047b89eeb0a6470208f4383c78f0"
-          git diff --check HEAD~3 HEAD
-          git diff --shortstat HEAD~3 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~3 HEAD
+          test "$(git rev-parse HEAD~4)" = "fa2fbbfa4f9050aa49932b25e22dfdbc7136723d"
+          test "$(git rev-parse HEAD)" = "d8f1b07e2719ec567ea5bf20b14437dc8d967eaf"
+          git diff --check HEAD~4 HEAD
+          git diff --shortstat HEAD~4 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~4 HEAD
       - if: runner.os == 'Windows'
         uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
@@ -110,10 +110,10 @@ jobs:
             prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           fi
           "${prefix[@]}" swift --version
-          for rev in HEAD~3 HEAD; do
+          for rev in HEAD~4 HEAD; do
             echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
             git restore --source="$rev" --worktree -- Sources/LoomCore/PathData.swift Sources/LoomCompiler/SVG.swift
-            "${prefix[@]}" swift test "${flags[@]}" > suites.log 2>&1 || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
+            "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
             grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testCloseReopensAtTheStart.*passed|testCloseAndPointLimit.*passed' suites.log | tail -52
             for suite in PathDataTests PathMorphTests NumericTextTests ColorsSVGShadersTests SVGAttributesTests SVGContextPaintTests SVGEntityTests SVGFilterTests SVGGradientRulesTests SVGInlineCommentPriorityTests SVGInlineDeclarationBoundaryTests SVGMarkerPathTests SVGMarkerTests SVGMaskTests SVGNamespaceScopeTests SVGNestedClipTests SVGPaintFallbackTests SVGPatternTests SVGShapeRulesTests SVGStyleSheetTests SVGSwitchTests SVGTests SVGWarningTests; do
               grep -q "$suite.*passed" suites.log
