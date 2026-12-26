@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 57d4ff25c666263a5ab528e8eb098fedf0a3438e
-          fetch-depth: 2
+          ref: 32e944342dd432ff960f07d88bba5ed63dfe369b
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify source and patch
         shell: bash
@@ -30,11 +30,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD^)" = "71923ea2ce0de0c1a097c105420e74e06c882815"
-          test "$(git rev-parse HEAD)" = "57d4ff25c666263a5ab528e8eb098fedf0a3438e"
-          git diff --check HEAD^ HEAD
-          git diff --shortstat HEAD^ HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD^ HEAD
+          test "$(git rev-parse HEAD~2)" = "71923ea2ce0de0c1a097c105420e74e06c882815"
+          test "$(git rev-parse HEAD)" = "32e944342dd432ff960f07d88bba5ed63dfe369b"
+          git diff --check HEAD~2 HEAD
+          git diff --shortstat HEAD~2 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~2 HEAD
       - if: runner.os == 'Windows'
         uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
@@ -47,6 +47,9 @@ jobs:
           set -euo pipefail
           cat >> Package.swift <<'SWIFT'
 
+          #if os(macOS)
+          package.platforms = [.macOS(.v13)]
+          #endif
           let checkedTargets: Set<String> = [
               "LoomUI", "LoomCore", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomNavigation",
               "LoomGeometry", "LoomLayoutPlans", "LoomPlans", "loom-plans", "LoomSpelling",
@@ -76,7 +79,7 @@ jobs:
             prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           fi
           "${prefix[@]}" swift --version
-          for rev in HEAD^ HEAD; do
+          for rev in HEAD~2 HEAD; do
             echo "Testing $(git rev-parse "$rev")"
             git restore --source="$rev" --worktree -- Sources/LoomAssetCore/JSONParser.swift Sources/LoomCore/JSONReader.swift Sources/LoomGLTF/GLTFJSONReader.swift Sources/LoomWireBytes/JSONScanner.swift Tests/LoomGameTests/JSONScannerTests.swift
             "${prefix[@]}" swift test "${flags[@]}" --filter 'JSONReaderRandomTests|JSONScannerTests|GLTFReadingTests|AssetValueTests' > suites.log 2>&1 || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28; tail -30 suites.log; exit 1; }
@@ -84,6 +87,6 @@ jobs:
             for suite in JSONReaderRandomTests JSONScannerTests GLTFReadingTests AssetValueTests; do
               grep -q "$suite.*passed" suites.log
             done
-            if [[ "$rev" == HEAD ]]; then grep -q 'testValueStartChecksDepthBeforeConsumingTheOpener.*passed' suites.log; fi
+            if [[ "$rev" == HEAD ]]; then grep -q 'testMemberSeparatorSkipsWhitespaceOnBothSides.*passed' suites.log; grep -q 'testValueStartChecksDepthBeforeConsumingTheOpener.*passed' suites.log; fi
           done
           git diff --exit-code HEAD -- Sources Tests
