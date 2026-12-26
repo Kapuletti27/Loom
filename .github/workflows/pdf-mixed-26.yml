@@ -1,0 +1,83 @@
+name: Check the portable PDF writer with mixed scripts
+on:
+  push:
+    branches: [experiment/pdf-mixed-26]
+permissions:
+  contents: read
+env:
+  SOURCE: 64ca34ee387effc788474ad9361ec0bac239b405
+  LOOM_PORTABLE: '1'
+  PYTHONUTF8: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  pdf:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/pdf-mixed-26
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: ${{ env.SOURCE }}
+          path: client
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/BoundedInflate
+      - name: Verify source and prepare the diagnostic test
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git -C client rev-parse HEAD)" = "$SOURCE"
+          dest=client/packages/PlatformServices/Tests/PlatformServicesTests/PortablePDFMixedTests.swift
+          test ! -e "$dest"
+          cp experiments/pdf-mixed-26/PortablePDFMixedTests.swift "$dest"
+          git -C client diff --exit-code
+          python experiments/pdf-mixed-26/fonts.py
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Exercise the real writer and its original regression tests
+        run: |
+          set -euo pipefail
+          prefix=(env)
+          opts=(--jobs 4)
+          root="$PWD/fonts"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" env)
+          else
+            export MSYS2_ARG_CONV_EXCL="/STACK:"
+            root="$(cygpath -m "$root")"
+            opts+=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608)
+          fi
+          fonts=("PDF_MIXED_FONT=$root/NotoSans.ttf")
+          for script in Arabic Hebrew Thai Devanagari; do
+            fonts+=("PDF_MIXED_${script^^}_FONT=$root/NotoSans$script.ttf")
+          done
+          "${prefix[@]}" swift --version
+          if ! "${prefix[@]}" "${fonts[@]}" swift test --package-path client/packages/PlatformServices "${opts[@]}" --filter 'PortablePDF(Mixed)?Tests' > result.log 2>&1; then
+            grep -Ei 'error:|fatal|failed|control Telegram|GlyphsChecked' result.log | head -22 || true
+            tail -22 result.log
+            exit 1
+          fi
+          grep -E 'control Telegram|GlyphsChecked|testMixedScripts|Executed [0-9]+ tests|testTextThatNeedsShaping' result.log
+          grep -Eq 'testMixedScripts.*passed' result.log
+          grep -Eq 'testTextThatNeedsShapingGivesNoPDF.*passed' result.log
+          test "$(grep -c 'fallbackGlyphsChecked=true nil=true lookups=0' result.log)" -eq 4
+          git -C client diff --exit-code
