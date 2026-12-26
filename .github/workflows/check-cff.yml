@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
           fetch-depth: 2
           persist-credentials: false
           sparse-checkout: |
@@ -40,14 +40,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
-          test "$(git rev-parse HEAD~1)" = 18b977b815c086b74a8353c9ef46964a30982cd5
+          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
+          test "$(git rev-parse HEAD~1)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFF.swift)" = d04cc2fe1c0d99202b2fd33bf738ff77d62cb402
           test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 5
-          test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift)" = 06fe61d4ebb7fa84b3e8410b9d7d4871280f63e8
+          test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFCompactFont.swift)" = 287935e93ed995931bd040cba5a3452f7743993e
           test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFNames.swift)" = 4858a7c26be13280e6efe20c7350197d305dcc6c
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFFCharset.swift)" = c1dd7719b363caa3e40e49705f8c06d3029d3774
-          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift)" = d34046d0adbcbc9be2a10499dba9d63b880ce312
-          test "$(git rev-parse HEAD:packages/PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift)" = 2f92ea5439708be9670e9286859f2cb77d301973
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/CFFCharset.swift)" = 25ecefefd97444c5c76d35c8cc08f3257fc15510
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PlatformServices/OpenTypeFormulaFont.swift)" = 0d220959a6fc478db46112d6b57e66be9e2c96c5
+          test "$(git rev-parse HEAD:packages/PlatformServices/Tests/PlatformServicesTests/PlatformFormulaFontsTests.swift)" = 698bd4784ad79e36a167f2291085197b3603a11a
           git diff --check HEAD~1 HEAD
           git diff --stat HEAD~1 HEAD
           git diff --shortstat HEAD~1 HEAD -- '*.swift'
@@ -83,10 +84,10 @@ jobs:
             src="$tdir/PDFFontTests.swift"
           fi
           for rev in before after; do
-            sha=18b977b815c086b74a8353c9ef46964a30982cd5
-            if [[ "$rev" == after ]]; then sha=948d955f66f60d0c8a614aa53eabb3cb769dc54d; fi
+            sha=789896ed081ed4c65d171419c8b52121cfbc6d64
+            if [[ "$rev" == after ]]; then sha=32d3435ea647ceb25618875b6b4ad322525d48cc; fi
             git checkout --quiet --detach "$sha"
-            git restore --worktree --source=948d955f66f60d0c8a614aa53eabb3cb769dc54d -- "$src"
+            git restore --worktree --source=32d3435ea647ceb25618875b6b4ad322525d48cc -- "$src"
             echo "REVISION $rev $(git rev-parse HEAD)"
             if [[ "$GROUP" == formula ]]; then
               if [[ "$RUNNER_OS" == macOS ]]; then
@@ -218,7 +219,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
           fetch-depth: 2
           persist-credentials: false
       - name: Check the two module pins and source revisions
@@ -227,8 +228,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
-          test "$(git rev-parse HEAD~1)" = 18b977b815c086b74a8353c9ef46964a30982cd5
+          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
+          test "$(git rev-parse HEAD~1)" = 789896ed081ed4c65d171419c8b52121cfbc6d64
           git ls-tree HEAD packages/Loom
           git ls-tree HEAD tools/agent-harness
           git diff --check HEAD~1 HEAD
@@ -246,7 +247,7 @@ jobs:
               print('LINES',revision,stats['total'],stats['units']['packages/PlatformServices:sources'],flush=True)
               findings = {}
               for name in ['lint-deps','lint-platform','lint-platform-gates','lint-swift-size','lint-libraries','lint-skin-coverage','lint-skin-branches','lint-native-ui','lint-screen-registrations']:
-                  extra = ['--base','18b977b815c086b74a8353c9ef46964a30982cd5'] if name=='lint-native-ui' else []
+                  extra = ['--base','789896ed081ed4c65d171419c8b52121cfbc6d64'] if name=='lint-native-ui' else []
                   if name=='lint-swift-size': extra = ['--top','0']
                   p = sp.run(['python3','-B','tools/'+name,'--ci',*extra], text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
                   print('LINT',revision[:8],name,p.returncode, flush=True)
@@ -256,8 +257,8 @@ jobs:
                       findings[name] = {re.sub(r'\bin \d+(?:\.\d+)? s\b','',l) for l in p.stdout.splitlines() if not re.match(r'Swift lines:|lint-deps: \d|the total grew from ',l)}
                       assert findings[name]
               return stats, findings
-          before, old = run('18b977b815c086b74a8353c9ef46964a30982cd5')
-          after, new = run('948d955f66f60d0c8a614aa53eabb3cb769dc54d')
+          before, old = run('789896ed081ed4c65d171419c8b52121cfbc6d64')
+          after, new = run('32d3435ea647ceb25618875b6b4ad322525d48cc')
           assert before['total'] > after['total']
           print('GROWTH',before['grown'],after['grown'],before['new'],after['new'])
           assert before['units'].keys()==after['units'].keys()
@@ -278,7 +279,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          ref: 32d3435ea647ceb25618875b6b4ad322525d48cc
           persist-credentials: false
       - name: Test the package without any modifications
         env:
@@ -287,7 +288,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$HOST_KIND" = github-hosted
-          test "$(git rev-parse HEAD)" = 948d955f66f60d0c8a614aa53eabb3cb769dc54d
+          test "$(git rev-parse HEAD)" = 32d3435ea647ceb25618875b6b4ad322525d48cc
           if [[ "$PKG" == DocumentXPC ]]; then
             git ls-tree HEAD packages/Loom
             git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
