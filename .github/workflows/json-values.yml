@@ -1,0 +1,89 @@
+name: Check shared JSON value parsing
+on:
+  push:
+    branches: [experiment/json-value-comparison]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  portable:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 57d4ff25c666263a5ab528e8eb098fedf0a3438e
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and patch
+        shell: bash
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD^)" = "71923ea2ce0de0c1a097c105420e74e06c882815"
+          test "$(git rev-parse HEAD)" = "57d4ff25c666263a5ab528e8eb098fedf0a3438e"
+          git diff --check HEAD^ HEAD
+          git diff --shortstat HEAD^ HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD^ HEAD
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Select the four test suites and their real dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> Package.swift <<'SWIFT'
+
+          let checkedTargets: Set<String> = [
+              "LoomUI", "LoomCore", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomNavigation",
+              "LoomGeometry", "LoomLayoutPlans", "LoomPlans", "loom-plans", "LoomSpelling",
+              "LoomGlassHosting", "LoomAtomic", "LoomCompiler", "LoomTiledImport", "LoomAsepriteImport",
+              "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib",
+              "LoomAssetCore", "LoomAssetWire", "LoomGLTF", "LoomModelPayload", "Loom3D", "Loom3DPhysics",
+              "LoomDeformables", "LoomWorkers", "Loom2DAtomics"
+          ]
+          package.products = [.library(name: "LoomUI", targets: ["LoomUI"])]
+          package.targets.removeAll { !checkedTargets.contains($0.name) }
+          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore"], sources: ["JSONReaderRandomTests.swift"]))
+          package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetWire"], sources: ["AssetValueTests.swift"]))
+          package.targets.append(.testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D", "LoomSIMD", "LoomUI", "LoomWireBytes"], sources: ["GLTFReadingTests.swift"]))
+          package.targets.append(.testTarget(name: "LoomGameTests", dependencies: ["LoomWireBytes"], sources: ["JSONScannerTests.swift"]))
+          SWIFT
+      - name: Compare the affected suites on the same host
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-j 4)
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          fi
+          "${prefix[@]}" swift --version
+          for rev in HEAD^ HEAD; do
+            echo "Testing $(git rev-parse "$rev")"
+            git restore --source="$rev" --worktree -- Sources/LoomAssetCore/JSONParser.swift Sources/LoomCore/JSONReader.swift Sources/LoomGLTF/GLTFJSONReader.swift Sources/LoomWireBytes/JSONScanner.swift Tests/LoomGameTests/JSONScannerTests.swift
+            "${prefix[@]}" swift test "${flags[@]}" --filter 'JSONReaderRandomTests|JSONScannerTests|GLTFReadingTests|AssetValueTests' > suites.log 2>&1 || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28; tail -30 suites.log; exit 1; }
+            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testTheDeepestTextFitsASmallStack.*passed|testValueStartChecksDepth.*passed' suites.log | tail -18
+            for suite in JSONReaderRandomTests JSONScannerTests GLTFReadingTests AssetValueTests; do
+              grep -q "$suite.*passed" suites.log
+            done
+            if [[ "$rev" == HEAD ]]; then grep -q 'testValueStartChecksDepthBeforeConsumingTheOpener.*passed' suites.log; fi
+          done
+          git diff --exit-code HEAD -- Sources Tests
