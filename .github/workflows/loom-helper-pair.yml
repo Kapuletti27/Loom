@@ -1,0 +1,102 @@
+name: Measure both Loom helpers in their shared Release build directory
+on:
+  push:
+    branches: [experiment/windows-helper-pair-4163]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  GIT_CONFIG_COUNT: '4'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: 'true'
+  GIT_CONFIG_KEY_3: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_3: 'git@github.com:'
+jobs:
+  measure:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 285
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Record the hosted machine
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          if ($env:KIND -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Need hosted x64' }
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors,NumberOfCores
+          Get-CimInstance Win32_ComputerSystem | Format-List TotalPhysicalMemory
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+          if ((Test-Path 'D:/b') -or (Test-Path 'D:/h') -or (Test-Path 'D:/logs')) { throw 'Need a clean worker' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 57e24dad9c5187dd12f8aafbc29db71844e22491
+          persist-credentials: false
+          sparse-checkout: |
+            experiments/4163
+      - name: Exercise the measurement driver on controlled inputs
+        run: python -B -m unittest discover -s experiments/4163 -v
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Verify and check out both revisions with the same Loom
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = '814f749428b206e370756f23bbe8df62986d4e2d'
+          $candidate = 'bb70614e4df1ba80a7cb2ff070b1dba0fe0d4f54'
+          $loom = '57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167'
+          git init -q D:/h
+          git -C D:/h remote add origin https://github.com/Kapuletti27/telegram-macos.git
+          git -C D:/h fetch -q --depth 3 origin $candidate
+          git -C D:/h checkout -q --detach FETCH_HEAD
+          if ((git -C D:/h rev-parse HEAD~2) -ne $base) { throw 'Unexpected base' }
+          git -C D:/h diff --check $base HEAD
+          git -C D:/h diff --stat $base HEAD
+          git -C D:/h diff --exit-code $base HEAD -- packages/TelegramHost core-xprojects .gitmodules packages/Loom tools/package-app
+          git init -q D:/b
+          git -C D:/b remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+          git -C D:/b fetch -q --depth 1 origin $base
+          git -C D:/b checkout -q --detach FETCH_HEAD
+          foreach ($dir in 'D:/b','D:/h') {
+            if ((git -C $dir rev-parse HEAD:packages/Loom) -ne $loom) { throw 'Unexpected submodule' }
+            git -C $dir submodule update --init --depth 1 -- packages/Loom
+            if ((git -C "$dir/packages/Loom" rev-parse HEAD) -ne $loom) { throw 'Wrong engine' }
+          }
+          swift --version
+          where.exe swiftc
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
+      - name: Time both services, including a real change to the compiler dependency
+        run: |
+          python -B experiments/4163/pair_bench.py D:/b D:/h D:/logs
+          if ($LASTEXITCODE) { throw 'Pair comparison failed' }
+      - name: Preserve summaries and check source restoration
+        if: always()
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (Test-Path 'D:/logs') {
+            Get-ChildItem D:/logs -File -Recurse -Filter '*.jsonl' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 20 }
+            Get-ChildItem D:/logs -File -Recurse -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+              $_.Name
+              Select-String -LiteralPath $_.FullName -Pattern 'error:|failed:|Linking Loom|VoiceBlob.swift' | Select-Object -Last 12 -ExpandProperty Line
+              Get-Content -LiteralPath $_.FullName -Tail 12
+            }
+          }
+          foreach ($dir in 'D:/b','D:/h') {
+            if (Test-Path "$dir/packages/Loom/.git") {
+              git -C "$dir/packages/Loom" diff --exit-code --stat
+              git -C $dir diff --exit-code --stat -- packages/LoomCompilerXPC
+            }
+          }
+          Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
