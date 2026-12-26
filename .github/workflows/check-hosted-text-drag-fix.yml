@@ -14,9 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 6ac2f2825363011c6a183dd6557f8735b41b0b74
-  CANDIDATE: ea52335d3962e1bb86818d2128e53af80ad2f672
-  PREVIOUS: 498ea9067c6428bcf1e32d97f6ada6655831ae5a
+  BASE: f601f7a2b55d1f70631eb25748cff08b4818212d
+  CANDIDATE: e4132b6ea650592b85ffec1bc1f166113fc7c4e6
+  PREVIOUS: ea52335d3962e1bb86818d2128e53af80ad2f672
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: ea52335d3962e1bb86818d2128e53af80ad2f672
+          ref: e4132b6ea650592b85ffec1bc1f166113fc7c4e6
           persist-credentials: false
           fetch-depth: 2
       - name: Verify exact product candidate (no workflow changes)
