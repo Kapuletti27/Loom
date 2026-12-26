@@ -394,6 +394,14 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         }
     }
 
+    func testRestoringEditabilityDoesNotResumeAnEditorDrag() throws {
+        try checkFieldCaretCleared {
+            editor.isEditable = false
+            XCTAssertNil(editor.draggedRange)
+            editor.isEditable = true
+        }
+    }
+
     func testSecuringAFieldAbandonsItsDrag() throws {
         try checkEditorCaretCleared {
             page.runtime.set("locked", .bool(true))

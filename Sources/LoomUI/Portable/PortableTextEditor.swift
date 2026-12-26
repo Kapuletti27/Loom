@@ -18,6 +18,10 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     public var pasteHandler: ((_ native: () -> Void) -> Void)?
     public var onProcessEditing: ((NSRange) -> Void)?
 
+    public override var isEditable: Bool {
+        didSet { if oldValue && !isEditable { cancelTextDrag() } }
+    }
+
     override var draggedRange: NSRange? {
         didSet {
             if oldValue != nil, draggedRange == nil {
