@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        revision: [789896ed081ed4c65d171419c8b52121cfbc6d64, ${{ matrix.revision }}]
+        revision: [789896ed081ed4c65d171419c8b52121cfbc6d64, 6e6a3168b1929fecb0d7a6acc5f9120ddb9e6ecc]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
