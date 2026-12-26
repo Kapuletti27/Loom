@@ -9,8 +9,7 @@ final class SearchFieldTests: ScreenTestCase {
     private let text = CGPoint(x: 100, y: 15), button = CGPoint(x: 282, y: 15)
 
     private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
-        screen.down(down, button: 0, clicks: 1, modifiers: 0)
-        screen.up(up ?? down, button: 0, clicks: 1, modifiers: 0)
+        screen.click(down, to: up ?? down)
         screen.frame(size, scale: 1, time: 0)
     }
 

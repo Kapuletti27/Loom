@@ -1319,10 +1319,7 @@ final class FlightTests: XCTestCase {
         let embedded = scene.window.embedded
         scene.window.embedded = { $0 == "starter" ? starter : embedded?($0) }
         var launched: Bool?
-        starter.emitted = { _, _ in
-            launched = scene["input"].launchFlight("send")
-            return true
-        }
+        starter.hear { _, _ in launched = scene["input"].launchFlight("send") }
         scene.frame(0.1)
         starter.runtime.set("go", .int(1))
         scene.frame(0.2)

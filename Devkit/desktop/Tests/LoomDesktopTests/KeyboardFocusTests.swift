@@ -148,8 +148,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         """)
         _ = press(screen, "tab")
         XCTAssertNotNil(screen.focused)
-        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 25))
         XCTAssertNil(screen.focused)
         _ = press(screen, "tab", "tab")
         XCTAssertEqual(focusedID(screen), "gone")
@@ -339,10 +338,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             return true
         }
         screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         var time = 0.0
         func press(_ keys: String...) -> [String] {
             events = []

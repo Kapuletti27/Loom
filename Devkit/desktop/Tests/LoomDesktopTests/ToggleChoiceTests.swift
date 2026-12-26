@@ -12,10 +12,7 @@ final class ToggleChoiceTests: XCTestCase {
         let source = "state on = false\nstate busy = false\n\(toggle).accessibilityLabel(\"Sound\")"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         events = []
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

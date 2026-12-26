@@ -169,8 +169,7 @@ final class ClickTests: ScreenTestCase {
     func testARightClickAboveNativesDoesNotOpenTheMenuOfTheFieldUnderIt() throws {
         for (cover, opens) in [(button, true), (button + ".aboveNatives()", false)] {
             let screen = try covering("SearchField(\"Find\")", cover)
-            screen.down(point, button: 1, clicks: 1, modifiers: 0)
-            screen.up(point, button: 1, clicks: 1, modifiers: 0)
+            screen.click(point, button: 1)
             XCTAssertEqual(screen.painter.menu != nil, opens, cover)
             XCTAssertEqual(screen.painter.field != nil, opens, cover)
         }

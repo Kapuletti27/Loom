@@ -85,3 +85,11 @@ class HeldMotionTestCase: XCTestCase {
     }
 }
 #endif
+
+extension XCTestCase {
+    func awaitMain(after seconds: Double? = nil) {
+        let turned = expectation(description: "main queue")
+        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { turned.fulfill() } } else { DispatchQueue.main.async { turned.fulfill() } }
+        wait(for: [turned], timeout: 10)
+    }
+}

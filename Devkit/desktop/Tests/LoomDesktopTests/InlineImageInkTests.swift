@@ -64,8 +64,7 @@ final class InlineImageInkTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: Spoilers.duration)
         XCTAssertEqual(opacity, [0.5, 1])
         let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-        screen.down(middle, button: 0, clicks: 2, modifiers: 0)
-        screen.up(middle, button: 0, clicks: 2, modifiers: 0)
+        screen.click(middle, clicks: 2)
         XCTAssertEqual(screen.selectedText, "⭐")
     }
 

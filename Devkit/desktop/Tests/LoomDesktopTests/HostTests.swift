@@ -8,11 +8,6 @@ final class HostTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     private let point = CGPoint(x: 50, y: 50)
 
-    private func click(_ screen: Screen) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
-    }
-
     func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
         let screen = try make("""
         ViewThatFits {
@@ -21,10 +16,7 @@ final class HostTests: ScreenTestCase {
         }
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in
-            events.append(name)
-            return true
-        }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(events, ["narrow"])
         let wide = CGSize(width: 600, height: 100)
@@ -38,10 +30,7 @@ final class HostTests: ScreenTestCase {
     private func geometryWidths(_ screen: Screen, _ frames: () -> Void) -> [Int] {
         screen.clock.uptime = { 0 }
         var widths: [Int] = []
-        screen.emitted = { _, args in
-            if let width = args.first?.asInt { widths.append(width) }
-            return true
-        }
+        screen.hear { _, args in if let width = args.first?.asInt { widths.append(width) } }
         frames()
         return widths
     }
@@ -100,16 +89,11 @@ final class HostTests: ScreenTestCase {
             .onMenu { emit("menu") }
         """)
         var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(name + (args.first.map { " " + $0.text } ?? ""))
-            return true
-        }
+        screen.hear { name, args in events.append(name + (args.first.map { " " + $0.text } ?? "")) }
         screen.frame(size, scale: 1, time: 0)
-        click(screen)
-        screen.down(point, button: 0, clicks: 1, modifiers: 2)
-        screen.up(point, button: 0, clicks: 1, modifiers: 2)
-        screen.down(point, button: 1, clicks: 1, modifiers: 2)
-        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        screen.click(point)
+        screen.click(point, modifiers: 2)
+        screen.click(point, button: 1, modifiers: 2)
         #if os(macOS)
         XCTAssertEqual(events, ["tap false", "menu", "menu"])
         #else
@@ -256,7 +240,7 @@ final class HostTests: ScreenTestCase {
         var value = ""
         screen.emitted = { value = $0 + " " + ($1.first?.text ?? ""); return true }
         screen.frame(size, scale: 1, time: 0)
-        click(screen)
+        screen.click(point)
         XCTAssertEqual(value, "now true")
     }
 
@@ -306,9 +290,9 @@ final class HostTests: ScreenTestCase {
         let window = try make("Media(\"screen:child\").fillWidth().fillHeight()"), child = try make("Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }")
         var events: [String] = []
         window.embedded = { $0 == "screen:child" ? child : nil }
-        child.emitted = { name, _ in events.append(name); return true }
+        child.hear { name, _ in events.append(name) }
         window.frame(size, scale: 1, time: 0)
-        click(window)
+        window.click(point)
         XCTAssertEqual(events, ["tap"])
     }
 
@@ -322,7 +306,7 @@ final class HostTests: ScreenTestCase {
         """)
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(screen.background, Ink(rgb: 0xff0000))
-        click(screen)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(screen.ink("card"), Ink(rgb: 0x000000))
         screen.repaint(dark: true)
@@ -344,7 +328,7 @@ final class HostTests: ScreenTestCase {
         VStack { TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) } }
         """)
         var edits: [[String]] = []
-        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.hear { _, args in edits.append(args.map(\.text)) }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeSetComposingText("に", cursor: 1, session: session))
         XCTAssertTrue(edits.isEmpty)
@@ -360,7 +344,7 @@ final class HostTests: ScreenTestCase {
         TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "" }
         """)
         var edits: [String] = []
-        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        screen.hear { _, args in edits.append(args.first?.text ?? "") }
         _ = try focus(screen)
         screen.type("a")
         screen.type("a")
@@ -375,7 +359,7 @@ final class HostTests: ScreenTestCase {
         TextField("Message", text: $draft).id("input").onTap { emit("send", draft); draft = "" }.onRemove { draft = "bob" }
         """)
         var sent: [String] = []
-        screen.emitted = { _, args in sent.append(args.first?.text ?? ""); return true }
+        screen.hear { _, args in sent.append(args.first?.text ?? "") }
         let session = try focus(screen)
         screen.type("hi")
         screen.key("enter", modifiers: 0)
@@ -396,7 +380,7 @@ final class HostTests: ScreenTestCase {
             VStack { \(field).id("input").onRemove { if id == nil { emit("remove") } } }
             """)
             var count = 0
-            screen.emitted = { _, _ in count += 1; return true }
+            screen.hear { _, _ in count += 1 }
             let session = try focus(screen)
             screen.key("home", modifiers: 0)
             screen.key("backspace", modifiers: 0)
@@ -416,7 +400,7 @@ final class HostTests: ScreenTestCase {
         TextField("Code", text: $code).id("input").onChange { code = upper(newValue) }.onTap { emit("code", code) }
         """)
         var codes: [String] = []
-        screen.emitted = { _, args in codes.append(args.first?.text ?? ""); return true }
+        screen.hear { _, args in codes.append(args.first?.text ?? "") }
         _ = try focus(screen)
         screen.key("home", modifiers: 0)
         screen.key("right", modifiers: 0)
@@ -433,7 +417,7 @@ final class HostTests: ScreenTestCase {
         TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "x" }
         """)
         var edits: [String] = []
-        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        screen.hear { _, args in edits.append(args.first?.text ?? "") }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeBatch(begin: true, session: session))
         XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
@@ -548,7 +532,7 @@ final class HostTests: ScreenTestCase {
         VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) } }
         """)
         var edits: [[String]] = []
-        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.hear { _, args in edits.append(args.map(\.text)) }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
         screen.frame(size, scale: 1, time: 1)
@@ -562,7 +546,7 @@ final class HostTests: ScreenTestCase {
         VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", newValue.code) } }
         """)
         var edits: [String] = []
-        screen.emitted = { _, args in edits.append(args.map(\.text).joined()); return true }
+        screen.hear { _, args in edits.append(args.map(\.text).joined()) }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeCommitText("a", cursor: 1, session: session))
         XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
@@ -579,7 +563,7 @@ final class HostTests: ScreenTestCase {
         VStack { CodeField(count: 4, code: $code).id("input").onTap { emit("submit", code) } }
         """)
         var submissions: [String] = []
-        screen.emitted = { _, args in submissions.append(args.map(\.text).joined()); return true }
+        screen.hear { _, args in submissions.append(args.map(\.text).joined()) }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeCommitText("12", cursor: 1, session: session))
         screen.frame(size, scale: 1, time: 1)
@@ -626,7 +610,7 @@ final class HostTests: ScreenTestCase {
         }
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeSetSelection(start: 0, end: 1, session: session))
         for text in ["", "abc", "123", "12345", "12⑩3"] { screen.type(text) }
@@ -702,7 +686,7 @@ final class HostTests: ScreenTestCase {
         }
         """)
         var edits: [[String]] = [], submissions: [String] = []
-        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.hear { _, args in edits.append(args.map(\.text)) }
         screen.submitted = { _, value in submissions.append(value) }
         let session = try focus(screen)
         screen.edit(4, session: UInt32(session), range: nil, text: "12 34", selected: nil)
@@ -717,13 +701,12 @@ final class HostTests: ScreenTestCase {
             .onChange { emit("changed", newValue) }
         """)
         var changes: [Double] = []
-        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.hear { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)) }
         screen.frame(size, scale: 1, time: 0)
         screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 60, y: 50), held: true)
         screen.up(CGPoint(x: 180, y: 50), button: 0, clicks: 1, modifiers: 0)
-        screen.down(point, button: 0, clicks: 2, modifiers: 0)
-        screen.up(point, button: 0, clicks: 2, modifiers: 0)
+        screen.click(point, clicks: 2)
         XCTAssertEqual(changes, [0, 25, 100, 35])
     }
 
@@ -733,10 +716,9 @@ final class HostTests: ScreenTestCase {
             .onChange { emit("changed", newValue) }
         """)
         var changes: [Double] = []
-        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.hear { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)) }
         screen.frame(size, scale: 1, time: 0)
-        screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 20, y: 50), to: CGPoint(x: 100, y: 50))
         XCTAssertEqual(changes, [0, 50])
     }
 
@@ -752,11 +734,10 @@ final class HostTests: ScreenTestCase {
         }
         """)
         var changes: [Double] = []
-        screen.emitted = { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)); return true }
+        screen.hear { _, args in changes.append(contentsOf: args.compactMap(\.asDouble)) }
         screen.frame(size, scale: 1, time: 0)
         let center = CGPoint(x: 100, y: 50)
-        screen.down(center, button: 0, clicks: 1, modifiers: 0)
-        screen.up(center, button: 0, clicks: 1, modifiers: 0)
+        screen.click(center)
         XCTAssertEqual(changes, [50, 50])
         screen.down(CGPoint(x: 180, y: 50), button: 0, clicks: 1, modifiers: 0)
         screen.show(["shown": .bool(false)])
@@ -772,7 +753,7 @@ final class HostTests: ScreenTestCase {
             .onChange { emit("changed", volume, newValue) }
         """)
         var edits: [[String]] = []
-        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.hear { _, args in edits.append(args.map(\.text)) }
         screen.frame(size, scale: 1, time: 0)
         let end = CGPoint(x: 150, y: 50)
         let start = CGPoint(x: 8, y: 50)
@@ -791,12 +772,11 @@ final class HostTests: ScreenTestCase {
             .onChange { emit("changed", newValue) }
         """)
         var changes: [String] = []
-        screen.emitted = { _, args in changes.append(contentsOf: args.map(\.text)); return true }
+        screen.hear { _, args in changes.append(contentsOf: args.map(\.text)) }
         screen.frame(size, scale: 1, time: 0)
         let start = CGPoint(x: 8, y: 50), end = CGPoint(x: 150, y: 50)
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.down(start, button: 1, clicks: 1, modifiers: 0)
-        screen.up(start, button: 1, clicks: 1, modifiers: 0)
+        screen.click(start, button: 1)
         screen.move(end, held: true)
         screen.up(end, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(changes, ["0.16", "3"])
@@ -811,13 +791,12 @@ final class HostTests: ScreenTestCase {
                 .onChange { emit("changed", newValue) }
             """)
             var changes: [String] = []
-            child.emitted = { _, args in changes.append(contentsOf: args.map(\.text)); return true }
+            child.hear { _, args in changes.append(contentsOf: args.map(\.text)) }
             window.embedded = { $0 == "screen:child" ? child : nil }
             window.frame(size, scale: 1, time: 0)
             let end = CGPoint(x: 150, y: 70)
             window.down(CGPoint(x: 8, y: 70), button: 0, clicks: 1, modifiers: 0)
-            window.down(second, button: 1, clicks: 1, modifiers: 0)
-            window.up(second, button: 1, clicks: 1, modifiers: 0)
+            window.click(second, button: 1)
             window.move(end, held: true)
             window.up(end, button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(changes, ["0.16", "3"])
@@ -831,10 +810,7 @@ final class HostTests: ScreenTestCase {
             .frame(width: 30, height: 100).onChange { emit("volume", newValue) }
         """)
         var changes: [Int] = []
-        screen.emitted = { _, args in
-            if let value = args.first?.asInt { changes.append(value) }
-            return true
-        }
+        screen.hear { _, args in if let value = args.first?.asInt { changes.append(value) } }
         screen.frame(CGSize(width: 30, height: 100), scale: 1, time: 0)
         let bottom = CGPoint(x: 15, y: 81), top = CGPoint(x: 15, y: 19)
         screen.down(bottom, button: 0, clicks: 1, modifiers: 0)
@@ -854,14 +830,10 @@ final class HostTests: ScreenTestCase {
                 .frame(width: 30, height: \(height)).onChange { emit("volume", newValue) }
             """)
             var changes: [Int] = []
-            screen.emitted = { _, args in
-                if let value = args.first?.asInt { changes.append(value) }
-                return true
-            }
+            screen.hear { _, args in if let value = args.first?.asInt { changes.append(value) } }
             screen.frame(CGSize(width: 30, height: height), scale: 1, time: 0)
             let point = CGPoint(x: 15, y: CGFloat(height) / 4)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
             XCTAssertEqual(changes, [3])
         }
     }
@@ -873,10 +845,7 @@ final class HostTests: ScreenTestCase {
             .onChange { emit("changed", volume, newValue) }
         """)
         var edits: [[String]] = []
-        screen.emitted = { _, args in
-            edits.append(args.map(\.text))
-            return true
-        }
+        screen.hear { _, args in edits.append(args.map(\.text)) }
         screen.frame(size, scale: 1, time: 0)
         let middle = CGPoint(x: 100, y: 50), end = CGPoint(x: 192, y: 50)
         screen.down(middle, button: 0, clicks: 1, modifiers: 0)
@@ -895,8 +864,8 @@ final class HostTests: ScreenTestCase {
         var events: [String] = []
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         screen.frame(size, scale: 1, time: 0)
-        click(screen)
-        click(screen)
+        screen.click(point)
+        screen.click(point)
         XCTAssertEqual(events, ["changed 0 0", "tap", "tap"])
     }
 
@@ -906,10 +875,10 @@ final class HostTests: ScreenTestCase {
         Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
         """)
         var events: [String] = []
-        screen.emitted = { _, args in events.append(args.first?.text ?? ""); return true }
+        screen.hear { _, args in events.append(args.first?.text ?? "") }
         screen.frame(size, scale: 1, time: 0)
-        click(screen)
-        click(screen)
+        screen.click(point)
+        screen.click(point)
         XCTAssertEqual(events, ["true", "false"])
     }
 
@@ -924,8 +893,7 @@ final class HostTests: ScreenTestCase {
         screen.up(point, button: 1, clicks: 1, modifiers: 0)
         XCTAssertEqual(screen.text("input"), "a")
         XCTAssertNotNil(screen.openMenu)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         XCTAssertEqual(screen.text("input"), "")
         XCTAssertNil(screen.openMenu)
     }
@@ -964,8 +932,7 @@ final class HostTests: ScreenTestCase {
         }
         func openMenu() {
             let letter = CGPoint(x: screen.caret(session, 1..<1)?.minX ?? 0, y: screen.caret(session, 1..<1)?.midY ?? 0)
-            screen.down(CGPoint(x: letter.x - 2, y: letter.y), button: 1, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: letter.x - 2, y: letter.y), button: 1, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: letter.x - 2, y: letter.y), button: 1)
         }
         openMenu()
         for (index, step) in [("p", EditMenu.Command.paste), ("c", .paste), ("se", .selectAll), ("lect a", .selectAll), (" ", .selectAll), (".", .selectAll)].enumerated() {
@@ -995,18 +962,15 @@ final class HostTests: ScreenTestCase {
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0)
         let field = CGPoint(x: 100, y: 210)
-        window.down(field, button: 1, clicks: 1, modifiers: 0)
-        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        window.click(field, button: 1)
         let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
         XCTAssertNil(window.openMenu)
         let all = CGPoint(x: row.midX, y: row.midY)
-        window.down(all, button: 0, clicks: 1, modifiers: 0)
-        window.up(all, button: 0, clicks: 1, modifiers: 0)
+        window.click(all)
         XCTAssertNil(child.openMenu)
         window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0.1)
         XCTAssertEqual(selected, 4)
-        window.down(field, button: 1, clicks: 1, modifiers: 0)
-        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        window.click(field, button: 1)
         XCTAssertNotNil(child.openMenu)
         window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
@@ -1045,14 +1009,13 @@ final class HostTests: ScreenTestCase {
         """)
         var events: [String] = []
         window.embedded = { $0 == "screen:child" ? child : nil }
-        window.emitted = { name, _ in events.append(name); return true }
-        child.emitted = { name, _ in events.append(name); return true }
+        window.hear { name, _ in events.append(name) }
+        child.hear { name, _ in events.append(name) }
         window.frame(size, scale: 1, time: 0)
         let point = CGPoint(x: 50, y: 30)
         for _ in 0..<3 {
             window.scroll(point, dx: 0, dy: -100, precise: false)
-            window.down(point, button: 0, clicks: 1, modifiers: 0)
-            window.up(point, button: 0, clicks: 1, modifiers: 0)
+            window.click(point)
         }
         XCTAssertEqual(events, ["card", "card", "below"])
     }
@@ -1161,7 +1124,7 @@ final class HostTests: ScreenTestCase {
         TextField("Name").id("name").frame(width: 200, height: 100)
         """)
         screen.frame(size, scale: 1, time: 0)
-        click(screen)
+        screen.click(point)
         XCTAssertTrue(screen.editing)
         screen.frame(size, scale: 1, time: 1)
         screen.type("a")

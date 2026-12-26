@@ -225,9 +225,7 @@ final class TooltipTests: LoomUITestCase {
         view.runtime.set("hide", .int(3))
         view.updateNow()
         XCTAssertEqual(view.tooltipTags, tags)
-        let settled = expectation(description: "tooltips settle")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-        wait(for: [settled], timeout: 5)
+        awaitMain(after: 0.4)
         XCTAssertEqual(region(view, "row 2")?.minY, 30)
         XCTAssertNil(region(view, "row 3"))
         XCTAssertEqual(region(view, "row 9")?.minY, 330)

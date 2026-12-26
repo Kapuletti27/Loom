@@ -129,6 +129,12 @@ func list(_ rt: LoomRuntime) throws -> Element {
 func recordValue(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
 
 extension XCTestCase {
+    func awaitMain(after seconds: Double? = nil) {
+        let turned = expectation(description: "main queue")
+        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { turned.fulfill() } } else { DispatchQueue.main.async { turned.fulfill() } }
+        wait(for: [turned], timeout: 10)
+    }
+
     func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

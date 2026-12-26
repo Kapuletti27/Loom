@@ -16,8 +16,7 @@ final class MediaDustTests: ScreenTestCase {
         let point = CGPoint(x: 60, y: 40)
         let element = try XCTUnwrap(screen.hit(point) { $0.style.onTap != nil }).element
         let dust = try XCTUnwrap(screen.painter.particleOverlays[ObjectIdentifier(element)]?.dust)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertTrue(screen.painter.particleOverlays[ObjectIdentifier(element)]?.dust === dust)
         XCTAssertTrue(dust.fading)

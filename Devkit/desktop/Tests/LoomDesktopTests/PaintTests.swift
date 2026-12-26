@@ -18,10 +18,9 @@ final class PaintTests: ScreenTestCase {
 
     private func click(_ screen: Screen, _ x: Double, _ y: Double) -> [String] {
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         let point = CGPoint(x: x, y: y)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         return events
     }
 

@@ -17,8 +17,7 @@ final class SegmentsTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: 0)
         return positions.map { x in
             picked = "none"
-            screen.down(CGPoint(x: x, y: 20), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: x, y: 20), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: x, y: 20))
             return picked
         }
     }
@@ -31,7 +30,7 @@ final class SegmentsTests: ScreenTestCase {
         for rtl in [false, true] {
             let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rtl)
             var seen: [String] = []
-            screen.emitted = { _, args in seen.append(args.first?.text ?? "missing"); return true }
+            screen.hear { _, args in seen.append(args.first?.text ?? "missing") }
             screen.frame(size, scale: 1, time: 0)
             for x in [1, 3, 103, 203, 303] {
                 screen.down(CGPoint(x: x, y: 20), button: 1, clicks: 1, modifiers: 0)
@@ -62,7 +61,7 @@ final class SegmentsTests: ScreenTestCase {
         Rect().frame(width: 40, height: 30).margin(leading: 20, top: 10).onMenu { emit("menu", x, y, rootX, rootY, segment) }
         """, size: size)
         var values: [String] = []
-        screen.emitted = { _, args in values = args.map(\.text); return true }
+        screen.hear { _, args in values = args.map(\.text) }
         screen.frame(size, scale: 1, time: 0)
         screen.down(CGPoint(x: 25, y: 15), button: 1, clicks: 1, modifiers: 0)
         XCTAssertEqual(values, ["5", "5", "25", "15", "-1"])
@@ -98,8 +97,7 @@ final class SegmentsTests: ScreenTestCase {
             var picked: [String] = []
             screen.emitted = { picked.append($1.map(\.text).joined()); return true }
             let point = CGPoint(x: segments.frame.minX + screen.segmentFrames(of: segments)[index].midX, y: 30)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
             XCTAssertEqual(picked, picks, "\(value)")
         }
     }
@@ -124,8 +122,7 @@ final class SegmentsTests: ScreenTestCase {
         screen.emitted = { picked.append($1.map(\.text).joined()); return true }
         for x in [frames[0].midX, frames[0].maxX + 3, frames[2].midX] {
             let point = CGPoint(x: segments.frame.minX + x, y: 30)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
         }
         XCTAssertEqual(picked, ["0", "2"])
     }
@@ -172,8 +169,7 @@ final class SegmentsTests: ScreenTestCase {
             XCTAssertEqual(picked, [])
             screen.scroll(middle, dx: Double(toEnd) * 5000, dy: 0, precise: false)
             XCTAssertEqual(offset(), screen.painter.segmentsLayout(segments).limit)
-            screen.down(middle, button: 0, clicks: 1, modifiers: 0)
-            screen.up(middle, button: 0, clicks: 1, modifiers: 0)
+            screen.click(middle)
             XCTAssertEqual(picked.count, 1)
             XCTAssertNotEqual(picked, ["0"])
         }
@@ -498,7 +494,7 @@ final class SegmentsTests: ScreenTestCase {
     func testAControlThatPicksOnPressDoesNotPickAgainOnRelease() throws {
         let (screen, segments) = try open("ZStack { Segments(titles: [\"One\", \"Two\", \"Three\"], selected: 0).tapOnPress().onTap { emit(\"tap\") } }")
         var taps = 0
-        screen.emitted = { _, _ in taps += 1; return true }
+        screen.hear { _, _ in taps += 1 }
         let slots = screen.segmentFrames(of: segments), left = segments.frame.minX, end = CGPoint(x: left + slots[2].midX, y: 30)
         screen.down(CGPoint(x: left + slots[0].midX, y: 30), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(taps, 1)

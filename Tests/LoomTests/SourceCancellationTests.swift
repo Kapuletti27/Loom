@@ -38,9 +38,7 @@ final class SourceCancellationTests: XCTestCase {
         previous(.string("stale drafts"))
         XCTAssertEqual(runtime.value(of: "selected"), .string("published"))
 
-        let drained = expectation(description: "queued source event drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 1)
+        awaitMain()
         XCTAssertEqual(runtime.value(of: "event"), .string(""))
 
         let current = try XCTUnwrap(emitters.last)
@@ -91,9 +89,7 @@ final class SourceCancellationTests: XCTestCase {
         publishInBackground(try XCTUnwrap(emitters.first))
         publishInBackground(try XCTUnwrap(emitters.last))
 
-        let drained = expectation(description: "background values delivered")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 1)
+        awaitMain()
         XCTAssertEqual(runtime.value(of: "rows"), rows)
     }
 }

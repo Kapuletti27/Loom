@@ -31,9 +31,8 @@ final class PaddedViewTests: XCTestCase {
 
     private func click(_ screen: Screen, _ x: Double, _ y: Double, button: UInt32 = 0) -> [String] {
         var events: [String] = []
-        screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
-        screen.down(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
+        screen.click(CGPoint(x: x, y: y), button: button)
         return events
     }
 
@@ -109,7 +108,7 @@ final class PaddedViewTests: XCTestCase {
         XCTAssertEqual(click(screen, 170, 20, button: 1), ["menu 0"])
         XCTAssertEqual(click(screen, 150, 20, button: 1), ["menu 1"])
         var events: [String] = []
-        screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         for node in nodes {
             screen.perform(node, .press, value: .nan, text: "")
             screen.perform(node, .menu, value: .nan, text: "")
@@ -136,7 +135,7 @@ final class PaddedViewTests: XCTestCase {
     func testTheMenuKeyOpensTheMenuInTheMiddleOfAPaddedControl() throws {
         let screen = try open("Toggle(value: true).frame(width: 84, height: 24).padding(leading: 40).onTap {}.onMenu { emit(\"menu\", x, y, rootX, rootY) }.id(\"switch\")")
         var events: [String] = []
-        screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.focusControl(try XCTUnwrap(screen.element(withId: "switch")))
         screen.openFocusedMenu()
         XCTAssertEqual(events, ["menu 62 12 62 12"])
@@ -160,13 +159,13 @@ final class PaddedViewTests: XCTestCase {
             .onScrub { emit("scrub", phase, value) }.onChange { emit("value", newValue) }
         """)
         var events: [String] = []
-        screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         for (x, value) in [(90.0, 75), (190, 25)] {
             events = []
             screen.move(CGPoint(x: x, y: 20), held: false)
             XCTAssertEqual(events, ["scrub hover \(value)"])
             XCTAssertTrue(click(screen, x, 20).contains("value \(value)"), "\(x)")
-            screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
+            screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         }
     }
 
@@ -183,7 +182,7 @@ final class PaddedViewTests: XCTestCase {
         func colors(_ modifier: String, _ x: Double) throws -> [String] {
             let screen = try open("ColorPicker(color: \"#2481cc\")\(modifier).onChange { emit(\"color\", newValue) }")
             var seen: [String] = []
-            screen.emitted = { _, args in seen.append(args.first?.text ?? ""); return true }
+            screen.hear { _, args in seen.append(args.first?.text ?? "") }
             screen.down(CGPoint(x: x + 50, y: 30), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: x + 90, y: 20), held: true)
             screen.up(CGPoint(x: x + 90, y: 20), button: 0, clicks: 1, modifiers: 0)

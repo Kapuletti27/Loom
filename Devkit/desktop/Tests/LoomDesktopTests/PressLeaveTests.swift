@@ -16,10 +16,7 @@ final class PressLeaveTests: XCTestCase {
         }
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.emitted = { name, _ in
-            self.events.append(name)
-            return true
-        }
+        screen.hear { name, _ in self.events.append(name) }
         screen.draw { name, canvas, _ in
             self.drawn.append((name, canvas.alpha))
             return true

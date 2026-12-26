@@ -502,9 +502,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             }
             withExtendedLifetime(pending) {
                 LoomCaptureMask.drainForTesting()
-                let drained = expectation(description: "capture mask delivery drained")
-                DispatchQueue.main.async { drained.fulfill() }
-                wait(for: [drained], timeout: 5)
+                awaitMain()
                 XCTAssertFalse(owner.mask is LoomCaptureMask)
                 XCTAssertNil(LoomCaptureMask.request(on: owner))
             }

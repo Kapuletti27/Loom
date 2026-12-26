@@ -3,8 +3,6 @@ import Metal
 import QuartzCore
 import XCTest
 @testable import Loom3D
-import LoomCompiler
-import LoomCore
 import LoomUI
 
 final class DrawableRelayTests: Loom3DTestCase {

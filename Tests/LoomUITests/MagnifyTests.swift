@@ -128,9 +128,7 @@ final class MagnifyTests: XCTestCase {
         view.onMagnify = { reported.append($0) }
         func zoomInAndWait() {
             view.zoomIn()
-            let settled = expectation(description: "zoom reported")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-            wait(for: [settled], timeout: 2)
+            awaitMain(after: 0.4)
         }
         zoomInAndWait()
         view.resetMagnify()

@@ -11,10 +11,7 @@ final class AccessFrameTests: ScreenTestCase {
 
     private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
         let screen = try make(source, trust: trust)
-        screen.emitted = { name, _ in
-            self.events.append(name)
-            return true
-        }
+        screen.hear { name, _ in self.events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

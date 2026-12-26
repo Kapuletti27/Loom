@@ -25,8 +25,7 @@ final class EditMenuPlaceTests: ScreenTestCase {
 
     private func click(_ screen: Screen, _ p: CGPoint, button: UInt32 = 0) {
         screen.move(p, held: false)
-        screen.down(p, button: button, clicks: 1, modifiers: 0)
-        screen.up(p, button: button, clicks: 1, modifiers: 0)
+        screen.click(p, button: button)
     }
 
     private func middle(_ command: EditMenu.Command, of screen: Screen) throws -> CGPoint {

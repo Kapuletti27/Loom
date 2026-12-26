@@ -956,15 +956,11 @@ final class TransitionTests: XCTestCase {
             }
             """), title: "", size: CGSize(width: 200, height: 100), state: [:])
             var events: [String] = []
-            screen.emitted = { name, _ in
-                events.append(name)
-                return true
-            }
+            screen.hear { name, _ in events.append(name) }
             screen.clock.uptime = { 0 }
             func click(_ time: Double) {
                 screen.frame(CGSize(width: 200, height: 100), scale: 1, time: time)
-                screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-                screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+                screen.click(CGPoint(x: 100, y: 50))
             }
             click(0)
             screen.change(0) { $0.set("on", .bool(false)) }

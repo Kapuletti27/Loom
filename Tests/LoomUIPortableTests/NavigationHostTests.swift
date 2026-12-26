@@ -74,9 +74,7 @@ final class NavigationHostTests: HeldMotionTestCase {
     }
 
     private func settle() {
-        let done = expectation(description: "main queue")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        awaitMain()
         pass(2)
     }
 

@@ -389,9 +389,7 @@ final class WindowTransitionTests: LoomUITestCase {
         var runs = 0
         LoomOverlayWindow.beforeNextWait { runs += 1 }
         XCTAssertEqual(runs, 0)
-        let done = expectation(description: "ran")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { done.fulfill() }
-        wait(for: [done], timeout: 2)
+        awaitMain(after: 0.05)
         XCTAssertEqual(runs, 1)
     }
 

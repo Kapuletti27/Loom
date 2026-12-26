@@ -192,7 +192,7 @@ final class FieldTests: ScreenTestCase {
             """), title: "", size: size, state: [:])
             var session: UInt64?, changes: [String] = []
             screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
-            screen.emitted = { _, args in changes.append(args.map(\.text).joined()); return true }
+            screen.hear { _, args in changes.append(args.map(\.text).joined()) }
             screen.frame(size, scale: 1, time: 0)
             XCTAssertTrue(screen.focus(on: "amount"))
             let id = UInt32(try XCTUnwrap(session))
@@ -211,7 +211,7 @@ final class FieldTests: ScreenTestCase {
         """), title: "", size: size, state: [:])
         var session: UInt64?, changes: [String] = []
         screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
-        screen.emitted = { _, args in changes.append(args.map(\.text).joined()); return true }
+        screen.hear { _, args in changes.append(args.map(\.text).joined()) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "code"))
         let id = UInt32(try XCTUnwrap(session))
@@ -354,10 +354,7 @@ final class FieldTests: ScreenTestCase {
         }
         """, size: size)
         var current: String?
-        screen.emitted = { _, args in
-            current = args.first?.text
-            return true
-        }
+        screen.hear { _, args in current = args.first?.text }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertFalse(screen.hasMultipleFields)
         XCTAssertFalse(screen.focus(on: "second"))
@@ -402,8 +399,7 @@ final class FieldTests: ScreenTestCase {
         VStack { TextField("Name").id("name") }
         """, size: size)
         XCTAssertTrue(screen.focus(on: "name"))
-        screen.down(titleBar, button: 0, clicks: 1, modifiers: 0)
-        screen.up(titleBar, button: 0, clicks: 1, modifiers: 0)
+        screen.click(titleBar)
         XCTAssertTrue(screen.editing)
         screen.down(CGPoint(x: 100, y: 90), button: 0, clicks: 1, modifiers: 0)
         XCTAssertFalse(screen.editing)
@@ -419,8 +415,7 @@ final class FieldTests: ScreenTestCase {
         }
         """, size: size)
         func click(_ y: CGFloat) {
-            screen.down(CGPoint(x: 20, y: y), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 20, y: y), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: 20, y: y))
         }
         click(20)
         XCTAssertEqual(screen.painter.field?.element?.style.id, "name")
@@ -462,10 +457,7 @@ final class FieldTests: ScreenTestCase {
         let size = CGSize(width: 300, height: 200)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         var events: [[String]] = []
-        screen.emitted = { _, args in
-            events.append(args.map(\.text))
-            return true
-        }
+        screen.hear { _, args in events.append(args.map(\.text)) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "search"))
         XCTAssertTrue(screen.focus(on: "search"))
@@ -507,10 +499,7 @@ final class FieldTests: ScreenTestCase {
         for (options, text, submits) in [(".lineLimit(4)", "one\n", 0), (".lineLimit(4).onTap { emit(\"sent\", note) }", "one", 1), ("", "one", 0), (".lineLimit(4).secure()", "one", 0)] {
             let (screen, field) = try noteScreen("one", options)
             var sent = 0
-            screen.emitted = { name, _ in
-                if name == "sent" { sent += 1 }
-                return true
-            }
+            screen.hear { name, _ in if name == "sent" { sent += 1 } }
             field.edit.place(3)
             XCTAssertTrue(screen.imePerformAction(100, session: field.editor.sessionID), options)
             XCTAssertEqual(field.edit.text, text, options)
@@ -866,8 +855,7 @@ final class FieldTests: ScreenTestCase {
         let window = screen.window(area)
         for x in stride(from: 12.0, to: 110, by: 3) {
             let p = window.apply(CGPoint(x: x, y: Double(text.midY)))
-            screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            screen.click(p)
             let clicked = try caret(screen, field).minX
             screen.key("right", modifiers: 0)
             let moved = try caret(screen, field).minX
@@ -1231,8 +1219,7 @@ final class FieldTests: ScreenTestCase {
         let start = try point(screen, field, on: 5)
         for (letter, selected, caret) in [(5, "two", 7), (9, "two three", 13), (6, "two", 7), (1, "one two", 0), (17, "two three four", 18)] {
             let end = try point(screen, field, on: letter)
-            screen.down(start, button: 0, clicks: 1, modifiers: 0)
-            screen.up(start, button: 0, clicks: 1, modifiers: 0)
+            screen.click(start)
             screen.down(start, button: 0, clicks: 2, modifiers: 0)
             screen.move(CGPoint(x: 299, y: end.y), held: true)
             screen.move(end, held: true)
@@ -1254,8 +1241,7 @@ final class FieldTests: ScreenTestCase {
                     let rect = try XCTUnwrap(FieldLayout(e, screen.type, field: field, texts: screen.painter.texts).rects(letter..<letter + 1).first)
                     for part in [0.1, 0.4, 0.6, 0.9] {
                         let p = CGPoint(x: origin.x + rect.minX + rect.width * part, y: origin.y + rect.midY)
-                        screen.down(p, button: 0, clicks: 2, modifiers: 0)
-                        screen.up(p, button: 0, clicks: 2, modifiers: 0)
+                        screen.click(p, clicks: 2)
                         XCTAssertEqual(field.edit.selected, word, "letter \(letter) at \(part)")
                     }
                     letter += 1

@@ -274,9 +274,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         XCTAssertTrue(view.theme.isDark)
         XCTAssertEqual(view.themeStats.recolored, 0)
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
-        let settled = expectation(description: "hidden theme applies on the main queue")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.recolored, 1)
         parent.isHidden = false
         XCTAssertEqual(view.themeStats.recolored, 1)
@@ -303,9 +301,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         XCTAssertEqual(view.themeStats.full, full)
         XCTAssertEqual(view.renderPasses, passes)
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
-        let settled = expectation(description: "hidden presentation theme applies on the main queue")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.full, full + 1)
         XCTAssertEqual(view.renderPasses, passes + 1)
         XCTAssertEqual(view.themeStats.recolored, 0)
@@ -445,9 +441,7 @@ final class ThemeSwitchCostTests: LoomUITestCase {
         parent.isHidden = false
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
         XCTAssertEqual(view.themeStats.recolored, 1)
-        let settled = expectation(description: "queued theme update drained")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.recolored, 1)
     }
 

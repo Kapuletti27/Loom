@@ -20,11 +20,6 @@ final class ScenePanelTests: ScreenTestCase {
         return Array(picture.pixels[at..<at + 4])
     }
 
-    private func click(_ screen: Screen, _ point: CGPoint) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
-    }
-
     private func drawings(_ screen: Screen) throws -> Int { try XCTUnwrap(screen.scenes?.panels).pictures }
 
     func testTheViewsOfAPanelAreInTheScene() throws {
@@ -105,7 +100,7 @@ final class ScenePanelTests: ScreenTestCase {
         for y in stride(from: 5.0, to: 200, by: 10) {
             for x in stride(from: 5.0, to: 200, by: 10) {
                 events = []
-                click(screen, CGPoint(x: x, y: y))
+                screen.click(CGPoint(x: x, y: y))
                 let local = projection.unproject(CGPoint(x: x, y: y)).map { CGPoint(x: $0.x - 30, y: $0.y - 30) }
                 let expected = local.flatMap { $0.x >= 0 && $0.y >= 0 && $0.x < 40 && $0.y < 40 ? "tap \(Int($0.x.rounded())) \(Int($0.y.rounded()))" : nil }
                 XCTAssertEqual(events, expected.map { [$0] } ?? [], "\(x) \(y)")
@@ -254,7 +249,7 @@ final class ScenePanelTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: 0)
         for (x, y, tap) in [(64.0, 82.0, "tap 2 2"), (100, 100, "tap 20 20"), (134, 118, "tap 36 38"), (84, 118, nil), (116, 82, nil)] {
             events = []
-            click(screen, CGPoint(x: x, y: y))
+            screen.click(CGPoint(x: x, y: y))
             XCTAssertEqual(events, tap.map { [$0] } ?? [], "\(x) \(y)")
             XCTAssertEqual(try pixel(screen, Int(x), Int(y))[0], tap == nil ? 0 : 255, "\(x) \(y)")
         }
@@ -268,7 +263,7 @@ final class ScenePanelTests: ScreenTestCase {
             events = []
             let screen = try make(cover)
             screen.frame(size, scale: 1, time: 0)
-            click(screen, CGPoint(x: 100, y: 100))
+            screen.click(CGPoint(x: 100, y: 100))
             XCTAssertEqual(events, expected, cover)
         }
     }
@@ -278,8 +273,8 @@ final class ScenePanelTests: ScreenTestCase {
             events = []
             let screen = try make("on tap3d(id, x, y, z) { emit(\"tap3d\") }\n" + scene("Mesh(.box).size([4, 4, 0.2]).position([0, 0, -1]); " + panel(button, look)))
             screen.frame(size, scale: 1, time: 0)
-            click(screen, CGPoint(x: 100, y: 100))
-            click(screen, CGPoint(x: 60, y: 60))
+            screen.click(CGPoint(x: 100, y: 100))
+            screen.click(CGPoint(x: 60, y: 60))
             XCTAssertEqual(events, expected, look)
         }
     }
@@ -376,7 +371,7 @@ final class ScenePanelTests: ScreenTestCase {
     func testALayersPanelIsNotDrawnAndTakesNoTap() throws {
         let screen = try make(scene("Panel3D(width: 2) { \(button) }.frame(width: 100, height: 100)"))
         screen.frame(size, scale: 1, time: 0)
-        click(screen, CGPoint(x: 100, y: 100))
+        screen.click(CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, [])
         XCTAssertEqual(try pixel(screen, 100, 100), [0, 0, 0, 255])
     }

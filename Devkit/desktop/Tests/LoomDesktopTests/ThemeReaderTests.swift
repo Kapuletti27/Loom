@@ -49,8 +49,7 @@ final class ThemeReaderTests: ScreenTestCase {
         """)
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [1, 0, 0, 1])
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [0, 0, 1, 1])
     }

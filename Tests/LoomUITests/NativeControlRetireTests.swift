@@ -30,12 +30,6 @@ final class NativeControlRetireTests: XCTestCase {
         super.tearDown()
     }
 
-    private func drainRetiredControls() {
-        let drained = expectation(description: "retired controls released on the next turn")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 2)
-    }
-
     func testAControlWhoseDeinitUpdatesTheViewIsReleasedAfterAContextRefresh() throws {
         let source = """
         state typed = "a"
@@ -61,7 +55,7 @@ final class NativeControlRetireTests: XCTestCase {
         view.update(context: context)
         XCTAssertEqual(reentered, 0)
 
-        drainRetiredControls()
+        awaitMain()
         XCTAssertEqual(reentered, 1)
         window.close()
     }
@@ -86,7 +80,7 @@ final class NativeControlRetireTests: XCTestCase {
         XCTAssertEqual(view.natives.count, 0)
         XCTAssertEqual(reentered, 0)
 
-        drainRetiredControls()
+        awaitMain()
         XCTAssertEqual(reentered, 1)
         window.close()
     }
@@ -121,9 +115,7 @@ final class NativeControlRetireTests: XCTestCase {
         XCTAssertEqual(view.natives.count, 0)
         XCTAssertEqual(reentered, 0)
 
-        let drained = expectation(description: "retired controls released on the next turn")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 2)
+        awaitMain()
         XCTAssertEqual(reentered, 1)
         window.close()
     }

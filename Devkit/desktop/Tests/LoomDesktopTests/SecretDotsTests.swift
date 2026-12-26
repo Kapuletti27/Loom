@@ -39,8 +39,7 @@ final class SecretDotsTests: DesktopTextTestCase {
                 XCTAssertEqual(Double(dot.midX), Double(left + right) / 2, accuracy: 0.01)
                 for (part, offset) in [(-0.5, offsets[index]), (0.5, offsets[index + 1])] {
                     let point = screen.window(element).apply(CGPoint(x: dot.midX + dot.width * CGFloat(part) * 0.8, y: dot.midY))
-                    screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                    screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                    screen.click(point)
                     XCTAssertEqual(field.edit.caret, offset)
                 }
             }
@@ -104,8 +103,7 @@ final class SecretDotsTests: DesktopTextTestCase {
                 let dot = try XCTUnwrap(end == 0 ? dots.first : dots.last)
                 field.edit.place(count / 2)
                 let point = screen.window(element).apply(CGPoint(x: dot.midX + dot.width * CGFloat(part), y: dot.midY))
-                screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                screen.click(point)
                 XCTAssertEqual(field.edit.caret, end)
             }
         }

@@ -500,9 +500,7 @@ final class RowPinsTests: LoomUITestCase {
         """)
         for step in 1 ... 5 { self.scroll(list, scroll, to: CGFloat(step * 10)) }
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        let rested = expectation(description: "rest")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
-        wait(for: [rested], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
@@ -528,9 +526,7 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
         self.scroll(list, scroll, to: 10)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        let rested = expectation(description: "rest")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
-        wait(for: [rested], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 

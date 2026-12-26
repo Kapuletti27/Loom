@@ -33,8 +33,7 @@ final class ShakeTests: XCTestCase {
 
     private func tap(_ id: String, in screen: Screen, at time: Double) throws {
         let e = try XCTUnwrap(screen.element(withId: id)), frame = screen.absoluteFrame(e), p = CGPoint(x: frame.midX, y: frame.midY)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         screen.frame(size, scale: 1, time: time)
     }
 

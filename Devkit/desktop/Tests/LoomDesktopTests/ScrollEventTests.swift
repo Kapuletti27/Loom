@@ -12,10 +12,7 @@ final class ScrollEventTests: ScreenTestCase {
 
     private func open(_ source: String) throws -> Screen {
         let screen = try make(source)
-        screen.emitted = { [unowned self] _, args in
-            events.append(args.map { $0.text.isEmpty ? "-" : $0.text }.joined(separator: " "))
-            return true
-        }
+        screen.hear { [unowned self] _, args in events.append(args.map { $0.text.isEmpty ? "-" : $0.text }.joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         events = []
         return screen
@@ -23,11 +20,6 @@ final class ScrollEventTests: ScreenTestCase {
 
     private func hears(_ name: String) -> String {
         "on windowInput(kind, dx, dy, phase, precise, over) { emit(\"input\", \"\(name)\", kind, phase, over) }\n"
-    }
-
-    private func click(_ screen: Screen, _ p: CGPoint) {
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
     }
 
     func testAWheelPassesTheLinesOfOnScroll() throws {
@@ -57,7 +49,7 @@ final class ScrollEventTests: ScreenTestCase {
             XCTAssertEqual(seen { scroll(); scroll(); _ = screen.lift(); _ = screen.glide(point, dx: 0, dy: -5) }, [start, step, end, "scroll -5 - true true"])
             XCTAssertEqual(seen { scroll(); screen.cancelScroll() }, [start, "scroll 0 cancelled true false"])
             XCTAssertEqual(seen { scroll(); rest(); scroll(); _ = screen.lift() }, ends ? [start, end, start, end] : [start, step, end])
-            XCTAssertEqual(seen { scroll(); click(screen, point) }, [start, end, "press 0 - true false"])
+            XCTAssertEqual(seen { scroll(); screen.click(point) }, [start, end, "press 0 - true false"])
         }
     }
 
@@ -111,7 +103,7 @@ final class ScrollEventTests: ScreenTestCase {
             let screen = try open(source), feed = try open(hears("feed") + "Rect().fillWidth().fillHeight()")
             screen.embedded = { _ in feed }
             screen.frame(size, scale: 1, time: 0)
-            click(screen, point)
+            screen.click(point)
             XCTAssertEqual(events, expected)
         }
     }
@@ -125,7 +117,7 @@ final class ScrollEventTests: ScreenTestCase {
             if hint { Rect().fillWidth().fillHeight().onTap { emit("tap", "hint") } }
         }
         """)
-        click(screen, point)
+        screen.click(point)
         XCTAssertEqual(events, ["page"])
     }
 
@@ -134,10 +126,10 @@ final class ScrollEventTests: ScreenTestCase {
         screen.frame(CGSize(width: 600, height: 400), scale: 1, time: 0)
         screen.down(CGPoint(x: 300, y: 200), button: 1, clicks: 1, modifiers: 0)
         XCTAssertNotNil(screen.openMenu)
-        click(screen, corner)
+        screen.click(corner)
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(events, ["menu 0 - true false"])
-        click(screen, corner)
+        screen.click(corner)
         XCTAssertEqual(events.dropFirst(), ["press 0 - true false"])
     }
 
@@ -150,7 +142,7 @@ final class ScrollEventTests: ScreenTestCase {
             events = []
             window.down(field, button: 1, clicks: 1, modifiers: 0)
             XCTAssertNotNil(feed.openMenu)
-            click(window, p)
+            window.click(p)
             XCTAssertNil(feed.openMenu)
             XCTAssertEqual(events, ["window menu - true"])
         }

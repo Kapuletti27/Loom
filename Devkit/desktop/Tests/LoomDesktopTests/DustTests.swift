@@ -28,40 +28,32 @@ final class DustTests: XCTestCase {
         """
         let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.type.rects = { _, _, _ in [CGRect(x: 100, y: -50, width: 100, height: 101)] }
-        screen.emitted = { name, arguments in
-            events(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, arguments in events(([name] + arguments.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
-    }
-
-    private func click(_ screen: Screen, _ from: CGPoint, to: CGPoint? = nil) {
-        screen.down(from, button: 0, clicks: 1, modifiers: 0)
-        screen.up(to ?? from, button: 0, clicks: 1, modifiers: 0)
     }
 
     func testAClickRevealsASpoilerOnce() throws {
         var events: [String] = []
         let screen = try open("Text { Span(\"MMMM\").spoiler() }") { events.append($0) }
         let beside = CGPoint(x: 50, y: 50)
-        click(screen, beside)
-        click(screen, middle, to: beside)
+        screen.click(beside)
+        screen.click(middle, to: beside)
         XCTAssertEqual(events, [])
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
     }
 
     func testAHiddenLinkOpensOnlyAfterItIsRevealed() throws {
         var events: [String] = []
         let screen = try open("Text { Span(\"MMMM\").link(\"https://example.com\").spoiler() }") { events.append($0) }
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler", "link https://example.com"])
     }
 
@@ -69,11 +61,11 @@ final class DustTests: XCTestCase {
         var events: [String] = []
         let area = "Rect().background(\"clear\").frame(width: 300, height: 100).onTap { emit(\"card\") }"
         let screen = try open("Text { Span(\"MMMM\").spoiler() }", above: area) { events.append($0) }
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 1)
-        click(screen, middle)
-        click(screen, CGPoint(x: 50, y: 50))
+        screen.click(middle)
+        screen.click(CGPoint(x: 50, y: 50))
         XCTAssertEqual(events, ["action reveal spoiler", "card", "card"])
     }
 
@@ -85,10 +77,10 @@ final class DustTests: XCTestCase {
             return [CGRect(x: 100, y: mark.spoiler ? boundary : boundary - 10, width: 100, height: 10)]
         }
         let above = CGPoint(x: 150, y: 49.5), below = CGPoint(x: 150, y: 50.5)
-        click(screen, above, to: below)
+        screen.click(above, to: below)
         XCTAssertEqual(events, [])
-        click(screen, above)
-        click(screen, below)
+        screen.click(above)
+        screen.click(below)
         XCTAssertEqual(events, ["link terms", "action reveal spoiler"])
     }
 
@@ -99,14 +91,14 @@ final class DustTests: XCTestCase {
         XCTAssertNil(screen.holdDelay(middle))
         screen.hold(middle)
         XCTAssertEqual(events, [])
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
     }
 
     func testALinkConcealedDuringAPressNeedsANewClickToReveal() throws {
         var events: [String] = []
         let screen = try open("Text(message).markdown(.rich)", state: "state message = \"[MMMM](https://example.com)\"") { events.append($0) }
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["link https://example.com"])
         events = []
 
@@ -117,10 +109,10 @@ final class DustTests: XCTestCase {
         XCTAssertEqual(events, [])
         events = []
 
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler"])
         screen.frame(size, scale: 1, time: 2)
-        click(screen, middle)
+        screen.click(middle)
         XCTAssertEqual(events, ["action reveal spoiler", "link https://example.com"])
     }
 
@@ -131,7 +123,7 @@ final class DustTests: XCTestCase {
             var label: Element?
             screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { label = $0 } } }
             let text = try XCTUnwrap(label)
-            click(screen, middle)
+            screen.click(middle)
             screen.frame(size, scale: 1, time: 1)
             XCTAssertEqual(screen.type.content(text).marks.first?.shown, 1)
 
@@ -145,7 +137,7 @@ final class DustTests: XCTestCase {
             screen.change(0) { $0.set("message", .string("||MMMM||")) }
             screen.frame(size, scale: 1, time: 3)
             XCTAssertEqual(screen.type.content(text).marks.first?.shown, 0, replacement)
-            click(screen, middle)
+            screen.click(middle)
             XCTAssertEqual(events, ["action reveal spoiler", "action reveal spoiler"], replacement)
         }
     }

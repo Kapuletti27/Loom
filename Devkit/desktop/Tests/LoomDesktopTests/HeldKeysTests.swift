@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-@testable import Loom2D
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -30,10 +29,7 @@ final class HeldKeysTests: ScreenTestCase {
 
     private func record(_ screen: Screen) {
         screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
     }
 
     private func open(_ source: String) throws -> Screen {

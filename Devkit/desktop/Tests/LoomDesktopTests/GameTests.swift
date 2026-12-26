@@ -117,8 +117,7 @@ final class GameTests: ScreenTestCase {
         XCTAssertEqual(screen.window(card).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
         XCTAssertEqual(Painter.window(card, screen.painter.bodies).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
         func press(_ p: CGPoint) {
-            screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            screen.click(p)
         }
         press(CGPoint(x: 118, y: 98))
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))

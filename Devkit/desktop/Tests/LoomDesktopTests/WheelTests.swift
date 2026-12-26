@@ -44,10 +44,7 @@ final class WheelTests: ScreenTestCase {
             let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: y)
             let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
             var events: [String] = []
-            screen.emitted = { name, _ in
-                events.append(name)
-                return true
-            }
+            screen.hear { name, _ in events.append(name) }
             screen.frame(size, scale: 1, time: 0)
             screen.scroll(point, dx: 0, dy: -20, precise: true)
             return (screen.hit(point) { $0.kind == .scroll }?.element.scrollOffset.y, events)
@@ -222,7 +219,7 @@ final class WheelTests: ScreenTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         var events: [String] = [], now = 0.0
         screen.clock.uptime = { now }
-        screen.emitted = { _, args in events.append(args.map(\.text).joined(separator: " ")); return true }
+        screen.hear { _, args in events.append(args.map(\.text).joined(separator: " ")) }
         func seen(_ steps: () -> Void) -> [String] {
             events = []
             steps()

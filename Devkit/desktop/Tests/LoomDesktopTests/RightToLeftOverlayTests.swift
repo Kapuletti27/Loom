@@ -11,8 +11,7 @@ final class RightToLeftOverlayTests: ScreenTestCase {
 
     private func menu(at p: CGPoint, _ source: String = "ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()", rightToLeft: Bool) throws -> EditMenu {
         let screen = try open(source, rightToLeft: rightToLeft)
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
+        screen.click(p, button: 1)
         return try XCTUnwrap(screen.openMenu)
     }
 
@@ -44,10 +43,8 @@ final class RightToLeftOverlayTests: ScreenTestCase {
             let screen = try open(source, rightToLeft: rightToLeft), text = try XCTUnwrap(screen.element(withId: "text"))
             let rect = try XCTUnwrap(screen.type.placed(text).rects(30 ..< 35).first)
             let p = screen.window(text).apply(CGPoint(x: rect.midX, y: rect.midY))
-            screen.down(p, button: 0, clicks: 2, modifiers: 0)
-            screen.up(p, button: 0, clicks: 2, modifiers: 0)
-            screen.down(p, button: 1, clicks: 1, modifiers: 0)
-            screen.up(p, button: 1, clicks: 1, modifiers: 0)
+            screen.click(p, clicks: 2)
+            screen.click(p, button: 1)
             let frame = try XCTUnwrap(screen.openMenu).frame
             XCTAssertEqual(rightToLeft ? frame.maxX : frame.minX, p.x, accuracy: 0.01)
         }

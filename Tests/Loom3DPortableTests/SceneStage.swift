@@ -1,6 +1,5 @@
 import Foundation
 @testable import Loom3D
-import Loom3DPhysics
 import LoomCompiler
 @testable import LoomCore
 import LoomSIMD

@@ -34,9 +34,8 @@ final class ScrollPathTests: XCTestCase {
 
     private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat) -> [String] {
         var heard: [String] = []
-        screen.emitted = { name, _ in heard.append(name); return true }
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.hear { name, _ in heard.append(name) }
+        screen.click(CGPoint(x: x, y: y))
         return heard
     }
 
@@ -183,7 +182,7 @@ final class ScrollPathTests: XCTestCase {
     func testThePointerIsOverAViewThatThePathBringsUnderIt() throws {
         let page = try screen("Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], x: [10, 10], y: [100, 0]).onHover { emit(\"hover\", hovering) }")
         var heard: [Bool] = []
-        page.emitted = { _, arguments in heard.append(arguments[0] == .bool(true)); return true }
+        page.hear { _, arguments in heard.append(arguments[0] == .bool(true)) }
         page.move(CGPoint(x: 15, y: 55), held: false)
         XCTAssertEqual(heard, [])
         try scroll(page, to: 100)

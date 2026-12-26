@@ -45,8 +45,7 @@ final class TimePickerTests: XCTestCase {
     }
 
     private func click(_ screen: Screen, _ point: CGPoint) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         draw(screen)
     }
 
@@ -221,8 +220,7 @@ final class TimePickerTests: XCTestCase {
             window.frame(size, scale: 1, time: 0)
             let hours = try layout(child).fields[0].frame
             for point in [CGPoint(x: 100, y: 20), CGPoint(x: hours.midX, y: hours.midY + 40)] {
-                window.down(point, button: 0, clicks: 1, modifiers: 0)
-                window.up(point, button: 0, clicks: 1, modifiers: 0)
+                window.click(point)
             }
             XCTAssertEqual(child.editing, !kept, modifier)
             window.type("7")
@@ -239,7 +237,7 @@ final class TimePickerTests: XCTestCase {
         }
         """), title: "", size: size, state: [:])
         var names: [String] = []
-        screen.emitted = { _, args in names.append(args.map(\.text).joined()); return true }
+        screen.hear { _, args in names.append(args.map(\.text).joined()) }
         draw(screen)
         try click(screen, field: 0)
         screen.send("check")
@@ -262,10 +260,9 @@ final class TimePickerTests: XCTestCase {
             }.onTap { emit("row") }
             """), title: "", size: CGSize(width: 180, height: 30), state: [:])
             var taps = 0
-            screen.emitted = { _, _ in taps += 1; return true }
+            screen.hear { _, _ in taps += 1 }
             screen.frame(CGSize(width: 180, height: 30), scale: 1, time: 0)
-            screen.down(CGPoint(x: x, y: 15), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: x, y: 15), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: x, y: 15))
             XCTAssertEqual(taps, expected, "\(disabled) \(x)")
             XCTAssertEqual(screen.editing, !disabled, "\(disabled) \(x)")
         }
@@ -335,7 +332,7 @@ final class TimePickerTests: XCTestCase {
             VStack { TextField("Name").id("name") }
         }
         """), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in XCTFail("The inactive picker changed"); return true }
+        screen.hear { _, _ in XCTFail("The inactive picker changed") }
         draw(screen)
         screen.key("tab", modifiers: 0)
         draw(screen)

@@ -23,10 +23,7 @@ final class ElementTapTests: XCTestCase {
         """
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 160), state: [:])
         events = []
-        screen.emitted = { [unowned self] name, _ in
-            events.append(name)
-            return true
-        }
+        screen.hear { [unowned self] name, _ in events.append(name) }
         let file = temporaryFile(".png")
         let drawn = try Desktop.run(screen, Options(["tap.loom"] + steps.flatMap { ["--tap", $0] } + ["--shot", file.path]))
         XCTAssertTrue(drawn)

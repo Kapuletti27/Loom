@@ -28,9 +28,15 @@ struct Drawn: Equatable {
     let rect: CGRect
 }
 
-func rightClick(_ screen: Screen, _ p: CGPoint) {
-    screen.down(p, button: 1, clicks: 1, modifiers: 0)
-    screen.up(p, button: 1, clicks: 1, modifiers: 0)
+extension Screen {
+    func click(_ p: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
+        down(p, button: button, clicks: clicks, modifiers: modifiers)
+        up(end ?? p, button: button, clicks: clicks, modifiers: modifiers)
+    }
+
+    func hear(_ event: @escaping (String, [Value]) -> Void) {
+        emitted = { event($0, $1); return true }
+    }
 }
 
 func node(_ screen: Screen, _ label: String) throws -> Access.Node {
@@ -56,10 +62,7 @@ class ScreenTestCase: XCTestCase {
     func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
         if held || holdsClock { screen.clock.uptime = { 0 } }
-        screen.emitted = { [unowned self] name, arguments in
-            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")) }
         (events, time) = ([], 0)
         return screen
     }

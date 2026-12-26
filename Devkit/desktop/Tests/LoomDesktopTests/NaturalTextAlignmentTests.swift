@@ -53,8 +53,7 @@ final class NaturalTextAlignmentTests: XCTestCase {
         screen.emitted = { opened.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         for frame in [leading, natural.link] {
             let point = CGPoint(x: frame.midX, y: frame.midY)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
         }
         XCTAssertEqual(opened, ["open home"])
     }

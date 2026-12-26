@@ -25,8 +25,7 @@ final class PressRuleTests: ScreenTestCase {
         XCTAssertEqual(press(screen, start, far, start, clicks: 2), [])
         XCTAssertEqual(press(screen, start), ["tap"])
         events = []
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.up(far, button: 0, clicks: 1, modifiers: 0)
+        screen.click(start, to: far)
         XCTAssertEqual(events, ["tap"])
     }
 
@@ -48,8 +47,7 @@ final class PressRuleTests: ScreenTestCase {
         XCTAssertEqual(press(screen, start, far), [])
         XCTAssertNil(screen.pointerPress)
         #if os(macOS)
-        screen.down(start, button: 0, clicks: 2, modifiers: 2)
-        screen.up(start, button: 0, clicks: 2, modifiers: 2)
+        screen.click(start, clicks: 2, modifiers: 2)
         XCTAssertEqual(events, ["double"])
         #endif
         screen.down(start, button: 0, clicks: 1, modifiers: 0)

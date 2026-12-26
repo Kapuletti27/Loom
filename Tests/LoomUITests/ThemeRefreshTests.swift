@@ -54,12 +54,6 @@ final class ThemeRefreshTests: LoomUITestCase {
         return shown(view)
     }
 
-    private func drain() {
-        let drained = expectation(description: "main queue drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 5)
-    }
-
     func testAReplyAfterAThemeSwitchReachesTheScreen() throws {
         let probe = Probe()
         let view = try makeView(probe)
@@ -70,7 +64,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         view.update(context: context(.dark, libraries(probe)))
         XCTAssertTrue(view.runtime === runtime, "a theme switch keeps the runtime")
         probe.pending[0].send("done", [.string("ok")])
-        drain()
+        awaitMain()
         view.updateNow()
         XCTAssertEqual(texts(view)[1], "idle", "the reply sent after the switch is handled")
         XCTAssertEqual(view.runtime.value(of: "typed"), .string("ok"))
@@ -80,7 +74,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         let probe = Probe()
         let view = try makeView(probe)
         probe.push?(.int(3))
-        drain()
+        awaitMain()
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 240)
@@ -91,7 +85,7 @@ final class ThemeRefreshTests: LoomUITestCase {
         XCTAssertEqual(texts(view)[2], "feed 3")
         XCTAssertEqual(scroll.scrollOffset.y, 240, "the scroll position survives")
         probe.push?(.int(4))
-        drain()
+        awaitMain()
         view.updateNow()
         XCTAssertEqual(texts(view)[2], "feed 4", "the original subscription still feeds the screen")
     }

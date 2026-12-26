@@ -31,10 +31,7 @@ final class TokenTests: XCTestCase {
 
     private func show(_ source: String, rightToLeft: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -42,8 +39,7 @@ final class TokenTests: XCTestCase {
     private static let plain = "TokenField(\"Find\", text: $query, tokens: people).id(\"t\")"
 
     private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
-        screen.down(down, button: 0, clicks: 1, modifiers: 0)
-        screen.up(up ?? down, button: 0, clicks: 1, modifiers: 0)
+        screen.click(down, to: up ?? down)
         screen.frame(size, scale: 1, time: 0)
     }
 

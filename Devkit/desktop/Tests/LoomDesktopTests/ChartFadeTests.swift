@@ -32,8 +32,7 @@ final class ChartFadeTests: XCTestCase {
     }
 
     private func tap(_ screen: Screen, _ x: CGFloat, _ y: CGFloat) {
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y))
     }
 
     func testAChartFadesIntoItsPieAndBack() throws {

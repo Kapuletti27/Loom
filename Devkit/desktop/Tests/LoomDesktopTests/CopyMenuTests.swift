@@ -32,31 +32,25 @@ final class CopyMenuTests: ScreenTestCase {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    private func select(_ screen: Screen, _ p: CGPoint) {
-        screen.down(p, button: 0, clicks: 2, modifiers: 0)
-        screen.up(p, button: 0, clicks: 2, modifiers: 0)
-    }
-
     private func choose(_ screen: Screen) throws {
         let row = try XCTUnwrap(screen.openMenu?.rows.first).frame, p = CGPoint(x: row.midX, y: row.midY)
         XCTAssertEqual(screen.openMenu?.rows.count, 1)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         XCTAssertNil(screen.openMenu)
     }
 
     func testTheSelectionIsCopiedFromAnywhereInItsText() throws {
         let screen = try open("Text(\"Hello brave world\").selectable().frame(width: 400, height: 100)")
-        rightClick(screen, try point(screen, "world"))
+        screen.click(try point(screen, "world"), button: 1)
         XCTAssertNil(screen.openMenu)
-        select(screen, try point(screen, "brave"))
+        screen.click(try point(screen, "brave"), clicks: 2)
         for word in ["brave", "world"] {
-            rightClick(screen, try point(screen, word))
+            screen.click(try point(screen, word), button: 1)
             XCTAssertEqual(screen.openMenu?.rows.map(\.command), [.copy])
             try choose(screen)
             XCTAssertEqual(screen.selectedText, "brave")
         }
-        rightClick(screen, CGPoint(x: 200, y: 5))
+        screen.click(CGPoint(x: 200, y: 5), button: 1)
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(copies, ["brave", "brave"])
     }
@@ -64,7 +58,7 @@ final class CopyMenuTests: ScreenTestCase {
     func testADoubleClickSelectsTheWholeLink() throws {
         let screen = try open("Text(\"See [our **full** terms](https://example.com/terms) or [telegram.org/blog](https://telegram.org/blog) now\").markdown().selectable().frame(width: 400, height: 100)")
         for (word, selected) in [("full", "our full terms"), ("telegram", "telegram.org/blog"), ("blog", "telegram.org/blog"), ("See", "See"), ("now", "now")] {
-            select(screen, try point(screen, word))
+            screen.click(try point(screen, word), clicks: 2)
             XCTAssertEqual(screen.selectedText, selected)
         }
         let link = try point(screen, "blog"), after = try point(screen, "now")
@@ -80,7 +74,7 @@ final class CopyMenuTests: ScreenTestCase {
         on hide() { gone = true }
         VStack { Text("Hello brave world").selectable().frame(width: 400, height: 100) }.hidden(gone)
         """)
-        select(screen, try point(screen, "brave"))
+        screen.click(try point(screen, "brave"), clicks: 2)
         XCTAssertEqual(screen.selectedText, "brave")
         screen.send("hide")
         screen.frame(size, scale: 1, time: 1)
@@ -89,7 +83,7 @@ final class CopyMenuTests: ScreenTestCase {
 
     func testALinkCopiesItsAddress() throws {
         let screen = try open("Text(\"See [our **full** terms](https://example.com/terms) now\").markdown().selectable().frame(width: 400, height: 100).onLink { emit(\"link\", url) }")
-        rightClick(screen, try point(screen, "full"))
+        screen.click(try point(screen, "full"), button: 1)
         XCTAssertEqual(screen.openMenu?.rows.map(\.command), [.copyLink])
         XCTAssertEqual(screen.selectedText, "our full terms")
         try choose(screen)
@@ -100,11 +94,10 @@ final class CopyMenuTests: ScreenTestCase {
     func testAClickThatClosesTheMenuOpensNoLink() throws {
         let screen = try open("Text(\"Our [terms](https://example.com/terms) are long\").markdown().selectable().frame(width: 400, height: 100).onLink { emit(\"link\", url) }")
         let link = try point(screen, "terms")
-        rightClick(screen, CGPoint(x: link.x + 3, y: link.y))
+        screen.click(CGPoint(x: link.x + 3, y: link.y), button: 1)
         XCTAssertNotNil(screen.openMenu)
         for expected in [[], ["link https://example.com/terms"]] {
-            screen.down(link, button: 0, clicks: 1, modifiers: 0)
-            screen.up(link, button: 0, clicks: 1, modifiers: 0)
+            screen.click(link)
             XCTAssertNil(screen.openMenu)
             XCTAssertEqual(events, expected)
         }
@@ -112,10 +105,10 @@ final class CopyMenuTests: ScreenTestCase {
 
     func testATextWithLinkHandlingCopiesTheWordOrAllOfIt() throws {
         let screen = try open("Text(\"Plain footer text\").frame(width: 400, height: 100).onLink { }")
-        rightClick(screen, try point(screen, "footer"))
+        screen.click(try point(screen, "footer"), button: 1)
         try choose(screen)
         XCTAssertNil(screen.selectedText)
-        rightClick(screen, CGPoint(x: 390, y: try point(screen, "footer").y))
+        screen.click(CGPoint(x: 390, y: try point(screen, "footer").y), button: 1)
         try choose(screen)
         XCTAssertEqual(copies, ["footer", "Plain footer text"])
     }
@@ -125,11 +118,11 @@ final class CopyMenuTests: ScreenTestCase {
         ZStack { Text("Hello world").selectable().frame(width: 400, height: 100) }.frame(width: 400, height: 100).onMenu { emit("row", x, y) }
         """)
         let word = try point(screen, "world")
-        rightClick(screen, word)
+        screen.click(word, button: 1)
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(events.map { $0.prefix(3) }, ["row"])
-        select(screen, word)
-        rightClick(screen, word)
+        screen.click(word, clicks: 2)
+        screen.click(word, button: 1)
         XCTAssertEqual(events.count, 1)
         try choose(screen)
         XCTAssertEqual(copies, ["world"])
@@ -137,12 +130,12 @@ final class CopyMenuTests: ScreenTestCase {
 
     func testTheTextsOwnMenuAndPlainTextStayAsTheyAre() throws {
         let own = try open("Text(\"Hello world\").selectable().frame(width: 400, height: 100).onMenu { emit(\"own\") }")
-        select(own, try point(own, "world"))
-        rightClick(own, try point(own, "world"))
+        own.click(try point(own, "world"), clicks: 2)
+        own.click(try point(own, "world"), button: 1)
         XCTAssertNil(own.openMenu)
         XCTAssertEqual(events, ["own"])
         let plain = try open("Text(\"Hello world\").frame(width: 400, height: 100)")
-        rightClick(plain, try point(plain, "world"))
+        plain.click(try point(plain, "world"), button: 1)
         XCTAssertNil(plain.openMenu)
     }
 
@@ -151,8 +144,8 @@ final class CopyMenuTests: ScreenTestCase {
         on key(name) { emit("key", name) }
         Text("Hello world").selectable().frame(width: 400, height: 100)
         """)
-        select(screen, try point(screen, "world"))
-        rightClick(screen, try point(screen, "world"))
+        screen.click(try point(screen, "world"), clicks: 2)
+        screen.click(try point(screen, "world"), button: 1)
         XCTAssertTrue(screen.takes("escape", modifiers: 0))
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(events, [])
@@ -160,12 +153,12 @@ final class CopyMenuTests: ScreenTestCase {
 
     func testTheKeyboardCopiesAndEscapeCloses() throws {
         let screen = try open("Text(\"Hello world\").selectable().frame(width: 400, height: 100)")
-        select(screen, try point(screen, "world"))
-        rightClick(screen, try point(screen, "world"))
+        screen.click(try point(screen, "world"), clicks: 2)
+        screen.click(try point(screen, "world"), button: 1)
         screen.key("escape", modifiers: 0)
         XCTAssertNil(screen.openMenu)
         XCTAssertEqual(copies, [])
-        rightClick(screen, try point(screen, "world"))
+        screen.click(try point(screen, "world"), button: 1)
         screen.key("down", modifiers: 0)
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(copies, ["world"])

@@ -62,8 +62,7 @@ final class PagerTests: ScreenTestCase {
             .onChange { emit("page", newValue) }
         """, size: size)
         screen.scroll(point, dx: -120, dy: 0, precise: true)
-        screen.down(CGPoint(x: 150, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 150, y: 100), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 150, y: 100))
         XCTAssertEqual(events, ["tap 1"])
         screen.frame(size, scale: 1, time: 5)
         XCTAssertEqual(events, ["tap 1", "page 1"])

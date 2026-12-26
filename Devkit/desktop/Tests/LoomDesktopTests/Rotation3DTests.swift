@@ -85,12 +85,11 @@ final class Rotation3DTests: ScreenTestCase {
         }.frame(width: 200, height: 200)
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         for (angle, side) in [(0.0, "front"), (180, "back"), (300, "front")] {
             screen.show(["angle": .double(angle)])
             XCTAssertEqual(Array(drawn(screen, at: angle).keys), [side])
-            screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: 100, y: 100))
             XCTAssertEqual(events, [side])
             events = []
         }

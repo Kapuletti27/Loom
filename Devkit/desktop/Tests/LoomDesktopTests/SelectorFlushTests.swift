@@ -18,8 +18,7 @@ final class SelectorFlushTests: ScreenTestCase {
 
     private func click(_ screen: Screen) {
         let point = CGPoint(x: 100, y: 10)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
     }
 
     private func marks(_ screen: Screen) -> [String] {

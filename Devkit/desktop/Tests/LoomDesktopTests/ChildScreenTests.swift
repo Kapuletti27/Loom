@@ -70,10 +70,7 @@ final class ChildScreenTests: ScreenTestCase {
         }
         """)
         var events: [String] = []
-        child.emitted = { name, _ in
-            events.append(name)
-            return true
-        }
+        child.hear { name, _ in events.append(name) }
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.clock.uptime = { 0 }
         child.clock.uptime = { 0 }
@@ -367,10 +364,7 @@ final class ChildScreenTests: ScreenTestCase {
         page.embedded = { $0 == "below" ? below : above }
         var events: [String] = []
         for (name, screen) in [("below", below), ("above", above)] {
-            screen.emitted = { event, arguments in
-                events.append(([name, event] + arguments.map(\.text)).joined(separator: " "))
-                return true
-            }
+            screen.hear { event, arguments in events.append(([name, event] + arguments.map(\.text)).joined(separator: " ")) }
         }
         draw(page)
         func heard(at x: CGFloat, _ y: CGFloat) throws -> [String] {
@@ -378,8 +372,7 @@ final class ChildScreenTests: ScreenTestCase {
             events = []
             page.move(p, held: false)
             for button in [0, 1] as [UInt32] {
-                page.down(p, button: button, clicks: 1, modifiers: 0)
-                page.up(p, button: button, clicks: 1, modifiers: 0)
+                page.click(p, button: button)
             }
             page.hold(p)
             page.pinch(p, by: 0, .began)
@@ -436,16 +429,12 @@ final class ChildScreenTests: ScreenTestCase {
         layer.passesThroughNonInteractive = true
         var taps: [String] = []
         for screen in [below, pane] {
-            screen.emitted = { name, _ in
-                taps.append(name)
-                return true
-            }
+            screen.hear { name, _ in taps.append(name) }
         }
         for _ in 0 ..< 3 { draw(page) }
         for p in [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 150)] {
             page.move(p, held: false)
-            page.down(p, button: 0, clicks: 1, modifiers: 0)
-            page.up(p, button: 0, clicks: 1, modifiers: 0)
+            page.click(p)
         }
         XCTAssertEqual(taps, ["pane", "below"])
     }
@@ -464,8 +453,7 @@ final class ChildScreenTests: ScreenTestCase {
         above.passesThroughNonInteractive = true
         draw(page)
         func press(_ p: CGPoint, button: UInt32 = 0) {
-            page.down(p, button: button, clicks: 1, modifiers: 0)
-            page.up(p, button: button, clicks: 1, modifiers: 0)
+            page.click(p, button: button)
         }
         press(CGPoint(x: 20, y: 20))
         XCTAssertTrue(page.editing)

@@ -21,8 +21,7 @@ final class HoverTests: ScreenTestCase {
         """)
         let point = CGPoint(x: 15, y: 25)
         screen.move(point, held: false)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.hoverAfterScroll(point)
         XCTAssertEqual(events, ["hover true 15 25"])
         screen.hoverAfterScroll(CGPoint(x: 16, y: 25))
@@ -229,8 +228,7 @@ final class HoverTests: ScreenTestCase {
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)
         let point = CGPoint(x: 10, y: 20)
-        window.down(point, button: 0, clicks: 1, modifiers: 0)
-        window.up(point, button: 0, clicks: 1, modifiers: 0)
+        window.click(point)
         window.exit()
         XCTAssertEqual(events, ["child true 10 20", "child false 10 20"])
     }

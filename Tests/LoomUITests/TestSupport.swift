@@ -395,6 +395,12 @@ class HostTextTestCase: XCTestCase {
 }
 
 extension XCTestCase {
+    func awaitMain(after seconds: Double? = nil) {
+        let turned = expectation(description: "main queue")
+        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { turned.fulfill() } } else { DispatchQueue.main.async { turned.fulfill() } }
+        wait(for: [turned], timeout: 10)
+    }
+
     func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
         write(new)
         addTeardownBlock { write(old) }

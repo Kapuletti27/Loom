@@ -725,10 +725,7 @@ final class GlassTests: DesktopTextTestCase {
         }
         """)
         screen.clock.uptime = { [unowned self] in time }
-        screen.emitted = { [unowned self] name, _ in
-            picked.append(name)
-            return true
-        }
+        screen.hear { [unowned self] name, _ in picked.append(name) }
         draw(screen)
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 25)) { $0.kind == .segments }?.element)
         let origin = screen.window(element).apply(.zero)
@@ -771,10 +768,7 @@ final class GlassTests: DesktopTextTestCase {
         }.frame(width: 400, height: 50)
         """, size: CGSize(width: 400, height: 50))
         var seen: [String] = []
-        screen.emitted = { _, args in
-            seen.append(args.map(\.text).joined())
-            return true
-        }
+        screen.hear { _, args in seen.append(args.map(\.text).joined()) }
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 18)) { $0.kind == .segments }?.element)
         let control = try XCTUnwrap(screen.painter.glassControl(element))
         let left = screen.window(element).apply(control.origin).x
@@ -839,8 +833,7 @@ final class GlassTests: DesktopTextTestCase {
                 time = next
                 draw(screen, size)
             }
-            screen.down(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: centres[2], y: 18))
             XCTAssertEqual(taps().last, "2", gone)
         }
     }
@@ -864,10 +857,7 @@ final class GlassTests: DesktopTextTestCase {
         } } }.fillWidth().fillHeight()
         """, size: size)
         var picked: [String] = []
-        screen.emitted = { _, args in
-            picked.append(args.map(\.text).joined())
-            return true
-        }
+        screen.hear { _, args in picked.append(args.map(\.text).joined()) }
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 18)) { $0.kind == .segments }?.element)
         let control = try XCTUnwrap(screen.painter.glassControl(element)), left = screen.window(element).apply(control.origin).x
         let centres = control.model.layout.pillFrames.map { CGPoint(x: left + $0.midX, y: 18) }
@@ -992,8 +982,7 @@ final class GlassTests: DesktopTextTestCase {
             seen = $1.map(\.text).joined()
             return true
         }
-        screen.down(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 30, y: 12))
         XCTAssertEqual(seen, "false")
     }
 
@@ -1118,10 +1107,7 @@ final class GlassTests: DesktopTextTestCase {
         VStack { Toggle(isOn: $on).frame(width: 44, height: 24).onChange { emit("on", newValue) } }.onPress { emit("press", pressed) }
         """, size: size)
         var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 30, y: 12), held: true)
         screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)

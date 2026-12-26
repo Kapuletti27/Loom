@@ -21,10 +21,7 @@ final class PressTests: ScreenTestCase {
         for (clicks, delay, reenable) in cases {
             let screen = try Screen(document: document, title: "", size: size, state: [:])
             var events: [String] = []
-            screen.emitted = { name, args in
-                events.append(([name] + args.map(\.text)).joined(separator: " "))
-                return true
-            }
+            screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
             screen.clock.uptime = { 0 }
             screen.frame(size, scale: 1, time: 0)
             screen.down(point, button: 0, clicks: clicks, modifiers: 0)
@@ -40,8 +37,7 @@ final class PressTests: ScreenTestCase {
             XCTAssertEqual(events, ["press true", "press false"])
             screen.change(0) { $0.set("locked", .bool(false)) }
             screen.frame(size, scale: 1, time: 1)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
             XCTAssertEqual(events.suffix(3), ["press true", "press false", "tap"])
         }
     }
@@ -82,8 +78,7 @@ final class PressTests: ScreenTestCase {
         """, size: size)
         func click(_ y: CGFloat) {
             let point = CGPoint(x: 50, y: y)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
         }
         click(25)
         click(75)
@@ -97,8 +92,7 @@ final class PressTests: ScreenTestCase {
             .disabled(true).onTap { emit("explain") }
         """, size: size)
         let point = CGPoint(x: 50, y: 50)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         XCTAssertEqual(events, ["explain"])
     }
 
@@ -114,10 +108,9 @@ final class PressTests: ScreenTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
-        screen.down(point, button: 0, clicks: 2, modifiers: 0)
-        screen.up(point, button: 0, clicks: 2, modifiers: 0)
+        screen.click(point, clicks: 2)
         XCTAssertEqual(events, ["explain"])
         events = []
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
@@ -127,8 +120,7 @@ final class PressTests: ScreenTestCase {
         events = []
         XCTAssertEqual(screen.holdDelay(point), 0.5)
         screen.hold(point)
-        screen.down(point, button: 1, clicks: 1, modifiers: 0)
-        screen.up(point, button: 1, clicks: 1, modifiers: 0)
+        screen.click(point, button: 1)
         XCTAssertEqual(events, ["outer", "outer"])
         XCTAssertFalse(screen.accessNodes().contains { $0.allowed.contains(.menu) })
     }
@@ -148,10 +140,9 @@ final class PressTests: ScreenTestCase {
         let size = CGSize(width: 200, height: 120)
         let screen = try Screen(document: doc, title: "", size: size, state: [:])
         var events: [String] = []
-        screen.emitted = { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")); return true }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         func click(_ x: Int, _ y: Int) {
-            screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: x, y: y))
         }
         screen.frame(size, scale: 1, time: 0)
         click(100, 20)
@@ -174,12 +165,11 @@ final class PressTests: ScreenTestCase {
         """), title: "", size: size, state: [:])
         let filters = try Screen(document: LoomCompiler.compile("Rect().fillWidth().fillHeight().takesFocus(false).onTap { emit(\"filter\") }"), title: "", size: size, state: [:])
         var taps = 0
-        filters.emitted = { _, _ in taps += 1; return true }
+        filters.hear { _, _ in taps += 1 }
         window.embedded = { $0 == "screen:filters" ? filters : nil }
         window.frame(size, scale: 1, time: 0)
         for y in [20, 60] {
-            window.down(CGPoint(x: 100, y: y), button: 0, clicks: 1, modifiers: 0)
-            window.up(CGPoint(x: 100, y: y), button: 0, clicks: 1, modifiers: 0)
+            window.click(CGPoint(x: 100, y: y))
         }
         XCTAssertEqual(taps, 1)
         XCTAssertTrue(window.editing)
@@ -197,8 +187,7 @@ final class PressTests: ScreenTestCase {
         screen.up(outside, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true 10 20", "press false 60 -5"])
         events = []
-        screen.down(inside, button: 0, clicks: 2, modifiers: 0)
-        screen.up(inside, button: 0, clicks: 2, modifiers: 0)
+        screen.click(inside, clicks: 2)
         XCTAssertEqual(events, ["press true 10 20", "press false 10 20", "double 10 20"])
         events = []
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
@@ -237,7 +226,7 @@ final class PressTests: ScreenTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 1)
@@ -260,10 +249,7 @@ final class PressTests: ScreenTestCase {
         for (before, after, target) in cases {
             let screen = try Screen(document: document, title: "", size: size, state: ["message": .string(before)])
             var links: [[UInt8]] = []
-            screen.emitted = { _, args in
-                links.append(args.flatMap { $0.text.utf8 })
-                return true
-            }
+            screen.hear { _, args in links.append(args.flatMap { $0.text.utf8 }) }
             screen.frame(size, scale: 1, time: 0)
             screen.down(point, button: 0, clicks: 1, modifiers: 0)
             screen.change(0) { $0.set("message", .string(after)) }
@@ -272,8 +258,7 @@ final class PressTests: ScreenTestCase {
             XCTAssertTrue(links.isEmpty, "\(before) → \(after)")
             links = []
             for clicks in 1...2 {
-                screen.down(point, button: 0, clicks: clicks, modifiers: 0)
-                screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+                screen.click(point, clicks: clicks)
             }
             XCTAssertEqual(links, [Array(target.utf8)])
         }
@@ -308,8 +293,7 @@ final class PressTests: ScreenTestCase {
         let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
         for (control, expected) in controls {
             let screen = try open("VStack { \(control).frame(width: 100, height: 100) }.onPress { emit(\"press\", pressed) }", size: size)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
             XCTAssertEqual(events, expected, control)
         }
     }
@@ -337,8 +321,7 @@ final class PressTests: ScreenTestCase {
             """, size: size)
             for (point, expected) in [(CGPoint(x: 20, y: 20), above), (CGPoint(x: 70, y: 70), ["press true", "press false", "inside"])] {
                 events = []
-                screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                screen.click(point)
                 XCTAssertEqual(events, expected, modifier)
             }
         }
@@ -355,8 +338,7 @@ final class PressTests: ScreenTestCase {
             VStack { \(text).font(size: 40).frame(width: 200, height: 60).textAlign(.center) }
                 .onPress { emit("press", pressed) }.onTextAction { emit("text", phase) }
             """, size: size)
-            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
-            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.click(point, clicks: clicks)
             XCTAssertEqual(events, expected, text)
             XCTAssertEqual(screen.selectedText, selected)
         }
@@ -385,7 +367,7 @@ final class PressTests: ScreenTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         screen.down(CGPoint(x: 50, y: 50), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 50, y: 53), held: true)
@@ -401,7 +383,7 @@ final class PressTests: ScreenTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 0.25)
@@ -419,14 +401,10 @@ final class PressTests: ScreenTestCase {
             .onTap { emit("tap", contains(modifiers, "shift"), join(modifiers, "+")) }
         """, size: size)
         var taps: [[String]] = []
-        screen.emitted = { _, args in
-            taps.append(args.map(\.text))
-            return true
-        }
+        screen.hear { _, args in taps.append(args.map(\.text)) }
         screen.frame(size, scale: 1, time: 0)
         for mask: UInt32 in [0, 1, 4, 8, 13] {
-            screen.down(point, button: 0, clicks: 1, modifiers: mask)
-            screen.up(point, button: 0, clicks: 1, modifiers: mask)
+            screen.click(point, modifiers: mask)
         }
         XCTAssertEqual(taps, [["false", ""], ["true", "shift"], ["false", "option"], ["false", "cmd"], ["true", "shift+cmd+option"]])
     }
@@ -441,8 +419,7 @@ final class PressTests: ScreenTestCase {
         }.padding(20)
         """, size: size)
         for clicks in 1...2 {
-            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
-            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.click(point, clicks: clicks)
         }
         XCTAssertEqual(events, ["tap", "double 30 40", "tap"])
     }
@@ -465,8 +442,7 @@ final class PressTests: ScreenTestCase {
             events = []
             let point = CGPoint(x: 100, y: y)
             for clicks in 1...2 {
-                screen.down(point, button: 0, clicks: clicks, modifiers: 0)
-                screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+                screen.click(point, clicks: clicks)
             }
             screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
             return events

@@ -134,9 +134,7 @@ final class TokenFieldTests: XCTestCase {
         view.runtime.set("toks", .list([.record(["id": .int(4), "title": .string("Dana")])]))
         view.updateNow()
         XCTAssertEqual(f.query, "")
-        let reported = expectation(description: "query reported")
-        DispatchQueue.main.async { reported.fulfill() }
-        wait(for: [reported], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
         XCTAssertEqual(view.runtime.value(of: "seen"), .string(""))
     }

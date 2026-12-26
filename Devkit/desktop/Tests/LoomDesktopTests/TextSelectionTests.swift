@@ -51,8 +51,7 @@ final class TextSelectionTests: XCTestCase {
                     byte += letter.utf8.count
                     for part in [0.1, 0.4, 0.6, 0.9] {
                         let p = CGPoint(x: rect.minX + rect.width * part, y: rect.midY)
-                        screen.down(p, button: 0, clicks: 2, modifiers: 0)
-                        screen.up(p, button: 0, clicks: 2, modifiers: 0)
+                        screen.click(p, clicks: 2)
                         XCTAssertEqual(screen.selectedText, word, "\(letter) at \(part)")
                     }
                 }
@@ -81,11 +80,10 @@ final class TextSelectionTests: XCTestCase {
         }.frame(width: 300, height: 160, alignment: .topLeading)
         """), title: "", size: size, state: [:])
         var taps = 0
-        screen.emitted = { name, _ in taps += name == "tap" ? 1 : 0; return true }
+        screen.hear { name, _ in taps += name == "tap" ? 1 : 0 }
         screen.frame(size, scale: 1, time: 0)
         func press(_ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
-            screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
-            screen.up(p, button: 0, clicks: clicks, modifiers: modifiers)
+            screen.click(p, clicks: clicks, modifiers: modifiers)
             screen.frame(size, scale: 1, time: 0)
         }
         func place(_ id: String, _ range: Range<Int>) throws -> CGRect {

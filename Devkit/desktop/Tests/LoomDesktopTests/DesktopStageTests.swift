@@ -502,8 +502,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 200))
         for point in [CGPoint(x: 50, y: 100), CGPoint(x: 250, y: 100)] {
             outer.move(point, held: false)
-            outer.down(point, button: 0, clicks: 1, modifiers: 0)
-            outer.up(point, button: 0, clicks: 1, modifiers: 0)
+            outer.click(point)
         }
         XCTAssertEqual(tapped, ["tapped"])
         XCTAssertNil(Desktop.stage)
@@ -4517,8 +4516,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.nativeParagraphLink(at: middle)?.target, "loom:open")
         XCTAssertEqual(try XCTUnwrap(view.nativeParagraphLink(at: middle)).frame.midX, middle.x, accuracy: 0.5)
         XCTAssertEqual(view.nativeParagraphWordRange(at: middle), NSRange(location: 8, length: 4))
-        screen.down(CGPoint(x: place.maxX - 3, y: place.midY), button: 0, clicks: 2, modifiers: 0)
-        screen.up(CGPoint(x: place.maxX - 3, y: place.midY), button: 0, clicks: 2, modifiers: 0)
+        screen.click(CGPoint(x: place.maxX - 3, y: place.midY), clicks: 2)
         XCTAssertEqual(view.selectedText, "it")
 
         var copied: [String] = []
@@ -4853,10 +4851,8 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.textAction(at: time)?.cursor, "pointingHand")
         XCTAssertNil(view.textAction(at: far))
         screen.move(time, held: false)
-        screen.down(time, button: 0, clicks: 1, modifiers: 0)
-        screen.up(time, button: 0, clicks: 1, modifiers: 0)
-        screen.down(time, button: 1, clicks: 1, modifiers: 0)
-        screen.up(time, button: 1, clicks: 1, modifiers: 0)
+        screen.click(time)
+        screen.click(time, button: 1)
         screen.move(far, held: false)
         XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
@@ -6152,8 +6148,7 @@ final class DesktopStageTests: XCTestCase {
             _ = screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: wheel, precise: true)
             settle()
             let rect = try XCTUnwrap(view.tokenRect(field, token: Int64(id)))
-            screen.down(CGPoint(x: rect.minX + 4, y: rect.midY), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: rect.minX + 4, y: rect.midY), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: rect.minX + 4, y: rect.midY))
             XCTAssertEqual(selected(), ["P\(id)"])
         }
         screen.key("backspace", modifiers: 0)

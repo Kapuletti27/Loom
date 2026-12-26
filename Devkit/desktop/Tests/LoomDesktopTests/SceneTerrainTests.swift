@@ -19,10 +19,7 @@ final class SceneTerrainTests: ScreenTestCase {
         }.frame(width: 96, height: 96)
         """, size: size, held: true)
         var brush: [Value] = []
-        screen.emitted = { name, args in
-            if name == "brush" { brush = args }
-            return true
-        }
+        screen.hear { name, args in if name == "brush" { brush = args } }
         let capturing = GlassHost.capturing
         GlassHost.capturing = true
         defer { GlassHost.capturing = capturing }
@@ -32,8 +29,7 @@ final class SceneTerrainTests: ScreenTestCase {
         let pixel = (72 * before.width + 120) * 4
         XCTAssertGreaterThan(before.pixels[pixel + 1], before.pixels[pixel])
         let point = CGPoint(x: 60, y: 36)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         XCTAssertEqual(brush.first, .string("field"))
         XCTAssertEqual(try XCTUnwrap(brush.dropFirst().first?.asDouble), 1, accuracy: 0.001)
         XCTAssertEqual(brush.last?.asDouble, 1)

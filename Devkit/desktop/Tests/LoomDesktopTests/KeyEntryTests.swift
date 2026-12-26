@@ -49,8 +49,7 @@ final class KeyEntryTests: ScreenTestCase {
     private func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
 
     private func click(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
-        screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
-        screen.up(p, button: 0, clicks: clicks, modifiers: modifiers)
+        screen.click(p, clicks: clicks, modifiers: modifiers)
         draw(screen)
     }
 
@@ -258,10 +257,7 @@ final class KeyEntryTests: ScreenTestCase {
         }
         """)
         var hovers: [String] = [], session: UInt32?
-        screen.emitted = { name, args in
-            if name == "hover" { hovers.append(args.map(\.text).joined(separator: " ")) }
-            return true
-        }
+        screen.hear { name, args in if name == "hover" { hovers.append(args.map(\.text).joined(separator: " ")) } }
         screen.onFieldSync = { field, _ in session = field?.session }
         click(screen, CGPoint(x: 30, y: 10))
         screen.move(CGPoint(x: 30, y: 60), held: false)

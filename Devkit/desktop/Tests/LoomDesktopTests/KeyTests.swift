@@ -10,10 +10,7 @@ final class KeyTests: ScreenTestCase {
     override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
 
     private func show(_ screen: Screen) -> Screen {
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         Desktop.screen = screen
         return screen
@@ -190,8 +187,7 @@ final class KeyTests: ScreenTestCase {
         child.edit(2, session: session, range: nil, text: "", selected: nil)
         XCTAssertEqual(try press("f", modifiers: 18), ["window search"])
         window.move(CGPoint(x: 100, y: 50), held: false)
-        window.down(CGPoint(x: 100, y: 50), button: 1, clicks: 1, modifiers: 0)
-        window.up(CGPoint(x: 100, y: 50), button: 1, clicks: 1, modifiers: 0)
+        window.click(CGPoint(x: 100, y: 50), button: 1)
         XCTAssertNotNil(child.openMenu)
         XCTAssertEqual(try press("f", modifiers: 18), [])
     }
@@ -204,8 +200,7 @@ final class KeyTests: ScreenTestCase {
         func first() -> [String] {
             events = []
             screen.frame(size, scale: 1, time: 1)
-            screen.down(CGPoint(x: 100, y: 10), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 100, y: 10), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: 100, y: 10))
             return events
         }
         XCTAssertEqual(try press("end"), ["end"])
@@ -294,8 +289,7 @@ final class KeyTests: ScreenTestCase {
         frame(screen, after: 0.05)
         let caught = list.scrollOffset.y
         XCTAssertLessThan(caught, list.pageDistance - 1)
-        screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 50))
         settle(screen)
         XCTAssertEqual(list.scrollOffset.y, caught, accuracy: 0.01)
     }

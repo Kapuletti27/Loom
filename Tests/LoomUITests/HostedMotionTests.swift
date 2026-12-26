@@ -193,9 +193,7 @@ final class HostedMotionTests: XCTestCase {
         let layer = CALayer()
         layer.bounds = CGRect(x: 0, y: 0, width: 25, height: 25)
         XCTAssertTrue(LoomHostedKeyframes.run(brush, on: layer, key: "brush"))
-        let settled = expectation(description: "run ended")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-        wait(for: [settled], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertNotNil(layer.mask)
     }
 

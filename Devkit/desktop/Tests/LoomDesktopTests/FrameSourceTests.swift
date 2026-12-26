@@ -16,11 +16,6 @@ final class FrameSourceTests: ScreenTestCase {
         }
     }
 
-    private func click(_ screen: Screen) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
-    }
-
     func testFrameSourceFollowsTheFramesOfTheWindow() throws {
         let screen = try make("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
         XCTAssertEqual(play(screen, [0, 0.1, 0.2, 0.25]), [0, 100, 200, 250])
@@ -124,10 +119,10 @@ final class FrameSourceTests: ScreenTestCase {
         """)
         XCTAssertEqual(play(screen, [0, 0.1]), [0, 100])
         XCTAssertNotNil(screen.clock.next)
-        click(screen)
+        screen.click(point)
         XCTAssertEqual(play(screen, [0.2, 0.3]), [200, 200])
         XCTAssertNil(screen.clock.next)
-        click(screen)
+        screen.click(point)
         XCTAssertEqual(play(screen, [5, 5.1]), [200, 300])
     }
 

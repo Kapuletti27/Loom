@@ -69,8 +69,7 @@ final class DocumentAudioTests: ScreenTestCase {
     }
 
     private func tap(_ screen: Screen, at point: CGPoint) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 0.1)
     }
 

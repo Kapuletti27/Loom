@@ -45,8 +45,7 @@ final class FieldSpellingTests: DesktopTextTestCase {
     private func menu(_ screen: Screen, _ field: Field, at offset: Int) throws -> EditMenu {
         let caret = try XCTUnwrap(screen.caret(field.session, offset..<offset))
         let p = CGPoint(x: caret.minX + 1, y: caret.midY)
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
+        screen.click(p, button: 1)
         draw(screen)
         return try XCTUnwrap(screen.openMenu)
     }

@@ -438,10 +438,7 @@ final class RowPinsTests: XCTestCase {
         pair.pins.passesThroughNonInteractive = true
         var events: [String] = []
         for screen in [pair.list, pair.pins] {
-            screen.emitted = { name, arguments in
-                events.append("\(name) \(arguments[0].text)")
-                return true
-            }
+            screen.hear { name, arguments in events.append("\(name) \(arguments[0].text)") }
         }
         func click(_ y: CGFloat) {
             pair.page.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
@@ -461,10 +458,7 @@ final class RowPinsTests: XCTestCase {
         pair.pins.passesThroughNonInteractive = true
         var hovered: [String] = []
         for screen in [pair.list, pair.pins] {
-            screen.emitted = { name, arguments in
-                hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name }
-                return true
-            }
+            screen.hear { name, arguments in hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name } }
         }
         pair.scroll(to: 440)
         pair.page.move(CGPoint(x: 50, y: 40), held: false)

@@ -12,7 +12,7 @@ final class AppearanceTests: ScreenTestCase {
         }.onAppear { emit("root"); ready = true }
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(events, ["root", "child"])
         screen.frame(size, scale: 1, time: 1)
@@ -28,7 +28,7 @@ final class AppearanceTests: ScreenTestCase {
         }
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(events.isEmpty)
         screen.show(["done": .bool(true)])

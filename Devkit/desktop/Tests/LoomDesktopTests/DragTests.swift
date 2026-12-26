@@ -38,8 +38,7 @@ final class DragTests: ScreenTestCase {
         XCTAssertEqual(drag(screen, start, next), ["drag 1 false true", "drag 1 true false"])
         XCTAssertEqual(drag(screen, start, start), ["tap"])
         events = []
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.up(next, button: 0, clicks: 1, modifiers: 0)
+        screen.click(start, to: next)
         XCTAssertEqual(events, ["drag 1 true true"])
     }
 
@@ -65,8 +64,7 @@ final class DragTests: ScreenTestCase {
         XCTAssertEqual(press(125, by: 0), ["plain"])
         XCTAssertEqual(press(125, by: 1), [])
         events = []
-        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 101, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 25), to: CGPoint(x: 101, y: 25))
         XCTAssertEqual(events, ["drag 1 true"])
         screen.dragThreshold = 10
         XCTAssertEqual(press(25, by: 9), ["tap"])

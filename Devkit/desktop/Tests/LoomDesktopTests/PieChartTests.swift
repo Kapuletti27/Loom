@@ -16,10 +16,7 @@ final class PieChartTests: XCTestCase {
         ZStack { PieChart(items, text: total).frame(width: 300, height: 200).onChange { emit("picked", newValue) }\(extra) }
         """
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { [weak self] _, args in
-            self?.picked.append(args.map(\.text).joined())
-            return true
-        }
+        screen.hear { [weak self] _, args in self?.picked.append(args.map(\.text).joined()) }
         screen.frame(size, scale: 2, time: 0)
         return (screen, try XCTUnwrap(screen.runtime.root.firstPie))
     }
@@ -114,8 +111,7 @@ final class PieChartTests: XCTestCase {
         let p = point(chart, 0)
         screen.move(p, held: false)
         settle(screen, from: 4, to: 5)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         screen.frame(size, scale: 2, time: 5.1)
         XCTAssertNotNil(chart.state.leaving)
         XCTAssertEqual(screen.painter.wake, 1.0 / 60)
@@ -127,8 +123,7 @@ final class PieChartTests: XCTestCase {
         settle(screen, from: 6, to: 7)
         XCTAssertNotNil(chart.state.bubble)
         let hole = CGPoint(x: 150, y: 100)
-        screen.down(hole, button: 0, clicks: 1, modifiers: 0)
-        screen.up(hole, button: 0, clicks: 1, modifiers: 0)
+        screen.click(hole)
         XCTAssertEqual(picked, ["a"])
     }
 
@@ -138,8 +133,7 @@ final class PieChartTests: XCTestCase {
         settle(screen)
         screen.move(p, held: false)
         settle(screen, from: 4, to: 5)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         XCTAssertEqual(picked, ["a"])
         screen.send("more")
         settle(screen, from: 5, to: 9)
@@ -193,8 +187,7 @@ final class PieChartTests: XCTestCase {
         let (screen, element) = try open(".disabled(true).onTap { emit(\"explain\", \"why\") }")
         settle(screen)
         let p = point(PieChart.of(element), 0)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         XCTAssertEqual(picked, ["why"])
     }
 

@@ -274,10 +274,8 @@ final class SceneTests: ScreenTestCase {
             + ".frame(width: 200, height: 100); Text(\"Hello\").size(40).selectable().frame(width: 200, height: 100) }")
         screen.frame(size, scale: 1, time: 0)
         let word = CGPoint(x: 40, y: 150)
-        screen.down(word, button: 0, clicks: 2, modifiers: 0)
-        screen.up(word, button: 0, clicks: 2, modifiers: 0)
-        screen.down(word, button: 1, clicks: 1, modifiers: 0)
-        screen.up(word, button: 1, clicks: 1, modifiers: 0)
+        screen.click(word, clicks: 2)
+        screen.click(word, button: 1)
         XCTAssertNotNil(screen.openMenu)
         screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
         XCTAssertEqual(events, [])
@@ -329,8 +327,7 @@ final class SceneTests: ScreenTestCase {
         """)
         screen.frame(size, scale: 1, time: 0)
         click(screen, CGPoint(x: 100, y: 100))
-        screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 2, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 100), button: 0, clicks: 2, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 100), clicks: 2)
         XCTAssertEqual(events, ["tap3d", "tap3d"])
     }
 

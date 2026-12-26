@@ -125,9 +125,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
 
     private func turnMainQueue() {
         for _ in 0..<6 {
-            let turned = expectation(description: "main queue")
-            DispatchQueue.main.async { turned.fulfill() }
-            wait(for: [turned], timeout: 5)
+            awaitMain()
         }
     }
 

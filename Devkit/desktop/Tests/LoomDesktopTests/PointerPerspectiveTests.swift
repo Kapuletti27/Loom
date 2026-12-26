@@ -13,10 +13,7 @@ final class PointerPerspectiveTests: XCTestCase {
         events = []
         let screen = try Screen(document: LoomCompiler.compile("\(states)\nZStack {\n\(body)\n}.fillWidth().fillHeight()"), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.emitted = { _, args in
-            self.events.append(args.compactMap(\.asDouble))
-            return true
-        }
+        screen.hear { _, args in self.events.append(args.compactMap(\.asDouble)) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

@@ -27,8 +27,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) {
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y))
     }
 
     private func press(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) -> String? {

@@ -8,10 +8,7 @@ import XCTest
 final class PointerHoverTests: ScreenTestCase {
     private func open(_ source: String) throws -> Screen {
         let screen = try make(source)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

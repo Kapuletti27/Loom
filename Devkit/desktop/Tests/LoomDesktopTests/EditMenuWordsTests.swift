@@ -19,7 +19,7 @@ final class EditMenuWordsTests: XCTestCase {
 
     private func field(_ strings: [String: String], _ modifiers: String = "") throws -> (screen: Screen, menu: EditMenu) {
         let screen = try open("state text = \"word\"\nTextField(\"Name\", text: $text)\(modifiers).fillWidth().fillHeight()", strings)
-        rightClick(screen, CGPoint(x: 5, y: 150))
+        screen.click(CGPoint(x: 5, y: 150), button: 1)
         return (screen, try XCTUnwrap(screen.openMenu))
     }
 
@@ -44,14 +44,14 @@ final class EditMenuWordsTests: XCTestCase {
 
     func testTheCopyMenusAreInTheLanguageOfTheApp() throws {
         let screen = try open("Text(\"[terms](https://example.com/terms)\").markdown().selectable().frame(width: 900, height: 300).onLink { emit(\"link\", url) }", russian)
-        rightClick(screen, try middle(of: screen))
+        screen.click(try middle(of: screen), button: 1)
         XCTAssertEqual(screen.openMenu?.rows.map(\.command), [.copyLink])
         XCTAssertEqual(screen.openMenu?.copied, "https://example.com/terms")
         XCTAssertEqual(screen.accessNodes().map(\.label), ["Копировать ссылку"])
         let text = try open("Text(\"word\").selectable().frame(width: 900, height: 300)", russian), word = try middle(of: text)
         for clicks in 1...2 { text.down(word, button: 0, clicks: clicks, modifiers: 0) }
         text.up(word, button: 0, clicks: 2, modifiers: 0)
-        rightClick(text, word)
+        text.click(word, button: 1)
         XCTAssertEqual(text.openMenu?.copied, "word")
         XCTAssertEqual(text.accessNodes().map(\.label), ["Копировать"])
     }
