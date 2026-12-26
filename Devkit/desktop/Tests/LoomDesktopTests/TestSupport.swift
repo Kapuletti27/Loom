@@ -93,7 +93,6 @@ class DesktopStageTextTestCase: DesktopStageTestCase {
     }
 }
 
-#if LOOM_PORTABLE
 final class TestSheet: LoomHostView, PaintedPane {
     var picture: UInt32?
     let cursor: UInt32 = 2
@@ -140,7 +139,6 @@ class HostedEditorTestCase: DesktopStageTextTestCase {
         editor.attach(to: view)
     }
 }
-#endif
 
 extension DesktopStage {
     func draw(in size: CGSize, at time: Double = 0) {

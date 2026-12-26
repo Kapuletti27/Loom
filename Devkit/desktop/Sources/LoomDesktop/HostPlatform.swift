@@ -82,6 +82,7 @@ extension Desktop {
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
+        willTerminate = Platform.current.application.notification(.willTerminate)
         if followsSystem { followSystem() }
         Screen.beep = { Platform.current.sounds.beep() }
         readPlatformRows()
