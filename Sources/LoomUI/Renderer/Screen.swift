@@ -3756,12 +3756,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let back = name == "home" || name == "up"
             #if os(Windows)
             if command, edit.multiline, name == "up" || name == "down" {
-                let text = edit.text
-                let at = String.Index(utf16Offset: edit.caret, in: text)
-                let newline = back
-                    ? text[..<at].dropLast().lastIndex(where: \.isNewline)
-                    : text[at...].firstIndex(where: \.isNewline)
-                if let newline { return move(text.index(after: newline).utf16Offset(in: text)) }
+                return move(LoomFieldCaret.paragraphStep(in: edit.text as NSString, from: edit.caret, forward: !back))
             }
             #endif
             guard !command else { return move(back ? 0 : edit.length) }
