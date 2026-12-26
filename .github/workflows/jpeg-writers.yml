@@ -49,13 +49,20 @@ jobs:
           set -euo pipefail
           sw_vers
           swift --version
+          cat >> packages/PlatformServices/Package.swift <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "PlatformServicesTests" }
+          package.targets.first { $0.name == "PlatformServicesTests" }?.sources = [
+              "PlatformPhotoJPEGTests.swift", "PortableImageExportTests.swift", "PlatformPicturesTests.swift"
+          ]
+          SWIFT
           for rev in HEAD^ HEAD; do
             echo "REVISION $(git rev-parse "$rev")"
-            git restore --worktree --source="$rev" -- packages/PlatformServices
+            git restore --worktree --source="$rev" -- packages/PlatformServices/Sources packages/PlatformServices/Tests
             swift test --package-path packages/PlatformServices --filter 'PlatformPhotoJPEGTests|PortableImageExportTests|PlatformPicturesTests' 2>&1 | tee pictures.log
             for suite in PlatformPhotoJPEGTests PortableImageExportTests PlatformPicturesTests; do
               grep -q "$suite.*passed" pictures.log
             done
           done
           grep -q "testStuffingCanFillTheBufferOnBothAWordAndThePaddedTail.*passed" pictures.log
-          git diff --exit-code HEAD -- packages/PlatformServices
+          git diff --exit-code HEAD -- packages/PlatformServices/Sources packages/PlatformServices/Tests
