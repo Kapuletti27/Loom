@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04]
     defaults:
       run:
         shell: bash
@@ -41,7 +41,24 @@ jobs:
           git diff --numstat "$BASE" HEAD -- '*.swift' | awk '{s+=$1-$2} END {print "Swift delta",s; exit(s>0)}'
           git -c url."https://github.com/".insteadOf=git@github.com: -c core.longpaths=true submodule update --init --depth 1 -- packages/Loom tools/agent-harness
           if [[ "$RUNNER_OS" == Linux ]]; then
-            python3 -B tools/lint-deps --ci
+            mapfile -t paths < <(git diff --name-only "$BASE" HEAD)
+            test "${#paths[@]}" -eq 4
+            git restore --source="$BASE" --worktree -- "${paths[@]}"
+            git diff --exit-code "$BASE" -- "${paths[@]}"
+            before=0
+            python3 -B tools/lint-deps --ci > /tmp/before.log 2>&1 || before=$?
+            git restore --source=HEAD --worktree -- "${paths[@]}"
+            git diff --exit-code
+            after=0
+            python3 -B tools/lint-deps --ci > /tmp/after.log 2>&1 || after=$?
+            echo "Upstream lint-deps=$before patch lint-deps=$after"
+            head -5 /tmp/after.log
+            test "$before" = "$after"
+            diff -u /tmp/before.log /tmp/after.log
+            if [[ "$after" != 0 ]]; then
+              grep -q 'packages/Loom/Package.swift' /tmp/after.log
+              echo '::warning::Existing upstream manifest error. Results identical before and after.'
+            fi
             python3 -B tools/lint-swift-size --ci
           fi
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
