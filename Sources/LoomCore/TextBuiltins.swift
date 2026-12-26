@@ -153,13 +153,13 @@ public enum LoomText {
             let lead = bytes[i]
             if lead < 0x80 {
                 if lead &- 65 < 26 {
-                    bytes[i] = lead + 32
+                    bytes[i] = lead | 0x20
                     changed = true
                 }
                 i += 1
                 continue
             }
-            let next = i + 1 < bytes.count ? bytes[i + 1] : 0
+            let next = bytes[i + 1]
             switch lead {
             case 0xD0:
                 if next < 0x90 {
@@ -175,11 +175,7 @@ public enum LoomText {
                     changed = true
                 }
                 i += 2
-            case 0xC2:
-                guard next >= 0x80, next < 0xC0 else { return nil }
-                i += 2
             case 0xC3:
-                guard next >= 0x80, next < 0xC0 else { return nil }
                 if latinCapital(next) {
                     bytes[i + 1] = next + 0x20
                     changed = true
