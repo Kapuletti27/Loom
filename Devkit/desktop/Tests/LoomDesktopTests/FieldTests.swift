@@ -76,6 +76,15 @@ final class FieldTests: ScreenTestCase {
         }
     }
 
+    private func focusedField(_ screen: Screen, _ id: String, size: CGSize? = nil, afterFocus: () -> Void = {}) throws -> Field {
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        if let size { screen.frame(size, scale: 1, time: 0) }
+        XCTAssertTrue(screen.focus(on: id))
+        afterFocus()
+        return try XCTUnwrap(focused)
+    }
+
     func testExternalReplacementBringsTheCaretBackIntoView() throws {
         prepareDesktopText()
         let size = CGSize(width: 200, height: 100)
@@ -83,11 +92,9 @@ final class FieldTests: ScreenTestCase {
         state text = ""
         VStack { TextField("Message", text: $text).id("message").frame(width: 120, height: 32) }
         """#, size: size)
-        var synced: Field?
-        screen.onFieldSync = { field, _ in synced = field }
-        XCTAssertTrue(screen.focus(on: "message"))
-        screen.type(String(repeating: "a long message ", count: 12))
-        let field = try XCTUnwrap(synced)
+        let field = try focusedField(screen, "message") {
+            screen.type(String(repeating: "a long message ", count: 12))
+        }
         XCTAssertGreaterThan(field.shift, 0)
         screen.change(0) { $0.set("text", .string("")) }
         screen.frame(size, scale: 1, time: 1)
@@ -125,13 +132,10 @@ final class FieldTests: ScreenTestCase {
         on clear() { text = "" }
         VStack { TextField("Message", text: $text).frame(width: 120, height: 32).id("name") }
         """, size: size)
-        var focused: Field?
-        screen.onFieldSync = { field, _ in focused = field }
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(screen.focus(on: "name"))
-        screen.type(String(repeating: "long message ", count: 12))
-        screen.frame(size, scale: 1, time: 0.1)
-        let field = try XCTUnwrap(focused)
+        let field = try focusedField(screen, "name", size: size) {
+            screen.type(String(repeating: "long message ", count: 12))
+            screen.frame(size, scale: 1, time: 0.1)
+        }
         XCTAssertGreaterThan(field.shift, 0)
         XCTAssertTrue(screen.send("clear"))
         screen.frame(size, scale: 1, time: 0.2)
@@ -141,10 +145,7 @@ final class FieldTests: ScreenTestCase {
 
     func testHostReplacementInvalidatesTheColumnAtTheSameOffset() throws {
         let screen = try nameScreen()
-        var focused: Field?
-        screen.onFieldSync = { field, _ in focused = field }
-        XCTAssertTrue(screen.focus(on: "name"))
-        let field = try XCTUnwrap(focused)
+        let field = try focusedField(screen, "name")
         screen.setText("name", "\u{e9}ab", caret: 3)
         field.place(FieldSpot(offset: 3, line: 0, column: 24))
         XCTAssertNotNil(field.spot)
@@ -239,11 +240,7 @@ final class FieldTests: ScreenTestCase {
         state name = ""
         VStack { TextField("Name", text: $name).id("name").onChange { name = replace(newValue, " ", "") } }
         """, size: size)
-        var focused: Field?
-        screen.onFieldSync = { field, _ in focused = field }
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(screen.focus(on: "name"))
-        let field = try XCTUnwrap(focused)
+        let field = try focusedField(screen, "name", size: size)
         for (frame, draft) in ["ni", "ni h", "ni hao"].enumerated() {
             screen.edit(1, session: field.session, range: nil, text: draft, selected: nil)
             screen.frame(size, scale: 1, time: Double(frame))
@@ -514,11 +511,7 @@ final class FieldTests: ScreenTestCase {
         state note = "\(note)"
         VStack { \(kind)("Note", text: $note)\(options).id("note").fillWidth() }
         """, size: size)
-        var focused: Field?
-        screen.onFieldSync = { field, _ in focused = field }
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(screen.focus(on: "note"))
-        return (screen, try XCTUnwrap(focused))
+        return (screen, try focusedField(screen, "note", size: size))
     }
 
     private func point(_ screen: Screen, _ field: Field, on letter: Int, _ part: CGFloat = 0.5) throws -> CGPoint {
@@ -549,12 +542,10 @@ final class FieldTests: ScreenTestCase {
         for (kind, text, rightToLeft) in [("TextField", "a line that is longer than its field     ", false), ("TextField", "one     ", true), ("SearchField", "one     ", true)] {
             let size = CGSize(width: 200, height: 40)
             let screen = try make("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note).id(\"note\").frame(width: 160) }", size: size, rightToLeft: rightToLeft)
-            var focused: Field?
-            screen.onFieldSync = { field, _ in focused = field }
-            screen.frame(size, scale: 1, time: 0)
-            XCTAssertTrue(screen.focus(on: "note"))
-            screen.type(text)
-            let field = try XCTUnwrap(focused), layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            let field = try focusedField(screen, "note", size: size) {
+                screen.type(text)
+            }
+            let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
             XCTAssertEqual(field.edit.caret, text.count)
             XCTAssertGreaterThan(layout.caret(field.edit.caret).minX, layout.caret(field.edit.caret - 1).minX)
             XCTAssertLessThanOrEqual(layout.caret(field.edit.caret).maxX, layout.area.maxX, kind)
@@ -657,11 +648,7 @@ final class FieldTests: ScreenTestCase {
                 if count(note) > 40 { Rect().frame(width: 60, height: 40) }
             }
             """, size: CGSize(width: 200, height: 40))
-            var focused: Field?
-            screen.onFieldSync = { field, _ in focused = field }
-            screen.frame(CGSize(width: 200, height: 40), scale: 1, time: 0)
-            XCTAssertTrue(screen.focus(on: "note"))
-            let field = try XCTUnwrap(focused), element = try XCTUnwrap(field.element)
+            let field = try focusedField(screen, "note", size: CGSize(width: 200, height: 40)), element = try XCTUnwrap(field.element)
             func check(_ step: String, width: CGFloat) {
                 screen.frame(CGSize(width: width, height: 40), scale: 1, time: 0)
                 let layout = FieldLayout(element, screen.type, field: field, texts: screen.painter.texts), caret = layout.caret(field.edit.caret)
@@ -690,13 +677,10 @@ final class FieldTests: ScreenTestCase {
             on change { changed = true }
             VStack { TextField("Note", text: $note)\(options).id("note").frame(width: 120, height: 40) }
             """, size: size, rightToLeft: rightToLeft)
-            var focused: Field?
-            screen.onFieldSync = { field, _ in focused = field }
-            screen.frame(size, scale: 1, time: 0)
-            XCTAssertTrue(screen.focus(on: "note"))
-            screen.key("end", modifiers: 0)
-            screen.frame(size, scale: 1, time: 0)
-            let field = try XCTUnwrap(focused)
+            let field = try focusedField(screen, "note", size: size) {
+                screen.key("end", modifiers: 0)
+                screen.frame(size, scale: 1, time: 0)
+            }
             func layout() throws -> FieldLayout { FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts) }
             let before = try layout().sizes
             screen.send("change")
@@ -724,11 +708,7 @@ final class FieldTests: ScreenTestCase {
         for (options, start) in [("", 10.0), (".lineLimit(3)", 10), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 10)] {
             let size = CGSize(width: 200, height: 40)
             let screen = try make("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }", size: size, rightToLeft: true)
-            var focused: Field?
-            screen.onFieldSync = { field, _ in focused = field }
-            screen.frame(size, scale: 1, time: 0)
-            XCTAssertTrue(screen.focus(on: "note"))
-            let field = try XCTUnwrap(focused), element = try XCTUnwrap(field.element)
+            let field = try focusedField(screen, "note", size: size), element = try XCTUnwrap(field.element)
             func caret() -> CGRect { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret) }
             XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
             screen.key("home", modifiers: 0)
