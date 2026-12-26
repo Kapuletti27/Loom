@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 06e47637a305ee134455c1587ee8ba48dd51f539
-          fetch-depth: 3
+          ref: 9ed73475acea047b89eeb0a6470208f4383c78f0
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify source and patch
         shell: bash
@@ -30,11 +30,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~2)" = "fa2fbbfa4f9050aa49932b25e22dfdbc7136723d"
-          test "$(git rev-parse HEAD)" = "06e47637a305ee134455c1587ee8ba48dd51f539"
-          git diff --check HEAD~2 HEAD
-          git diff --shortstat HEAD~2 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~2 HEAD
+          test "$(git rev-parse HEAD~3)" = "fa2fbbfa4f9050aa49932b25e22dfdbc7136723d"
+          test "$(git rev-parse HEAD)" = "9ed73475acea047b89eeb0a6470208f4383c78f0"
+          git diff --check HEAD~3 HEAD
+          git diff --shortstat HEAD~3 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~3 HEAD
       - if: runner.os == 'Windows'
         uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
@@ -110,7 +110,7 @@ jobs:
             prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           fi
           "${prefix[@]}" swift --version
-          for rev in HEAD~2 HEAD; do
+          for rev in HEAD~3 HEAD; do
             echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
             git restore --source="$rev" --worktree -- Sources/LoomCore/PathData.swift Sources/LoomCompiler/SVG.swift
             "${prefix[@]}" swift test "${flags[@]}" > suites.log 2>&1 || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
