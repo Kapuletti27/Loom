@@ -1,0 +1,98 @@
+name: Verify shared field and selection drag test setup (Loom 3576)
+on:
+  push:
+    branches: [experiment/field-drag-fixtures-3576]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
+  CANDIDATE: c29c5c6a4ef0b434ffed070679d8928c92e5d3c0
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm only the two test fixtures changed
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
+          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 2
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          cd Devkit/desktop/Tests/LoomDesktopTests
+          test "$(git hash-object FieldTests.swift)" = 09d69b31d64754146484112e1ab5808ba786c04d
+          test "$(git hash-object TextDragTests.swift)" = fd1463bdc8865f18daedf1cf4a7d429eb630f666
+          for file in FieldTests.swift TextDragTests.swift; do
+            git show "$BASE:Devkit/desktop/Tests/LoomDesktopTests/$file" | grep -E '^[ ]+func test' > "$RUNNER_TEMP/$file.before"
+            grep -E '^[ ]+func test' "$file" | diff -u "$RUNNER_TEMP/$file.before" -
+          done
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - name: Verify 77 field tests and 14 text drag tests
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          log="$RUNNER_TEMP/fixtures.log"
+          "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](FieldTests|TextDragTests)/' 2>&1 | tee "$log"
+          for count in 77 14 91; do
+            grep -Fq "Executed $count tests, with 0 failures (0 unexpected)" "$log"
+          done
+          git diff --exit-code -- Sources Devkit
