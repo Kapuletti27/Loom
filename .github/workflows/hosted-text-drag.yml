@@ -1,0 +1,106 @@
+name: Check same-window text transfers in the hosted editor (Loom 3576)
+on:
+  push:
+    branches: [experiment/hosted-text-drag-3576]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  UPSTREAM: a38ea27b7576d9fdfecd23527fb22da81dcf408c
+  FILE: Devkit/desktop/Tests/LoomDesktopTests/HostedPrimarySelectionTests.swift
+jobs:
+  reproduce:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the source and test patch
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD^)" = "$UPSTREAM"
+          test "$(git rev-parse "HEAD:$FILE")" = "66118bb8613bdefeac649513a13911b927305c3d"
+          git diff --exit-code "$UPSTREAM" -- Sources Devkit Tests Package.swift
+          git apply --check experiments/text-drag/repro.patch
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - name: Run the existing mouse, drag and external drop controls, then isolate both directions
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/controls.log"
+          grep -Eq 'Executed 24 tests, with 0 failures' "$RUNNER_TEMP/controls.log"
+          git apply experiments/text-drag/repro.patch
+          git diff --exit-code -- Sources
+          test "$(git diff --name-only -- Devkit)" = "$FILE"
+          set +e
+          "${run[@]}" --jobs 3 --filter 'HostedPrimarySelectionTests.testSelectionFrom' 2>&1 | tee "$RUNNER_TEMP/probe.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          git restore -- "$FILE"
+          git diff --exit-code -- Sources Devkit
+          interpreter=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then interpreter=python; fi
+          "$interpreter" - "$RUNNER_TEMP/probe.log" "$status" <<'PY'
+          import pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          errors = log.split("error:")[1:]
+          if int(sys.argv[2]) != 1 or len(errors) != 2 or not re.search(r"Executed 2 tests?, with 2 failures \(0 unexpected\)", log):
+              sys.exit("Unexpected result. Inspect the two controls before considering a fix.")
+          for direction in ("editor-to-field", "field-to-editor"):
+              if sum(direction in block and "XCTAssertEqual" in block for block in errors) != 1:
+                  sys.exit("No isolated failure for " + direction)
+          print("Baseline reproduces both missing transfers. No product changes tested.")
+          PY
