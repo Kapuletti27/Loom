@@ -59,6 +59,7 @@ public struct Access {
         var actions = LoomAccessibilityActions()
         var names: [String] { actions.names }
         public var link: String?
+        var textAction: LoomTextActionHit?
         var panel: AnyObject?
         var owner: AnyObject?
         var hostedID: UInt64?
@@ -106,7 +107,7 @@ public struct Access {
         }
     }
 
-    static let scrollPart = UInt32.max
+    static let scrollPart = UInt32.max, actionPart: UInt32 = 1 << 31
 
     let screen: Screen
     let type: Typesetter
@@ -155,10 +156,10 @@ public struct Access {
                                                         includesOffscreen: isSegmentItem, trusted: screen.runtime.trust == .app)
     }
 
-    private func visit(_ e: Element, in area: CGRect, _ found: inout [Node], underBusy: Bool = false) {
+    private func visit(_ e: Element, in area: CGRect, _ found: inout [Node], underBusy: Bool = false, inheritedMenu: Bool? = nil) {
         let s = e.style
         if s.hidden || LoomAccessibilityRole.isWithheld(s.accessibilityRole, readsSensitive: readsSensitive) || leavesOut(e) { return }
-        let start = found.count
+        let start = found.count, menu = (inheritedMenu ?? (e.parent?.menuOwner != nil)) || e.opensMenu
         func markBusy(from first: Int) {
             let loading = screen.spokenWord("Loading")
             for i in first..<found.count where !found[i].busy { found[i].markBusy(loading) }
@@ -193,7 +194,7 @@ public struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.link = e.singleLink(in: text)
-            node.allowed.formUnion(allowed(e, link: node.link != nil))
+            node.allowed.formUnion(allowed(e, link: node.link != nil, menu: menu))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
             if !waiting {
@@ -201,6 +202,7 @@ public struct Access {
             }
             if hidesText { (node.value, node.range) = ("", nil) }
             add(&node)
+            if e.kind == .text, !s.spans.isNull { add(textActions(e)) }
             if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
             guard LoomAccessibilityRole.exposesNestedChildren(named: s.accessibilityRole) else {
                 e.forEachDescendant { _ = read($0) }
@@ -215,9 +217,9 @@ public struct Access {
         }
         if e.isPager {
             guard let page = e.layoutChildren.dropFirst(e.selectedPage).first else { return }
-            return visit(page, in: inside, &found, underBusy: screen.runtime.hasBeenBusy && pathToRow(page).dropFirst().contains { $0.style.busy })
+            return visit(page, in: inside, &found, underBusy: screen.runtime.hasBeenBusy && pathToRow(page).dropFirst().contains { $0.style.busy }, inheritedMenu: menu)
         }
-        for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
+        for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found, inheritedMenu: menu) }
     }
 
     private func scrolling(_ e: Element) -> Node {
@@ -236,12 +238,13 @@ public struct Access {
                      focused: field?.element === e, allowed: allowed(e).subtracting(.edit))]
     }
 
-    private func allowed(_ e: Element, link: Bool = false) -> Allowed {
+    private func allowed(_ e: Element, link: Bool = false, menu: Bool? = nil) -> Allowed {
         let s = e.style
         var allowed: Allowed = [.reveal]
-        if Screen.opensMenu(e) { allowed.insert(.menu) }
+        let fieldEntry = Field.takes(e)
+        if !s.disabled && (fieldEntry ? e.opensMenu : menu ?? (e.menuOwner != nil)) { allowed.insert(.menu) }
         if e.kind == .searchField, !s.disabled, field?.element !== e { allowed.insert(.press) }
-        if Field.takes(e) { return s.disabled ? allowed : allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
+        if fieldEntry { return s.disabled ? allowed : allowed.union(Field.secret(e) ? .focus : [.focus, .edit]) }
         let pressable = Screen.interactive(e) && (![.chart, .chartPreview, .chartLegend].contains(e.kind) || s.onTap != nil)
         let offered = e.takesAccessibilityActions(interactive: pressable, trust: screen.runtime.trust, link: link, hasAdjustables: hasAdjustables)
         if offered.press { allowed.insert(.press) }
@@ -296,6 +299,13 @@ public struct Access {
                      value: segment.groupValue, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)] + buttons
     }
 
+    private func textActions(_ e: Element) -> [Node] {
+        screen.textActions(of: e).map { label, hit in
+            Node(element: e, screen: screen, part: Self.actionPart + UInt32(hit.index), role: .link, frame: place(e).bounds(hit.frame), label: label,
+                 enabled: !e.style.disabled, allowed: e.style.disabled ? .reveal : [.press, .menu, .reveal], textAction: hit)
+        }
+    }
+
     private func links(_ e: Element) -> [Node] {
         let pose = place(e), actions = allowed(e, link: true).intersection([.press, .reveal])
         return type.links(e).enumerated().map { index, link in
@@ -315,7 +325,7 @@ extension Access: LoomAccessibilityReader {
     public var hasAdjustables: Bool { screen.runtime.hasAdjustables }
     public func pressAction(for e: Element) -> Int32? { (screen.runtime.trust == .app ? e.style.onAccessibilityPress : nil) ?? e.style.onTap }
     public func isReadable(_ e: Element) -> Bool { !embedded(e).isEmpty || shownRole(e) != nil }
-    public func offersTextActions(_ e: Element) -> Bool { false }
+    public func offersTextActions(_ e: Element) -> Bool { type.hosted(e)?.actions.isEmpty == false && LoomTextActionRules.handler(of: e) != nil }
     public func secretText(_ e: Element) -> String? { type.secret(e.style) }
     public func readsParts(of e: Element) -> Bool { !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) }
     public func shownChoice(_ e: Element) -> Bool { screen.painter.toggleChoice(e) ?? (e.style.value != 0) }
