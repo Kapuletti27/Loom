@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 4a097152487b7d46b08862551c0e061879263190
-          fetch-depth: 2
+          ref: 239699d22a05916a34852b8f3d7b6caee88ae720
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify source and patch
         shell: bash
@@ -30,14 +30,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~1)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
-          test "$(git rev-parse HEAD)" = "4a097152487b7d46b08862551c0e061879263190"
-          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "3abeb627077facaba47e6fadea2514c07a76609f"
-          test "$(git rev-parse HEAD~1:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
-          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 2
-          git diff --check HEAD~1 HEAD
-          git diff --shortstat HEAD~1 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~1 HEAD
+          test "$(git rev-parse HEAD~2)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
+          test "$(git rev-parse HEAD)" = "239699d22a05916a34852b8f3d7b6caee88ae720"
+          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "65b501cb4997b2b0c05bccd3d20eff14756048fe"
+          test "$(git rev-parse HEAD~2:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
+          test "$(git diff --name-only HEAD~2 HEAD | wc -l)" -eq 2
+          git diff --check HEAD~2 HEAD
+          git diff --shortstat HEAD~2 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~2 HEAD
       - if: runner.os == 'Windows'
         uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
@@ -92,7 +92,7 @@ jobs:
             prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           fi
           "${prefix[@]}" swift --version
-          for rev in HEAD~1 HEAD; do
+          for rev in HEAD~2 HEAD; do
             echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
             git restore --source="$rev" --worktree -- Sources/LoomCore/TextBuiltins.swift
             "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
@@ -117,8 +117,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 4a097152487b7d46b08862551c0e061879263190
-          fetch-depth: 2
+          ref: 239699d22a05916a34852b8f3d7b6caee88ae720
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify source and patch
         shell: bash
@@ -127,14 +127,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~1)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
-          test "$(git rev-parse HEAD)" = "4a097152487b7d46b08862551c0e061879263190"
-          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "3abeb627077facaba47e6fadea2514c07a76609f"
-          test "$(git rev-parse HEAD~1:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
-          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 2
-          git diff --check HEAD~1 HEAD
-          git diff --shortstat HEAD~1 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~1 HEAD
+          test "$(git rev-parse HEAD~2)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
+          test "$(git rev-parse HEAD)" = "239699d22a05916a34852b8f3d7b6caee88ae720"
+          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "65b501cb4997b2b0c05bccd3d20eff14756048fe"
+          test "$(git rev-parse HEAD~2:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
+          test "$(git diff --name-only HEAD~2 HEAD | wc -l)" -eq 2
+          git diff --check HEAD~2 HEAD
+          git diff --shortstat HEAD~2 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~2 HEAD
       - if: runner.os == 'Windows'
         uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
@@ -155,7 +155,7 @@ jobs:
           "${prefix[@]}" swiftc --version
           for v in old new; do
             ref=HEAD
-            if [[ "$v" == old ]]; then ref=HEAD~1; fi
+            if [[ "$v" == old ]]; then ref=HEAD~2; fi
             cat > "$v.swift" <<'SWIFT'
           import Foundation
           import Dispatch
@@ -169,7 +169,10 @@ jobs:
           }
           enum LoomText {
           SWIFT
-            git show "$ref:Sources/LoomCore/TextBuiltins.swift" | sed -n '/^    static func lower(_ value:/,/^    static func capitalized(_ text:/ { /static func capitalized/!p; }; /^    static func same(_ value:/,/^    private static func isKnownASCII/ { /private static func isKnownASCII/!p; }' >> "$v.swift"
+            git show "$ref:Sources/LoomCore/TextBuiltins.swift" > input.txt
+            sed -n '/^    static func lower(_ value:/,/^    static func capitalized(_ text:/ { /static func capitalized/!p; }' input.txt >> "$v.swift"
+            echo '    @inline(__always)' >> "$v.swift"
+            sed -n '/^    static func same(_ value:/,/^    private static func isKnownASCII/ { /private static func isKnownASCII/!p; }' input.txt >> "$v.swift"
             cat >> "$v.swift" <<'SWIFT'
           }
           let samples: [(String, [String], Int)] = [
@@ -184,6 +187,10 @@ jobs:
               let result = LoomText.lower(.string(text)).text
               return result.utf8.count + Int(result.utf8.first ?? 0) + Int(result.utf8.last ?? 0)
           }
+          @inline(never) func script(_ text: String) -> Int {
+              guard let result = LoomText.lowerScripts(text) else { return -1 }
+              return result.utf8.count + Int(result.utf8.first ?? 0) + Int(result.utf8.last ?? 0)
+          }
           for (name, strings, count) in samples {
               for item in strings { precondition(LoomText.lower(.string(item)).text.utf8.elementsEqual(item.lowercased().utf8)) }
               var total = 0
@@ -191,6 +198,11 @@ jobs:
               for i in 0..<count { total &+= consume(strings[i % strings.count]) }
               let elapsed = DispatchTime.now().uptimeNanoseconds - start
               print(name, Double(elapsed) / Double(count), total)
+              let second = DispatchTime.now().uptimeNanoseconds
+              total = 0
+              for i in 0..<count { total &+= script(strings[i % strings.count]) }
+              let direct = DispatchTime.now().uptimeNanoseconds - second
+              print("scripts-" + name, Double(direct) / Double(count), total)
           }
           SWIFT
             "${prefix[@]}" swiftc -swift-version 5 -whole-module-optimization -O "$v.swift" -o "$v.exe"
@@ -209,7 +221,7 @@ jobs:
               return {k:(float(v),int(check)) for k,v,check in (line.split() for line in Path(name).read_text().splitlines())}
           pairs=[(read('o'+str(i)), read('n'+str(i))) for i in range(2,26)]
           for a,b in pairs:
-              assert a.keys()==b.keys() and len(a)==6 and all(a[k][1]==b[k][1] for k in a)
+              assert a.keys()==b.keys() and len(a)==12 and all(a[k][1]==b[k][1] for k in a)
           for key in pairs[0][0]:
               x,y=([p[i][key][0] for p in pairs] for i in (0,1))
               print("TIMING", key, round(median(x),2), round(median(y),2), round(median(100*(b/a-1) for a,b in zip(x,y)),2))
