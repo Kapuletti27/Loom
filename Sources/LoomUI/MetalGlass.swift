@@ -64,8 +64,6 @@ final class LoomMetalGlass {
     static var stillKey = true
     static var clock: (() -> Double)?
     static var frameGrid: MetalGlassSegmentedLens.FrameGrid?
-    static var platterPressLead: Double?
-    static var hidStallRepeat: Bool?
     static var workingSpace: CGColorSpace?
     static var usable: Bool {
         guard enabled, !reduceTransparency() else { return false }

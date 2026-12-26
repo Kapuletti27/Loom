@@ -10,10 +10,6 @@ struct LoomGlassPlacementMotion {
         animation.setValue(time, forKey: LoomGlassPlacementScanPolicy.installationKey)
     }
 
-    static func isGeometryPath(_ path: String) -> Bool {
-        LoomGlassPlacementCurve.isGeometryPath(path)
-    }
-
     static func geometry(_ animation: CAAnimation) -> CABasicAnimation? {
         LoomGlassPlacementScanPolicy.geometry(animation, children: (animation as? CAAnimationGroup).map { $0.animations ?? [] },
                                               basic: { $0 as? CABasicAnimation }, path: { $0.keyPath })
@@ -190,10 +186,6 @@ final class LoomGlassTouch {
 
     static func target(_ e: Element) -> Element? {
         LoomGlassTouchPlan.target(e)
-    }
-
-    static func ancestorPressed(_ e: Element) -> Element? {
-        LoomGlassTouchPlan.ancestorPressed(e)
     }
 
     static func transform(size: CGSize, tracking: Bool, stretch: CGPoint, lift: Double = 4) -> CATransform3D {

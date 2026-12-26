@@ -24,12 +24,6 @@ final class AutomationActionPolicyTests: XCTestCase {
         XCTAssertFalse(AutomationActionPolicy.canSelect(isSegments: true, disabled: true, busy: false))
         XCTAssertFalse(AutomationActionPolicy.canSelect(isSegments: true, disabled: false, busy: true))
         XCTAssertEqual(AutomationActionPolicy.pinShift([1, 2, 3]), 6)
-        XCTAssertEqual(AutomationActionPolicy.pointerPoint(x: 2, y: 3, bounds: CGSize(width: 20, height: 10), control: CGSize(width: 8, height: 4)), CGPoint(x: 8, y: 6))
-        XCTAssertEqual(AutomationActionPolicy.pointerPhase(0), .press)
-        XCTAssertEqual(AutomationActionPolicy.pointerPhase(1), .drag)
-        XCTAssertEqual(AutomationActionPolicy.pointerPhase(3), .hover)
-        XCTAssertEqual(AutomationActionPolicy.pointerPhase(4), .endHover)
-        XCTAssertEqual(AutomationActionPolicy.pointerPhase(2), .release)
     }
 
     func testMetalGlassStatsAggregatesBothWatchingStates() {

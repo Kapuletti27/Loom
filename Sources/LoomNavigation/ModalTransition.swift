@@ -6,69 +6,7 @@ import LoomGeometry
 public final class LoomModalTransition {
     public static let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
-    static let sampleRate = ModalMotion.sampleRate
-    public static let maximumDuration = ModalMotion.maximumDuration
-    public static let geometryTolerance = ModalMotion.geometryTolerance
     static var shadowRadius: CGFloat { NavigationLayout.metrics.dimension("radius") }
-
-    public struct Spring {
-        let omega: Double
-        let damping: Double
-
-        public init(omega: Double, damping: Double) {
-            self.omega = omega
-            self.damping = damping
-        }
-
-        private static func preset(_ name: String) -> Spring {
-            let spring = ModalMotion.Spring(named: name)
-            return Spring(omega: spring.omega, damping: spring.damping)
-        }
-
-        public static var openPosition: Spring { preset("openPosition") }
-        public static var openWidth: Spring { preset("openWidth") }
-        public static var openHeight: Spring { preset("openHeight") }
-        public static var closePosition: Spring { preset("closePosition") }
-        public static var closeWidth: Spring { preset("closeWidth") }
-        public static var closeHeight: Spring { preset("closeHeight") }
-
-        fileprivate var motion: ModalMotion.Spring {
-            ModalMotion.Spring(omega: omega, damping: damping)
-        }
-
-        public func remaining(at time: Double) -> CGFloat { motion.remaining(at: time) }
-        func remainingVelocity(at time: Double) -> CGFloat { motion.remainingVelocity(at: time) }
-        func impulse(at time: Double) -> CGFloat { motion.impulse(at: time) }
-        func impulseVelocity(at time: Double) -> CGFloat { motion.impulseVelocity(at: time) }
-    }
-
-    public struct Channel {
-        let from: CGFloat
-        let to: CGFloat
-        let spring: Spring
-        let tolerance: CGFloat
-        let initialVelocity: CGFloat
-
-        public init(from: CGFloat, to: CGFloat, spring: Spring, tolerance: CGFloat, initialVelocity: CGFloat = 0) {
-            self.from = from
-            self.to = to
-            self.spring = spring
-            self.tolerance = tolerance
-            self.initialVelocity = initialVelocity
-        }
-
-        private var motion: ModalMotion.Channel {
-            ModalMotion.Channel(from: from, to: to, spring: spring.motion, tolerance: tolerance, initialVelocity: initialVelocity)
-        }
-
-        public func value(at time: Double) -> CGFloat { motion.value(at: time) }
-        func velocity(at time: Double) -> CGFloat { motion.velocity(at: time) }
-        public var settlingTime: Double { motion.settlingTime }
-    }
-
-    public static func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
-        ModalMotion.smoothstep(edge0, edge1, x)
-    }
 
     struct Skin {
         let contents: CGImage?

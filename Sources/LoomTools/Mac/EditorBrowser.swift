@@ -68,10 +68,6 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     private var documentLRU: [Int] = []
     private var drafts: [Int: String] = [:]
     private var originalSources: [Int: String] = [:]
-    private var compilationInputsRevision = 0
-#if DEBUG
-    private var checkoutSubscriptions: [LoomLiveRevisions.Subscription] = []
-#endif
     private var requested: Int?
     private var active: Int?
     private var selectingRow = false
@@ -627,32 +623,6 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         tabsBarHost.flush()
     }
 
-#if DEBUG
-    public func followCheckout(_ registry: LoomLiveRegistry, sourceIDs: [String]) {
-        checkoutSubscriptions = registry.observeCompilationInputs(sourceIDs: sourceIDs) { [weak self] in
-            self?.reloadCompilationInputs()
-        }
-    }
-
-    private func reloadCompilationInputs() {
-        compilationInputsRevision += 1
-        documents.removeAll()
-        documentLRU.removeAll()
-        guard cacheIdentity?() == identity else {
-            if let selectedIndex { open(selectedIndex) }
-            return
-        }
-        let order = [requested, active].compactMap { $0 } + editorLRU.reversed()
-        var refreshed: Set<Int> = []
-        for index in order where refreshed.insert(index).inserted {
-            guard let view = warm[index], let config = sidebar.items[index].make() else { continue }
-            originalSources[index] = config.source
-            if drafts[index] == config.source { drafts[index] = nil }
-            view.reloadCompilationInputs(config, source: drafts[index] ?? config.source)
-        }
-    }
-#endif
-
     private func open(_ index: Int) {
         let newIdentity = cacheIdentity?()
         if newIdentity != identity {
@@ -725,9 +695,8 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         loading.isHidden = false
         if editor == nil { display(view) }
         if let cached {
-            let revision = compilationInputsRevision
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, self.warm[index] === view, self.compilationInputsRevision == revision else { return }
+                guard let self, let view, self.warm[index] === view else { return }
                 view.applyCompilation(.success(cached))
             }
         } else if view.compilation != nil || view.errorText != nil || !view.config.compilesSource {

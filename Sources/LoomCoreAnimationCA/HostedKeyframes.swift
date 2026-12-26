@@ -791,11 +791,6 @@ public final class LoomRowMotion {
         return nil
     }
 
-    public static func hostedTarget(_ view: NSView, root: CALayer, presented: Bool) -> Target? {
-        guard view.superview != nil, let layer = view.layer, let frame = frame(of: layer, presented: presented, in: root) else { return nil }
-        return Target(layers: [layer], frame: frame, isLayerless: false, natives: [], hostedView: view)
-    }
-
     public static func drawnTarget(of element: Element, view: some LoomRowMotionHost, root: CALayer, presented: Bool) -> Target? {
         let layers = renderLayers(in: element)
         let natives = nativeLayers(in: element, view: view, rowLayers: layers)

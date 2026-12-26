@@ -701,12 +701,6 @@ final class LoomCodeTextView: NSTextView {
         return doc
     }
 
-    func hideHoverDoc() {
-        pendingHover?.cancel()
-        hoveredRange = nil
-        docPopover.hide()
-    }
-
     @discardableResult
     func jumpAt(offset: Int) -> Bool {
         guard let (_, doc) = docProvider?(string, offset) else { return false }

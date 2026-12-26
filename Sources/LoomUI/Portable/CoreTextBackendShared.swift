@@ -229,12 +229,6 @@ public final class LoomCoreTextBackend: LoomTextBackend {
                       lineHeight: paragraph.lineHeight, truncated: paragraph.truncated, paragraph: paragraph)
     }
 
-    public static func fittedLine(_ text: String, font: LoomFont, ink: LoomColor? = nil, kern: CGFloat? = nil, width: CGFloat) -> LoomShapedLine {
-        let full = line(text, font: font, ink: ink, kern: kern)
-        let ellipsis = line("\u{2026}", font: font, ink: ink, kern: kern)
-        return LoomTypesetter.truncated(full, width: width, truncation: truncation(.end), token: ellipsis) ?? full
-    }
-
     public static func truncation(_ truncation: LoomTextTruncation) -> LoomLineTruncation {
         switch truncation {
         case .end: return .end

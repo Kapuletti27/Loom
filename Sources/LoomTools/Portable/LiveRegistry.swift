@@ -185,10 +185,6 @@ public final class LoomLiveRegistry {
         sourceURL(for: id).flatMap(readSource).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    func observeCompilationInputs(sourceIDs: [String], _ handler: @escaping () -> Void) -> [LoomLiveRevisions.Subscription] {
-        ([preludeId, librariesId] + sourceIDs.map { sourcePrefix + $0 }).map { revisions.subscribe(id: $0, handler) }
-    }
-
     public func observeLibraries(_ handler: @escaping () -> Void) -> LoomLiveRevisions.Subscription {
         revisions.subscribe(id: librariesId, handler)
     }

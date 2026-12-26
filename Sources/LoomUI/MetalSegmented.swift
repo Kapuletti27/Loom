@@ -77,7 +77,7 @@ final class LoomGlassSegmentedControl {
     init(labels: [String], size: MetalGlassSegmentSize, selected: Int) {
         input = LoomGlassSegmentedInput(labels: labels, size: size, selected: selected, measure: LoomGlassSegmentedText.layout) {
             LoomMetalGlass.clock.map {
-                .init(time: $0(), frameGrid: LoomMetalGlass.frameGrid, platterPressLead: LoomMetalGlass.platterPressLead, hidStallRepeat: LoomMetalGlass.hidStallRepeat)
+                .init(time: $0(), frameGrid: LoomMetalGlass.frameGrid)
             }
         }
         output.anchorPoint = .zero

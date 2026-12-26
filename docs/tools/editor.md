@@ -138,8 +138,8 @@ The **Tree** tab (next to State and Events) shows the element tree of the previe
 ## Programmatic use
 
 These calls drive the editor the same way the tests and the shot tool do; automation and AI agents can use them too:
-- `type`, `select`, `acceptCompletion`, `triggerCompletion`, `moveCompletion`, `showSignatureHelp`, `hoverCode(at:)`, `hoverCode(symbol:)`, `hideCodeHover`, `jumpToDefinition(at:)`, `jumpToDefinition(symbol:)`, `setLibraryBrowserVisible`, `searchLibraryBrowser`, `filterLibraryBrowser`, `selectLibraryBrowserItem`, `insertSelectedLibraryBrowserItem`, `pick(previewPoint:)`, `hover(previewPoint:)`, `setInspecting`, `selectTheme`, `selectWidth`, `showTree`, `selectInTree`;
-- read back `source`, `title`, `selectedCode`, `completionLabels`, `completionItems`, `completionSelectedDoc`, `signatureHelp`, `isSignaturePopoverVisible`, `hoveredDoc`, `isLibraryBrowserVisible`, `libraryBrowserItems`, `libraryBrowserSelectedDoc`, `errorText`, `outlinedNodes`, `treeRows`, `treeSelection`.
+- `type`, `select`, `acceptCompletion`, `showSignatureHelp`, `hoverCode(at:)`, `hoverCode(symbol:)`, `jumpToDefinition(at:)`, `jumpToDefinition(symbol:)`, `setLibraryBrowserVisible`, `pick(previewPoint:)`, `hover(previewPoint:)`, `setInspecting`, `selectTheme`;
+- read back `source`, `title`, `selectedCode`, `signatureHelp`, `errorText`, `outlinedNodes`, `treeRows`.
 - `LoomEditorBrowserView` / `LoomEditorBrowserWindow` put a sidebar of `LoomEditorBrowserItem`s (title, subtitle, a configuration factory) beside the editor; a host uses it for its screen list and the gallery.
 
 ## Rules and pitfalls

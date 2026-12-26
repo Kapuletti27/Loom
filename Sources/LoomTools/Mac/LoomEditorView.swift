@@ -1777,28 +1777,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         storage.endEditing()
     }
 
-#if DEBUG
-    func reloadCompilationInputs(_ refreshed: LoomEditorConfiguration, source text: String) {
-        let changed = config.prelude != refreshed.prelude || source != text
-        config.prelude = refreshed.prelude
-        config.completion.prelude = refreshed.completion.prelude ?? refreshed.prelude
-        config.revertSource = refreshed.revertSource
-        if source != text {
-            codeView.hidePopovers()
-            codeView.string = text
-            codeView.rebuildLineIndex()
-            codeUndoManager.removeAllActions()
-            lastError = nil
-            highlight()
-            ruler.needsDisplay = true
-        }
-        if changed || compilation == nil {
-            compilation = nil
-            compile(immediately: true)
-        }
-    }
-#endif
-
     private func cancelToolbarChecks(except check: ToolbarCheck? = nil) {
         if check != .test, builtInToolbarState.test == .running {
             builtInToolbarState.test = .idle

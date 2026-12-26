@@ -163,7 +163,7 @@ final class PreviewTests: XCTestCase {
         return try Data(contentsOf: url.appendingPathComponent("Fixtures/demos/" + path))
     }
 
-    func testPreviewOpensOnlySource() throws {
+    func testOnlySourceOpens() throws {
         LoomCompilation.useInProcessCompiler()
         for name in ["contacts", "dashboard", "premium", "settings", "showcase", "todo"] {
             let source = try demo("\(name).loom")
@@ -172,19 +172,11 @@ final class PreviewTests: XCTestCase {
             XCTAssertFalse(LoomFile.canOpen(fileName: "\(name).loomb"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).LOOMB"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).loom"))
-            let window = LoomPreviewWindow.present(source, fileName: "\(name).loom", dark: false)
-            let view = try XCTUnwrap(window.contentView as? LoomView, name)
+            let view = LoomView(document: try LoomFile.load(source, fileName: "\(name).loom"), theme: .light, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
             view.updateNow()
             XCTAssertGreaterThan(view.metrics.liveLayers, 5, name)
-            window.close()
         }
         XCTAssertFalse(LoomFile.canOpen(fileName: "a.html"))
-    }
-
-    func testBrokenFileShowsAnError() throws {
-        let window = LoomPreviewWindow.present(Data([0x4c, 0x4f, 0x4f, 0x4d, 9, 9]), fileName: "x.loomb", dark: true)
-        XCTAssertTrue(window.contentView is NSTextField)
-        window.close()
     }
 }
 

@@ -827,7 +827,6 @@ public final class MetalGlassSegmentedLens {
     var clonesGrouped = false
     var stretch = MetalGlassLensStretch()
     public var stretchEnabled = true
-    public var hidStallRepeat = true
     var stallTargets: [Double] = []
     public var settleEpsilon = 0.265
     public var sizeSettleEpsilon: Double?
@@ -865,11 +864,6 @@ public final class MetalGlassSegmentedLens {
         platter.glowBaseSize = min(90, 1.5 * l.size.height)
         platter.releaseCutoff = MetalGlassPress.releaseCutoff(width: w)
         return platter
-    }
-
-    public var platterPressLead: Double {
-        get { platter.pressLead }
-        set { platter.pressLead = newValue }
     }
 
     public var platterPresentationLead: Double { frameGrid?.period ?? 1.0 / 160 }
@@ -1027,7 +1021,7 @@ public final class MetalGlassSegmentedLens {
         var inFlight = false
         let wasDragging = dragging
         defer {
-            if let g = frameGrid, hidStallRepeat {
+            if let g = frameGrid {
                 stallTargets.removeAll { $0 < t - 1 }
                 if inFlight || wasDragging { stallTargets.append(g.target(after: t, frames: 2)) }
                 else { stallTargets += [g.target(after: t, frames: 1), g.target(after: t, frames: 2)] }
