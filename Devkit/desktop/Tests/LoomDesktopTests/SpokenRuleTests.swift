@@ -1,7 +1,7 @@
 #if !os(macOS)
 import Foundation
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 @testable import LoomDesktop
 @testable import LoomRenderer
 @testable import LoomUI
