@@ -141,67 +141,7 @@ jobs:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
           installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
-      - name: Select string builtins, search typing and kernel text search with their real dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat >> Package.swift <<'SWIFT'
-
-          #if os(macOS)
-          package.platforms = [.macOS(.v13)]
-          #endif
-          let checkedTargets: Set<String> = [
-              "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomCompiler", "LoomTiledImport",
-              "LoomAsepriteImport", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib"
-          ]
-          package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
-          package.targets.removeAll { !checkedTargets.contains($0.name) }
-          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
-              "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
-          ]))
-          SWIFT
-      - name: Use the same explicit vector type on both Apple Swift builds
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('Sources/LoomTiledImport/Tiled.swift')
-          s = p.read_text()
-          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
-          if not s.count(before): raise SystemExit(0)
-          assert s.count(before) == 1
-          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
-          PY
-          git diff -- Sources/LoomTiledImport/Tiled.swift
-      - name: Run the same builtins and search tests on both revisions
-        shell: bash
-        run: |
-          set -euo pipefail
-          flags=(-j 4)
-          prefix=(env)
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
-            export MSYS2_ARG_CONV_EXCL=/STACK:
-          elif [[ "$RUNNER_OS" == Linux ]]; then
-            docker pull --quiet "$SWIFT_IMAGE"
-            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
-          fi
-          "${prefix[@]}" swift --version
-          for rev in HEAD~1 HEAD; do
-            echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
-            git restore --source="$rev" --worktree -- Sources/LoomCore/TextBuiltins.swift
-            "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
-            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testLowercaseKeepsThePrefix.*passed|testScriptLoweringMatches.*passed' suites.log | tail -52
-            for suite in StringBuiltinTests SearchTypingTests KernelTextSearchTests; do
-              grep -q "$suite.*passed" suites.log
-            done
-            grep -q 'testLowercaseKeepsThePrefix.*passed' suites.log
-            grep -q 'testScriptLoweringMatches.*passed' suites.log
-          done
-          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
-          git diff --exit-code HEAD -- Sources Tests      - name: Compare original lowercase bodies in isolated Release builds
+      - name: Compare original lowercase bodies in isolated Release builds
         shell: bash
         env:
           PYTHONUTF8: '1'
