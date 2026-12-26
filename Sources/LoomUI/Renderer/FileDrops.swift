@@ -74,10 +74,10 @@ extension Screen {
         return (e, local)
     }
 
-    private func aimExternalField(at p: CGPoint?, scrolls: Bool = true) -> Bool {
+    private func aimExternalField(at p: CGPoint, scrolls: Bool = true) -> Bool {
         let old = painter.fieldDrop?.field
         clearExternalFieldDrop()
-        guard let p, let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
+        guard let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
             guard let self, self.painter.fieldDrop != nil else { return }
             _ = self.aimExternalField(at: p)
             loom_host_redraw()
@@ -86,10 +86,25 @@ extension Screen {
         return true
     }
 
-    private func clearExternalFieldDrop() {
+    func clearExternalFieldDrop() {
         cancelFieldDropScroll()
         cancelFieldDropScroll = {}
         painter.fieldDrop = nil
+    }
+
+    func shieldsTextDrop(at p: CGPoint) -> Bool {
+        let contents = LoomDropContents(kinds: DropKinds.text)
+        return shieldsDrops(at: p, contents: contents) || raisedShield(at: p, contents: contents) != nil
+    }
+
+    func transferFieldText(at p: CGPoint, contents: LoomDropContents, inserting: Bool) -> Bool {
+        guard acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: !inserting), let target = painter.fieldDrop else {
+            clearExternalFieldDrop()
+            return false
+        }
+        guard inserting else { return true }
+        clearExternalFieldDrop()
+        return dropText(contents.text, into: target)
     }
 
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
@@ -146,7 +161,7 @@ extension Screen {
             under.drops.contents = contents
             under.dragFiles(to: under.local(p))
         }
-        let takesField = !takesEditor && under == nil && !shielded && (p.map { acceptsFieldText(at: $0, contents: contents) && aimExternalField(at: $0) } ?? false)
+        let takesField = !takesEditor && under == nil && !shielded && (p.map { transferFieldText(at: $0, contents: contents, inserting: false) } ?? false)
         if !takesField { clearExternalFieldDrop() }
         drops.move(over: takesEditor || takesField ? nil : p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
         if p == nil { letGoOfFiles() }
@@ -163,9 +178,8 @@ extension Screen {
             dropped = true
         } else if let under = draggedChild {
             dropped = under.dropFiles(at: under.local(p))
-        } else if !shielded, acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: false), let target = painter.fieldDrop {
-            clearExternalFieldDrop()
-            dropped = dropText(contents.text, into: target)
+        } else if !shielded {
+            dropped = transferFieldText(at: p, contents: contents, inserting: true)
         }
         if !dropped { dropped = drops.drop(on: hit(p, drops.lands)?.element, in: runtime) }
         dragFiles(to: nil)

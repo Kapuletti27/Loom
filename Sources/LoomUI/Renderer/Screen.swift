@@ -1418,6 +1418,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for child in nested.values where child.cancelTextDrag() { cancelled = true }
         guard let drag = painter.textDrag else { return cancelled }
         painter.textDrag = nil
+        #if LOOM_PORTABLE
+        _ = routeHostedText(at: nil)
+        #endif
         drag.end()
         guard drag.isActive else { return cancelled }
         loom_host_redraw()
@@ -1463,6 +1466,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func aim(_ drag: TextDrag, at p: CGPoint, modifiers: UInt32, scrolls: Bool = true) {
         let old = drag.target?.field
         drag.leave(at: p, modifiers: Self.flags(modifiers))
+        #if LOOM_PORTABLE
+        if let accepted = routeHostedText(at: p) {
+            drag.takesHostedTarget = accepted
+            return
+        }
+        #endif
         guard let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self, weak drag] in
             guard let self, let drag, self.painter.textDrag === drag else { return }
             self.aim(drag, at: p, modifiers: modifiers)
@@ -1475,8 +1484,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func drop(_ drag: TextDrag, at p: CGPoint, modifiers: UInt32) {
         aim(drag, at: p, modifiers: modifiers, scrolls: false)
         cancelTextDrag()
-        guard let target = drag.target, drag.isCurrent(with: painter.field) else { return }
-        _ = dropText(drag.text, into: target, moving: drag.moved(in: target.field))
+        guard drag.isCurrent(with: painter.field) else { return }
+        #if LOOM_PORTABLE
+        if drag.takesHostedTarget {
+            _ = routeHostedText(at: p, text: drag.text)
+            return
+        }
+        #endif
+        if let target = drag.target { _ = dropText(drag.text, into: target, moving: drag.moved(in: target.field)) }
     }
 
     private func click(_ drag: TextDrag) {

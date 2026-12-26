@@ -180,6 +180,11 @@ extension Screen: LoomViewSurface {
     }
 
     var hostingView: LoomView? { host as? LoomView }
+
+    func routeHostedText(at p: CGPoint?, text: String? = nil) -> Bool? {
+        guard let view = hostingView, let stage = DesktopStage.holding(view), stage.window === view.window else { return nil }
+        return stage.routeLocalText(from: view, at: p.map { view.convert($0, to: nil) }, text: text)
+    }
     var pressedHost: PressedHost? { hostingView.flatMap { $0.scalesHostLayerOnPress ? $0 : nil } }
     var shownSize: CGSize { hostingView?.bounds.size ?? size }
 
@@ -1073,6 +1078,8 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
+    private weak var localDragSource: LoomView?
+    private weak var localDropField: Screen?
     private weak var followedTarget: LoomFocusTarget?
     private var session: UInt32 = 0
     private var isOffered = false
@@ -1108,6 +1115,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomImageNames.letGo = { Screen.letGo($0) }
         LoomTypesetEditor.copiesText = { Screen.copy($0) }
         LoomTypesetEditor.dragsText = { RenderWindows.current.dragText($0) }
+        LoomTypesetEditor.routesTextDrag = { view, point, text in Self.holding(view)?.routeLocalText(from: view, at: point, text: text) }
         _ = TextQueries.install
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
@@ -2113,8 +2121,47 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
-        guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
+    fileprivate func routeLocalText(from source: LoomView, at p: CGPoint?, text: String?) -> Bool? {
+        func clear() {
+            guard localDragSource === source else { return }
+            localDropField?.clearExternalFieldDrop()
+            localDropField = nil
+            endDropEditor()
+            localDragSource = nil
+            loom_host_redraw()
+        }
+        guard let p else { clear(); return nil }
+        guard source.window === window else { return nil }
+        let hit = window.root.bounds.contains(p) ? window.root.hitTest(p) : nil
+        let owner = hit.flatMap { hit in sequence(first: hit, next: \.superview).lazy.compactMap { $0 as? LoomView }.first }
+        guard owner !== source else { clear(); return nil }
+        func document(_ view: LoomView) -> LoomHostView? {
+            sequence(first: view as LoomHostView, next: \.superview).dropFirst().first { $0 is LoomView }
+        }
+        guard !source.isInSecureTextField, let target = hit as? LoomView, !target.isInSecureTextField,
+              document(source) === document(target), !screen.shieldsTextDrop(at: p),
+              let page = target.surface as? Screen, !page.shieldsTextDrop(at: target.convert(p, from: nil)) else {
+            clear()
+            return false
+        }
+        localDragSource = source
+        defer { if text != nil { clear() } }
+        if target.documentTextInput != nil, source.documentTextInput == nil {
+            localDropField?.clearExternalFieldDrop()
+            localDropField = nil
+            return dropExternalText(text, at: p, target: target)
+        }
+        guard source.documentTextInput != nil, target.documentTextInput == nil else { clear(); return false }
+        endDropEditor()
+        if localDropField !== page { localDropField?.clearExternalFieldDrop() }
+        localDropField = page
+        let accepted = page.transferFieldText(at: target.convert(p, from: nil), contents: LoomDropContents(kinds: DropKinds.text, text: text ?? ""), inserting: text != nil)
+        loom_host_redraw()
+        return accepted
+    }
+
+    private func dropExternalText(_ text: String?, at p: CGPoint?, target: LoomView? = nil) -> Bool {
+        guard let p, let (view, input) = editor(target ?? window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
             endDropEditor()
             return false
         }

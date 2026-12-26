@@ -197,4 +197,145 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(editor.string, "one two\nthree four")
         XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
     }
+
+    private var fieldPoint: CGPoint { CGPoint(x: 60, y: 30) }
+
+    private func mouseDrag(from start: CGPoint, to end: CGPoint, afterLift: () -> Void, over: () -> Void) {
+        let (board, copy) = (Screen.dragBoard, Screen.copy)
+        defer { (Screen.dragBoard, Screen.copy) = (board, copy) }
+        Screen.dragBoard = ("local.test", { _, _ in XCTFail("Local drag wrote the drag board") })
+        Screen.copy = { _ in XCTFail("Local drag wrote the clipboard"); return false }
+        mouse(1, Float(start.x), Float(start.y), 0, 1, 0)
+        mouse(0, Float(start.x + 10), Float(start.y), 1, 1, 0)
+        afterLift()
+        mouse(0, Float(end.x), Float(end.y), 1, 1, 0)
+        settle()
+        over()
+        mouse(2, Float(end.x), Float(end.y), 0, 1, 0)
+        settle()
+    }
+
+    private func fromEditor(to end: CGPoint, over: () -> Void = {}) {
+        press(point(0))
+        press(point(4), to: point(7))
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
+        mouseDrag(from: point(5), to: end, afterLift: {
+            XCTAssertEqual(editor.draggedRange, NSRange(location: 4, length: 3))
+        }, over: over)
+        XCTAssertEqual(editor.string, "one two\nthree four")
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
+        XCTAssertNil(editor.draggedRange)
+    }
+
+    private func fromField(to end: CGPoint, over: () -> Void = {}) throws {
+        stage.screen.carry(DraggedContent(text: "hello"))
+        XCTAssertTrue(stage.screen.dropFiles(at: fieldPoint))
+        settle()
+        let source = try XCTUnwrap(page.surface as? Screen)
+        let field = try XCTUnwrap(source.painter.field)
+        XCTAssertEqual(field.edit.selected, "hello")
+        let element = try XCTUnwrap(field.element)
+        let caret = FieldLayout(element, source.type, field: field, texts: source.painter.texts).caret(2)
+        let start = page.convert(source.window(element).apply(CGPoint(x: caret.minX, y: caret.midY)), to: nil)
+        mouseDrag(from: start, to: end, afterLift: {
+            XCTAssertTrue(source.painter.textDrag?.isActive == true)
+        }, over: over)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
+        XCTAssertNil(source.painter.textDrag)
+    }
+
+    func testSelectionFromEditorToSiblingField() throws {
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        fromEditor(to: fieldPoint) { XCTAssertNotNil(screen.painter.fieldDrop) }
+        XCTAssertNil(screen.painter.fieldDrop)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("two"), "editor-to-field")
+        XCTAssertEqual(screen.painter.field?.edit.selected, "two")
+        XCTAssertEqual(screen.painter.field?.edit.undoDepth, 1)
+        XCTAssertFalse(stage.isTyping)
+        XCTAssertEqual(page.focusedFieldId, "field")
+        XCTAssertTrue(stage.screen.editing)
+        screen.key("z", modifiers: 18)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+    }
+
+    func testSelectionFromFieldToSiblingEditor() throws {
+        try fromField(to: point(4)) { XCTAssertEqual(editor.dropCaretIndex, 4) }
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertEqual(editor.string, "one hellotwo\nthree four", "field-to-editor")
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 5))
+        XCTAssertTrue(stage.isTyping)
+        XCTAssertTrue(window.focusTarget === view)
+        XCTAssertFalse(stage.screen.editing)
+        XCTAssertTrue(editor.performCommand("undo:"))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+    }
+
+    func testEscapeCancelsBothCrossViewTransfers() throws {
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        fromEditor(to: fieldPoint) {
+            XCTAssertNotNil(screen.painter.fieldDrop)
+            XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
+            XCTAssertNil(screen.painter.fieldDrop)
+        }
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+        try fromField(to: point(4)) {
+            XCTAssertEqual(editor.dropCaretIndex, 4)
+            XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
+            XCTAssertNil(editor.dropCaretIndex)
+        }
+        XCTAssertEqual(editor.string, "one two\nthree four")
+    }
+
+    func testDetachingTheSourceClearsTheTargetCaret() throws {
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        press(point(4), to: point(7))
+        mouseDrag(from: point(5), to: fieldPoint, afterLift: {
+            XCTAssertNotNil(editor.draggedRange)
+        }, over: {
+            XCTAssertNotNil(screen.painter.fieldDrop)
+            editor.detach()
+            XCTAssertNil(screen.painter.fieldDrop)
+        })
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+    }
+
+    func testLocalDragDoesNotDropIntoARejectedViewOrGeneralDropHandler() throws {
+        for style in [".secure()", ".disabled(true)", ".allow(\"[a-c]\")", ".dropKinds(\"text\").onDrop { emit(\"wrong\") }"] {
+            let document = try LoomCompiler.compile("state name = \"\"\nTextField(text: $name)\(style).fillWidth().frame(height: 40).id(\"field\")")
+            let blocked = LoomView(document: document, frame: page.frame, trust: .app)
+            blocked.onEmit = { _, _ in XCTFail("A local selection reached a general drop handler") }
+            window.root.addSubview(blocked)
+            settle()
+            fromEditor(to: fieldPoint)
+            XCTAssertEqual(blocked.runtime.value(of: "name"), .string(""), style)
+            XCTAssertEqual(page.runtime.value(of: "name"), .string(""), style)
+            blocked.removeFromSuperview()
+            settle()
+        }
+        let cover = LoomHostView(frame: CGRect(x: 20, y: 10, width: 200, height: 40))
+        window.root.addSubview(cover)
+        settle()
+        fromEditor(to: fieldPoint)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+        cover.removeFromSuperview()
+        let innerCover = LoomHostView(frame: page.bounds)
+        page.addSubview(innerCover)
+        settle()
+        fromEditor(to: fieldPoint)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+        innerCover.removeFromSuperview()
+        let document = LoomView(document: try LoomCompiler.compile("Text(\"other\")"), frame: page.frame, trust: .app)
+        let nested = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40)"), frame: document.bounds, trust: .app)
+        document.addSubview(nested)
+        window.root.addSubview(document)
+        settle()
+        fromEditor(to: fieldPoint)
+        XCTAssertEqual(nested.runtime.value(of: "name"), .string(""))
+        XCTAssertEqual(page.runtime.value(of: "name"), .string(""))
+        document.removeFromSuperview()
+        settle()
+        editor.isEditable = false
+        try fromField(to: point(4))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+    }
 }
