@@ -218,7 +218,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var highlightedSource = ""
     private var multilineHighlightRanges: [NSRange]?
     private var canReuseMultilineStyle = false
-    var browserActive = true
     private var pendingLive: DispatchWorkItem?
     var slots: [StateSlot] = []
     private var stateEdits: [String: (UUID, DispatchWorkItem)] = [:]
@@ -768,7 +767,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard didPlaceDividers, !placingDividers, !isFocusMode, browserActive,
+        guard didPlaceDividers, !placingDividers, !isFocusMode,
               let split = notification.object as? NSSplitView else { return }
         if split === workspaceSplit, !bottomPanel.isHidden, bottomPanel.frame.height >= 110 {
             layoutStore.bottomPanelHeight = bottomPanel.frame.height
@@ -790,7 +789,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         placeDividers()
         scheduleToolRefresh()
         if tool == .accessibility { DispatchQueue.main.async { [weak self] in self?.refreshDemoTool() } }
-        if browserActive { window.makeFirstResponder(codeView) }
+        window.makeFirstResponder(codeView)
         applySurfaceColors()
         if let focusedAppearance, focusedAppearance != isDark { highlight(error: lastError) }
         syncChromeBars()
@@ -1939,29 +1938,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         disposePreviewRuntime()
     }
 
-    func setBrowserActive(_ active: Bool, focusCode: Bool = false) {
-        guard browserActive != active else { return }
-        browserActive = active
-        isHidden = !active
-        if active {
-            placeDividers()
-            if preview?.runtime.document.sources.isEmpty == false { preview?.startSources() }
-            if let rasterScale { preview?.setDeveloperRasterScale(rasterScale) }
-            refreshDemoTool()
-            syncChromeBars()
-            if focusCode { window?.makeFirstResponder(codeView) }
-        } else {
-            if config.demoTools != nil { replay.stop() }
-            codeView.hidePopovers()
-            commandPalette.hide()
-            preview?.runtime.stopSources()
-            preview?.runtime.cancelScheduledActions()
-            preview?.cancelPendingAwaits()
-        }
-        scheduleToolRefresh()
-        if performanceOverlay { watchPerformanceFrames() }
-    }
-
     func rebuildScenario() {
         if let compilation, compilation.source == source { applyCompilation(.success(compilation)) }
         else { compile(immediately: true) }
@@ -2050,7 +2026,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         if let preview { config.documentScope?.detach(preview.runtime) }
         if let view = preview, editedScenario == nil, mockPreview == nil {
             journal.diagnostics.withRecording { view.update(context: context, document: doc) }
-            if !browserActive { view.runtime.stopSources() }
             _ = config.documentScope?.attach(view.runtime)
             breakpointChanged()
             return
@@ -2074,7 +2049,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             mockPreview = nil
             view = journal.diagnostics.withRecording {
                 LoomView(document: doc, context: context, initialState: config.initialState, frame: canvas.bounds,
-                         images: config.images, media: config.media, trust: config.trust, startsSources: browserActive, rendersInitially: false)
+                         images: config.images, media: config.media, trust: config.trust, rendersInitially: false)
             }
         }
         view.routesKeys = true
@@ -2100,7 +2075,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         view.updateNow()
         try mockPreview?.playScenario()
         mockPreview?.startLiveDelivery()
-        if !browserActive { view.runtime.stopSources() }
         if performanceOverlay { watchPerformanceFrames() }
     }
 
