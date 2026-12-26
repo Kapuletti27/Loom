@@ -1,0 +1,50 @@
+name: Check all PlatformServices tests on both revisions on Linux
+on:
+  push:
+    branches: [experiment/verify-platformservices-cff]
+permissions:
+  contents: read
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  PYTHONUTF8: '1'
+jobs:
+  packages:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [789896ed081ed4c65d171419c8b52121cfbc6d64, ${{ matrix.revision }}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - name: Test the package without any modifications
+        env:
+          HOST_KIND: ${{ runner.environment }}
+          PKG: PlatformServices
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = ${{ matrix.revision }}
+          docker pull --quiet "$SWIFT_IMAGE"
+          prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          "${prefix[@]}" swift --version
+          status=0
+          "${prefix[@]}" swift test --package-path "packages/$PKG" --parallel --num-workers 1 --xunit-output "$PWD/all.xml" > full.log 2>&1 || status=$?
+          grep -Ei 'error:|fatal|failed' full.log | head -20 || true
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases=list(ET.parse('all.xml').iter('testcase'))
+          print('PACKAGE',len(cases),'skipped',sum(t.find("skipped") is not None for t in cases))
+          focus=[t for t in cases if 'PlatformFormulaFontsTests' in t.attrib['classname']]
+          print('Focused cases',len(focus))
+          for t in cases:
+              if any(t.find(s) is not None for s in ('error','failure')):
+                  print('FAILED', t.attrib['classname'], t.attrib['name'])
+          assert len(focus)>=23 and all(t.find(s) is None for t in focus for s in ('error','failure','skipped'))
+          PY
+          exit "$status"
