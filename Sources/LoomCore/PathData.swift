@@ -312,7 +312,7 @@ package enum LoomNumberText {
         var significand: UInt64 = 0
         var scale: UInt64 = 1
         let wholeStart = k
-        if k &+ 1 < limit {
+        if limit - k >= 2 {
             let first = bytes[k] &- 0x30
             let next = bytes[k &+ 1]
             if first < 10, next < 0x2e {
@@ -343,6 +343,11 @@ package enum LoomNumberText {
                 k &+= 1
             }
             digits &+= k &- fractionStart
+            if digits > 0, digits <= 15, k == limit || bytes[k] < 0x2e {
+                index = k
+                let value = Double(Int64(significand)) / Double(Int64(scale))
+                return neg ? -value : value
+            }
         }
         guard digits > 0 else { return nil }
         let end = k
