@@ -122,3 +122,8 @@ if Context.environment["LOOM_ANDROID"] == nil {
     package.targets.append(.executableTarget(name: "HostedEditorInput", dependencies: ["LoomDesktop", cHost, renderer, documentHost, .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom")], path: "Tests/ime/hosted", linkerSettings: rpaths))
 }
 #endif
+if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
+    for target in package.targets where target.type == .regular && target.name != "CLoomHost" {
+        target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "8"], .when(configuration: .debug))]
+    }
+}

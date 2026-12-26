@@ -171,3 +171,8 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
                                        exclude: ["AssetServiceTests.swift", "CMSSignerRecordTests.swift", "CMSDecoderComparisonTests.swift"]))
     #endif
 }
+if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
+    for target in package.targets where target.type == .regular && target.name != "CLoomHost" {
+        target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "8"], .when(configuration: .debug))]
+    }
+}
