@@ -5,8 +5,11 @@ here = Path(__file__).resolve().parent
 os.chdir(here)
 env = os.environ.copy()
 env['SWIFT_DETERMINISTIC_HASHING'] = '1'
-compiler = shutil.which('swiftc')
-version = subprocess.check_output([compiler, '--version'], text=True)
+prefix = [] if os.name == 'nt' else ['docker','run','--rm','-i','--network','none','--user',f'{os.getuid()}:{os.getgid()}','-v', f'{here.parent}:{here.parent}', '-e','HOME=/tmp','-e','SWIFT_DETERMINISTIC_HASHING=1']
+def command(cwd,*args):
+    return [*prefix,'-w',str(cwd),os.environ['SWIFT_IMAGE'],*args] if prefix else list(args)
+compiler = shutil.which('swiftc') if not prefix else 'swiftc'
+version = subprocess.check_output(command(here, compiler, '--version'), text=True)
 print(version, flush=True)
 assert "6.4.4" in version
 windows = os.name == 'nt'
@@ -38,7 +41,7 @@ def release(tag):
     ids="\n".join(f.name+" "+blob(f) for f in [pdf,names,formula,*raster])
     print(tag,ids,flush=True)
     def compile(label,*args):
-        p=subprocess.run([compiler,"-swift-version","5","-module-cache-path","cache","-I",".","-parse-as-library","-whole-module-optimization","-O",*args],cwd=out,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        p=subprocess.run(command(out, compiler,"-swift-version","5","-module-cache-path","cache","-I",".","-parse-as-library","-whole-module-optimization","-O",*args),cwd=out,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         (out/(label+".log")).write_bytes(p.stdout)
         if p.returncode: raise RuntimeError(p.stdout.decode("utf8","replace")[-2300:])
     compile("raster","-emit-module","-emit-module-path","PathRaster.swiftmodule","-module-name","PathRaster","-c","-o",rasterlib,*[os.path.relpath(f,out) for f in raster])
@@ -48,7 +51,7 @@ def release(tag):
     print(tag,"built consumers",flush=True)
 def start(tag):
     folder="bench-"+tag
-    return subprocess.Popen([here/folder/exe,font,folder],env=env,cwd=here,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    return subprocess.Popen(command(here,here/folder/exe,font,folder),env=env,cwd=here,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 def measure(child):
     child.stdin.write("go\n")
     child.stdin.flush()
