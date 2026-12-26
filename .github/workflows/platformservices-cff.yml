@@ -1,4 +1,4 @@
-name: Check all PlatformServices tests on both revisions on Linux
+name: Run PlatformServices serially and reproduce the intermittent seek test on both revisions
 on:
   push:
     branches: [experiment/verify-platformservices-cff]
@@ -34,17 +34,17 @@ jobs:
           prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
           "${prefix[@]}" swift --version
           status=0
-          "${prefix[@]}" swift test --package-path "packages/$PKG" --parallel --num-workers 1 --xunit-output "$PWD/all.xml" > full.log 2>&1 || status=$?
-          grep -Ei 'error:|fatal|failed' full.log | head -20 || true
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          cases=list(ET.parse('all.xml').iter('testcase'))
-          print('PACKAGE',len(cases),'skipped',sum(t.find("skipped") is not None for t in cases))
-          focus=[t for t in cases if 'PlatformFormulaFontsTests' in t.attrib['classname']]
-          print('Focused cases',len(focus))
-          for t in cases:
-              if any(t.find(s) is not None for s in ('error','failure')):
-                  print('FAILED', t.attrib['classname'], t.attrib['name'])
-          assert len(focus)>=23 and all(t.find(s) is None for t in focus for s in ('error','failure','skipped'))
-          PY
+          "${prefix[@]}" swift test --package-path "packages/$PKG" > full.log 2>&1 || status=$?
+          grep -E 'error:|fatal|failed|Executed [1-9][0-9][0-9]+ tests|testASeekThatCannotStartTheDeviceAgainIsTold|testCharsetRangesMustFill|PlatformFormulaFontsTests.*passed' full.log | tail -40 || true
+          grep -q 'PlatformFormulaFontsTests.*passed' full.log
+          count=0
+          for i in $(seq 1 20); do
+            if "${prefix[@]}" swift test --package-path "packages/$PKG" --skip-build --filter 'WindowsAudioTests.testASeekThatCannotStartTheDeviceAgainIsTold' > "repeat-$i.log" 2>&1; then
+              grep -q 'Executed 1 test, with 0 failures' "repeat-$i.log"
+            else
+              grep 'WindowsAudioTests.testASeekThatCannotStartTheDeviceAgainIsTold.*failed' "repeat-$i.log"
+              count=$((count+1))
+            fi
+          done
+          echo "FULL EXIT $status. AUDIO FAILURES IN 20 ISOLATED REPEATS $count"
           exit "$status"
