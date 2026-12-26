@@ -1,0 +1,276 @@
+name: Check the shared lowercase loop on all three systems
+on:
+  push:
+    branches: [experiment/verify-text-lowercase]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  portable:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 4a097152487b7d46b08862551c0e061879263190
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and patch
+        shell: bash
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD~1)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
+          test "$(git rev-parse HEAD)" = "4a097152487b7d46b08862551c0e061879263190"
+          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "3abeb627077facaba47e6fadea2514c07a76609f"
+          test "$(git rev-parse HEAD~1:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
+          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 2
+          git diff --check HEAD~1 HEAD
+          git diff --shortstat HEAD~1 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~1 HEAD
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Select string builtins, search typing and kernel text search with their real dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> Package.swift <<'SWIFT'
+
+          #if os(macOS)
+          package.platforms = [.macOS(.v13)]
+          #endif
+          let checkedTargets: Set<String> = [
+              "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomCompiler", "LoomTiledImport",
+              "LoomAsepriteImport", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib"
+          ]
+          package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
+          package.targets.removeAll { !checkedTargets.contains($0.name) }
+          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
+              "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
+          ]))
+          SWIFT
+      - name: Use the same explicit vector type on both Apple Swift builds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Sources/LoomTiledImport/Tiled.swift')
+          s = p.read_text()
+          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
+          if not s.count(before): raise SystemExit(0)
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
+          PY
+          git diff -- Sources/LoomTiledImport/Tiled.swift
+      - name: Run the same builtins and search tests on both revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-j 4)
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          fi
+          "${prefix[@]}" swift --version
+          for rev in HEAD~1 HEAD; do
+            echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
+            git restore --source="$rev" --worktree -- Sources/LoomCore/TextBuiltins.swift
+            "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
+            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testLowercaseKeepsThePrefix.*passed|testScriptLoweringMatches.*passed' suites.log | tail -52
+            for suite in StringBuiltinTests SearchTypingTests KernelTextSearchTests; do
+              grep -q "$suite.*passed" suites.log
+            done
+            grep -q 'testLowercaseKeepsThePrefix.*passed' suites.log
+            grep -q 'testScriptLoweringMatches.*passed' suites.log
+          done
+          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
+          git diff --exit-code HEAD -- Sources Tests
+  timings:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: 4a097152487b7d46b08862551c0e061879263190
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and patch
+        shell: bash
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD~1)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
+          test "$(git rev-parse HEAD)" = "4a097152487b7d46b08862551c0e061879263190"
+          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "3abeb627077facaba47e6fadea2514c07a76609f"
+          test "$(git rev-parse HEAD~1:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
+          test "$(git diff --name-only HEAD~1 HEAD | wc -l)" -eq 2
+          git diff --check HEAD~1 HEAD
+          git diff --shortstat HEAD~1 HEAD -- '*.swift'
+          bash scripts/unsafe-diff.sh HEAD~1 HEAD
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Select string builtins, search typing and kernel text search with their real dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> Package.swift <<'SWIFT'
+
+          #if os(macOS)
+          package.platforms = [.macOS(.v13)]
+          #endif
+          let checkedTargets: Set<String> = [
+              "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomCompiler", "LoomTiledImport",
+              "LoomAsepriteImport", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomWireBytes", "LoomZlib"
+          ]
+          package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
+          package.targets.removeAll { !checkedTargets.contains($0.name) }
+          package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
+              "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
+          ]))
+          SWIFT
+      - name: Use the same explicit vector type on both Apple Swift builds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Sources/LoomTiledImport/Tiled.swift')
+          s = p.read_text()
+          before = '(origin + SIMD2(c * p.x - s * p.y, s * p.x + c * p.y)) * scale'
+          if not s.count(before): raise SystemExit(0)
+          assert s.count(before) == 1
+          p.write_text(s.replace(before, 'let rotated = SIMD2<Double>(c * p.x - s * p.y, s * p.x + c * p.y)\n            return (origin + rotated) * scale'))
+          PY
+          git diff -- Sources/LoomTiledImport/Tiled.swift
+      - name: Run the same builtins and search tests on both revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-j 4)
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-Xlinker /STACK:8388608 -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          fi
+          "${prefix[@]}" swift --version
+          for rev in HEAD~1 HEAD; do
+            echo "Testing source $(git rev-parse "$rev") with tests $(git rev-parse HEAD)"
+            git restore --source="$rev" --worktree -- Sources/LoomCore/TextBuiltins.swift
+            "${prefix[@]}" swift test "${flags[@]}" 2>&1 | tee suites.log | awk '/^Test Suite .* started/ || /^Test Case / || /[0-9]+\/[0-9]+\] (Emitting module|Linking)/ || /error:/ {print; fflush()}' || { grep -E 'error:|failed|[Ss]ignal [0-9]+' suites.log | head -28 || true; tail -32 suites.log; exit 1; }
+            grep -E 'Test Suite .*passed|Executed [1-9][0-9]* tests|testLowercaseKeepsThePrefix.*passed|testScriptLoweringMatches.*passed' suites.log | tail -52
+            for suite in StringBuiltinTests SearchTypingTests KernelTextSearchTests; do
+              grep -q "$suite.*passed" suites.log
+            done
+            grep -q 'testLowercaseKeepsThePrefix.*passed' suites.log
+            grep -q 'testScriptLoweringMatches.*passed' suites.log
+          done
+          git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
+          git diff --exit-code HEAD -- Sources Tests      - name: Compare original lowercase bodies in isolated Release builds
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          prefix=(env)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          fi
+          "${prefix[@]}" swiftc --version
+          for v in old new; do
+            ref=HEAD
+            if [[ "$v" == old ]]; then ref=HEAD~1; fi
+            cat > "$v.swift" <<'SWIFT'
+          import Foundation
+          import Dispatch
+          enum Value {
+              case null, string(String)
+              var text: String { if case let .string(t) = self { return t }; return "" }
+          }
+          enum VM {
+              static let stringLimit = 1 << 20
+              static func string(_ text: String) -> Value { text.utf8.count <= stringLimit ? .string(text) : .null }
+          }
+          enum LoomText {
+          SWIFT
+            git show "$ref:Sources/LoomCore/TextBuiltins.swift" | sed -n '/^    static func lower(_ value:/,/^    static func capitalized(_ text:/ { /static func capitalized/!p; }; /^    static func same(_ value:/,/^    private static func isKnownASCII/ { /private static func isKnownASCII/!p; }' >> "$v.swift"
+            cat >> "$v.swift" <<'SWIFT'
+          }
+          let samples: [(String, [String], Int)] = [
+              ("ascii", ["hello", "ABCdef", "Some Name", "hello there"], 65000),
+              ("same", ["привет", "日本語", "mañana", "мир 👍🏽"], 65000),
+              ("names", ["Анна", "Алексей", "Фёдор", "MÜLLER", "SéRGIO"], 65000),
+              ("mixed", ["easy 日本語 ЩУКА ÉCOLE A", "привет 👍🏽 Ёж", "сначала текст THEN É"], 50000),
+              ("long", [String(repeating: "привет ЯÉ! ", count: 300), String(repeating: "а",count:2000)+"ZЯ"], 1700),
+              ("fallback", ["AЯÉİ", "ЁÀZΣ", "ÉЩAẞ", "日本語AΣ"], 24000)
+          ]
+          @inline(never) func consume(_ text: String) -> Int {
+              let result = LoomText.lower(.string(text)).text
+              return result.utf8.count + Int(result.utf8.first ?? 0) + Int(result.utf8.last ?? 0)
+          }
+          for (name, strings, count) in samples {
+              for item in strings { precondition(LoomText.lower(.string(item)).text.utf8.elementsEqual(item.lowercased().utf8)) }
+              var total = 0
+              let start = DispatchTime.now().uptimeNanoseconds
+              for i in 0..<count { total &+= consume(strings[i % strings.count]) }
+              let elapsed = DispatchTime.now().uptimeNanoseconds - start
+              print(name, Double(elapsed) / Double(count), total)
+          }
+          SWIFT
+            "${prefix[@]}" swiftc -swift-version 5 -whole-module-optimization -O "$v.swift" -o "$v.exe"
+          done
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            "${prefix[@]}" bash -c 'set -e; for i in {0..25}; do if ((i % 2)); then ./new.exe > n$i; ./old.exe > o$i; else ./old.exe > o$i; ./new.exe > n$i; fi; done'
+          else
+            for i in {0..25}; do
+              if ((i % 2)); then ./new.exe > "n$i"; ./old.exe > "o$i"; else ./old.exe > "o$i"; ./new.exe > "n$i"; fi
+            done
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from statistics import median
+          def read(name):
+              return {k:(float(v),int(check)) for k,v,check in (line.split() for line in Path(name).read_text().splitlines())}
+          pairs=[(read('o'+str(i)), read('n'+str(i))) for i in range(2,26)]
+          for a,b in pairs:
+              assert a.keys()==b.keys() and len(a)==6 and all(a[k][1]==b[k][1] for k in a)
+          for key in pairs[0][0]:
+              x,y=([p[i][key][0] for p in pairs] for i in (0,1))
+              print("TIMING", key, round(median(x),2), round(median(y),2), round(median(100*(b/a-1) for a,b in zip(x,y)),2))
+          PY
