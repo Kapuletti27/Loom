@@ -27,6 +27,34 @@ jobs:
           sparse-checkout: |
             core-xprojects/calls
             packages/TelegramHost
+      - name: Prepare NASM and Meson on the hosted machine
+        shell: pwsh
+        run: |
+          function Find-NasmExecutable {
+            $command = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue
+            if ($command) { return $command.Source }
+            foreach ($path in @(
+              (Join-Path $env:ProgramFiles 'NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'bin\NASM\nasm.exe'),
+              (Join-Path $env:LOCALAPPDATA 'NASM\nasm.exe'),
+              (Join-Path $env:ChocolateyInstall 'bin\nasm.exe')
+            )) {
+              if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+            }
+          }
+          $nasm = Find-NasmExecutable
+          if (-not $nasm) {
+            choco install nasm --version=2.16.03 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            $nasm = Find-NasmExecutable
+          }
+          if (-not $nasm) { throw 'NASM executable is missing' }
+          Split-Path -Parent $nasm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps meson==1.8.3
+          if ($LASTEXITCODE -ne 0) { throw 'Meson installation failed' }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+          if ($LASTEXITCODE -ne 0 -or -not $scripts) { throw 'Python Scripts directory is missing' }
+          $scripts | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
         with:
           swift-version: swift-6.4.4-release
@@ -51,12 +79,13 @@ jobs:
               path = env["PATH"] = calls.swift_first(env["PATH"])
               def tool(name):
                   return shutil.which(name, path=path)
-              print("missing", [name for name in calls.TOOLS if not tool(name)], flush=True)
-              for name in ("swift", "cargo"):
-                  if tool(name):
-                      subprocess.run([tool(name), "--version"], check=True, env=env, cwd=output)
-                  else:
-                      print(name, "missing")
+              missing = [name for name in (*calls.TOOLS, "swift", "cargo") if not tool(name)]
+              print("missing", missing, flush=True)
+              if missing:
+                  sys.exit("Required tools not found in the calls build environment")
+              for name in ("swift", "cargo", "meson", "nasm", "make"):
+                  flag = "-v" if name == "nasm" else "--version"
+                  subprocess.run([tool(name), flag], check=True, env=env, cwd=output)
               clang = tool("clang-cl")
               if not tool("swiftc") or not clang or Path(clang).parent != Path(tool("swiftc")).parent:
                   sys.exit("The Windows build did not select Swift's clang-cl")
