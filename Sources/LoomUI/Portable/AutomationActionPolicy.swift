@@ -26,11 +26,4 @@ enum AutomationActionPolicy {
     static func canType(visible: Bool, disabled: Bool, isTextField: Bool, hasBindingOrChange: Bool) -> Bool {
         visible && !disabled && isTextField && hasBindingOrChange
     }
-
-    static func metalGlassStats(groupCount: Int, sharedCount: Int, controlCount: Int, captureSeconds: [Double], gpuSeconds: [Double], copiedLayers: [Int], passes: Int, watching: Bool, busy: Bool, idleFrames: Int) -> [String: Double] {
-        ["groups": Double(groupCount), "shared": Double(sharedCount), "controls": Double(controlCount),
-         "captureSeconds": captureSeconds.reduce(0, +), "gpuSeconds": gpuSeconds.reduce(0, +),
-         "copiedLayers": copiedLayers.reduce(0) { $0 + Double($1) }, "passes": Double(passes),
-         "watching": watching ? 1 : 0, "busy": busy ? 1 : 0, "idleFrames": Double(idleFrames)]
-    }
 }
