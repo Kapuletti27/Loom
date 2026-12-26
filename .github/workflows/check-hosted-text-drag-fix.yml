@@ -14,9 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 86ad02510b52e366d9665f81bff216da3a9acb5c
-  CANDIDATE: ecceba45b7e47e06138a3f1b8015f0aff924a1e7
-  PREVIOUS: dd5d82a943ff0189bc56283b162304d6836f5b93
+  BASE: 42d749f28b558207edcc4614c83af290be764733
+  CANDIDATE: ae1532a22bab63444afe1d47e07b6b3dd31a409b
+  PREVIOUS: ecceba45b7e47e06138a3f1b8015f0aff924a1e7
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: ecceba45b7e47e06138a3f1b8015f0aff924a1e7
+          ref: ae1532a22bab63444afe1d47e07b6b3dd31a409b
           persist-credentials: false
           fetch-depth: 3
       - name: Verify exact product candidate (no workflow changes)
@@ -46,7 +46,7 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$PREVIOUS"
           test "$(git rev-parse HEAD^2)" = "$BASE"
           git merge-base --is-ancestor "$BASE" HEAD
-          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 7
+          test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 8
           test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
@@ -88,7 +88,7 @@ jobs:
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](HostedPrimarySelectionTests|TextDragTests)/' 2>&1 | tee "$RUNNER_TEMP/selection.log"
-          grep -Eq 'Executed 38 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
+          grep -Eq 'Executed 40 tests, with 0 failures' "$RUNNER_TEMP/selection.log"
       - name: Check the wider desktop stage and hosted routing suite
         run: |
           set -euo pipefail
@@ -103,5 +103,7 @@ jobs:
           grep -Fq 'DesktopStageTests.testReadingAHundredRowsIsShort : Test skipped - only with LOOM_BENCH' "$RUNNER_TEMP/stage.log"
           grep -Fq 'DesktopStageTests.testTheSettingsScreenOfTelegramOpensThePeerPage : Test skipped - assets come from a Telegram checkout' "$RUNNER_TEMP/stage.log"
           "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](NativeControlStageTests|HostedFileDragTests|FileDragTests)/' 2>&1 | tee "$RUNNER_TEMP/slots.log"
-          grep -Eq 'Executed 21 tests, with 0 failures' "$RUNNER_TEMP/slots.log"
+          grep -Eq 'Executed 22 tests, with 0 failures' "$RUNNER_TEMP/slots.log"
+          "${run[@]}" --jobs 3 --filter 'LoomDesktopTests[.](PrimarySelectionTests|FieldTests)/' 2>&1 | tee "$RUNNER_TEMP/fields.log"
+          grep -Eq 'Executed 88 tests, with 0 failures' "$RUNNER_TEMP/fields.log"
           git diff --exit-code -- Sources Devkit
