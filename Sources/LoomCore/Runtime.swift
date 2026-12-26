@@ -660,7 +660,7 @@ public final class Element {
         get { styleValue }
         set { styleValue = newValue }
     }
-    var layoutPriority: CGFloat { styleValue.priority }
+    var layoutPriority: CGFloat { styleValue.rare?.v.layout?.v.priority ?? 0 }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
 
     @inline(__always)
@@ -672,7 +672,7 @@ public final class Element {
     }
 
     func updatePose(_ key: PropKey, _ v: Value) {
-        var rare: RareBox? = nil
+        var rare: StyleBox<Rare>? = nil
         swap(&rare, &styleValue.rare)
         Style.applyPose(key, v, to: &rare)
         swap(&rare, &styleValue.rare)
