@@ -1,4 +1,4 @@
-name: Test the final UTF-8 rewrite and compare both versions in Release
+name: Verify the same UTF-8 comparisons on Intel macOS
 on:
   push:
     branches: [experiment/verify-text-lowercase]
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-26]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -112,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-26]
+        os: [macos-26-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
