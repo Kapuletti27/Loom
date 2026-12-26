@@ -40,7 +40,7 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         }
     }
 
-    override func tearDown() { LoomView.makeSurface = nil }
+    override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
 
     private func view(_ source: String, state: [String: Value] = [:]) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: state, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
