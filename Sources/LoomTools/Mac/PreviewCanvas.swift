@@ -280,8 +280,7 @@ final class PreviewCanvas: NSView {
         chromeHeader.isDarkAppearance = dark
         chromeHeader.frame = layout.header
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         zoomLayerHost.frame = layout.body
         zoomLayerHost.bounds = layout.bodyBounds
         preview?.frame = layout.preview
@@ -298,7 +297,7 @@ final class PreviewCanvas: NSView {
 
         zoomLayerHost.layer?.cornerRadius = layout.bodyCorner
         zoomLayerHost.layer?.masksToBounds = style != .none
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
 
         if let label = performanceLabel, !label.isHidden {
             label.frame = PreviewStageLayout.performanceLabel(width: label.intrinsicContentSize.width, in: bounds.size)

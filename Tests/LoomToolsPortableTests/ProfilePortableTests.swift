@@ -1,6 +1,6 @@
 import Foundation
 import LoomCompiler
-@_spi(LoomTools) import LoomCore
+@_spi(LoomTools) @testable import LoomCore
 @_spi(LoomDesktop) @testable import LoomTools
 import XCTest
 

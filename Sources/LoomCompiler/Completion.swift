@@ -2,30 +2,21 @@ import Foundation
 import LoomCore
 
 public struct LoomCompletionItem: Equatable {
-    public enum Kind: Equatable {
+    public enum Kind: String {
         case view, component, modifier, token, state, keyword, function, string, value
         case pure, action, source, async, library, timer, type, field, enumCase
 
         public var badgeText: String {
             switch self {
-            case .view: return "view"
             case .component: return "comp"
             case .modifier: return "mod"
-            case .token: return "token"
-            case .state: return "state"
             case .keyword: return "key"
             case .function: return "stdlib"
             case .string: return "str"
             case .value: return "val"
-            case .pure: return "pure"
-            case .action: return "action"
-            case .source: return "source"
-            case .async: return "async"
             case .library: return "lib"
-            case .timer: return "timer"
-            case .type: return "type"
-            case .field: return "field"
             case .enumCase: return "enum"
+            default: return rawValue
             }
         }
     }

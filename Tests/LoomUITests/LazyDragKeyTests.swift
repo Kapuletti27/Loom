@@ -6,7 +6,7 @@ import XCTest
 
 final class LazyDragKeyTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state items = map(range(0, 300), i => ["id": i, "v": 0])
         state moves = []
         state ends = []
@@ -22,8 +22,7 @@ final class LazyDragKeyTests: LoomUITestCase {
                 }
             }
         }.frame(width: 300, height: 300)
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300)))
+        """, width: 300, height: 300, encoded: true))
     }
 
     private func recycleFirstRow(_ view: LoomView) throws {

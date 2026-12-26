@@ -85,7 +85,7 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
         }
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: clipHeight))
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: clipHeight))
+        let view = try loomView(source, width: 300, height: clipHeight)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()

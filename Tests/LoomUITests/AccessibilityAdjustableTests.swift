@@ -6,7 +6,7 @@ import XCTest
 
 final class AccessibilityAdjustableTests: LoomUITestCase {
     private func makeView(_ modifiers: String, extra: String = "") throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state size = 0.5
         state off = false
         state increment = 7
@@ -18,8 +18,7 @@ final class AccessibilityAdjustableTests: LoomUITestCase {
                 .id("size-slider")
             \(extra)
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private let adjustable = ".accessibilityAdjustable(increment: { size = min(1, size + 0.1) }, decrement: { size = max(0, size - 0.1) })"

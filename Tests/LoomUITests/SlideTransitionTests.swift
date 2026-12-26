@@ -26,14 +26,14 @@ final class SlideTransitionTests: LoomUITestCase {
         let body = drawn
             ? "Rect().background(\"#ff0000\").frame(width: 120, height: 80).transition(\"\(transition)\").id(\"page\")"
             : "Media(\"page\").frame(width: 120, height: 80).transition(\"\(transition)\").id(\"page\")"
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state open = false
         ZStack(alignment: .topLeading) {
             if open {
                 \(body)
             }
         }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300)
         view.media = { [unowned self] e, _ in
             let m = SlideMedia()
             self.made[e.style.image] = m
@@ -140,7 +140,7 @@ final class SlideTransitionTests: LoomUITestCase {
     }
 
     func testRaisedPageSlidesOutAboveTheOtherNativesAndKeepsItsViewUntilTheSlideEnds() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state open = false
         ZStack(alignment: .topLeading) {
             Media("scene").frame(width: 300, height: 100)
@@ -151,7 +151,7 @@ final class SlideTransitionTests: LoomUITestCase {
                 }.fillWidth().fillHeight().aboveNatives()
             }
         }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300)
         view.media = { [unowned self] e, _ in
             let m = SlideMedia()
             self.made[e.style.image] = m

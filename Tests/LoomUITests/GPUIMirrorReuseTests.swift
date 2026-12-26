@@ -192,10 +192,8 @@ final class GPUIMirrorReuseTests: XCTestCase {
             func animate(_ layer: CALayer) {
                 let paths = ["position.x", "opacity", "cornerRadius", "transform.scale", "bounds.size.width"]
                 let path = paths[Int(number(0 ... 4))]
-                let animation = CABasicAnimation(keyPath: path)
-                animation.fromValue = path == "opacity" || path == "transform.scale" ? 0.5 : 10
+                let animation = CABasicAnimation(path, from: path == "opacity" || path == "transform.scale" ? 0.5 : 10, seconds: 1)
                 animation.beginTime = 99.7
-                animation.duration = 1
                 layer.add(animation, forKey: path)
             }
             var layers: [CALayer] = []
@@ -272,11 +270,9 @@ final class GPUIMirrorReuseTests: XCTestCase {
         let first = sent()
         XCTAssertEqual(first.count, 1)
         for (step, path) in ["transform.scale", "opacity", "transform.scale"].enumerated() {
-            let animation = CAKeyframeAnimation(keyPath: path)
-            animation.values = [0.5, 0.7 + Double(step) / 10, 0.9]
+            let animation = CAKeyframeAnimation(path, values: [0.5, 0.7 + Double(step) / 10, 0.9], seconds: 1)
             animation.timingFunctions = [CAMediaTimingFunction(name: .easeIn), CAMediaTimingFunction(name: .easeOut)]
             animation.beginTime = 99.9
-            animation.duration = 1
             shape.add(animation, forKey: path)
             check(mirror, root, "step \(step)")
             XCTAssertEqual(sent(), first, "step \(step)")
@@ -325,10 +321,8 @@ final class GPUIMirrorReuseTests: XCTestCase {
         let targets: [(String, Any)] = [("backgroundColor", color(0, 0, 1)), ("shadowOpacity", 0.9), ("contents", images[1]),
                                         ("shadowPath", CGPath(rect: CGRect(x: 2, y: 2, width: 20, height: 9), transform: nil))]
         for (path, value) in targets {
-            let animation = CABasicAnimation(keyPath: path)
-            animation.toValue = value
+            let animation = CABasicAnimation(path, to: value, seconds: 1)
             animation.beginTime = 99.8
-            animation.duration = 1
             layer.add(animation, forKey: path)
         }
         check(mirror, root, "start")
@@ -336,10 +330,8 @@ final class GPUIMirrorReuseTests: XCTestCase {
             layer.backgroundColor = color(CGFloat(step) / 4, 0, 0)
             layer.shadowOpacity = 0.2 * Float(step + 1)
             layer.shadowPath = CGPath(rect: CGRect(x: 0, y: 0, width: 10 + step, height: 10), transform: nil)
-            let animation = CABasicAnimation(keyPath: "opacity")
-            animation.fromValue = 0.2 * Double(step + 1)
+            let animation = CABasicAnimation("opacity", from: 0.2 * Double(step + 1), seconds: 1)
             animation.beginTime = 99.9
-            animation.duration = 1
             layer.add(animation, forKey: "opacity")
             check(mirror, root, "step \(step)")
             root.timeOffset += 0.1
@@ -359,11 +351,8 @@ final class GPUIMirrorReuseTests: XCTestCase {
                 title.contents = index % 2 == 0 ? icon : nil
             }
             for path in paths {
-                let animation = CABasicAnimation(keyPath: path)
-                animation.fromValue = path == "position.y" ? 50 : 0.4
-                animation.toValue = path == "position.y" ? 70 : 0.9
+                let animation = CABasicAnimation(path, from: path == "position.y" ? 50 : 0.4, to: path == "position.y" ? 70 : 0.9, seconds: 1)
                 animation.beginTime = 99.9
-                animation.duration = 1
                 row.add(animation, forKey: path)
             }
             let mirror = GPUIMirror()
@@ -525,11 +514,8 @@ final class GPUIMirrorReuseTests: XCTestCase {
         autoreleasepool {
             let root = makeRoot()
             let rows = (0 ..< 40).map { box(CGRect(x: 0, y: $0 * 4, width: 90, height: 3), color(1, 0, 0), in: root) }
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.2
-            fade.toValue = 0.9
+            let fade = CABasicAnimation("opacity", from: 0.2, to: 0.9, seconds: 60)
             fade.beginTime = CACurrentMediaTime()
-            fade.duration = 60
             rows[0].add(fade, forKey: "fade")
             _ = mirror.frame(root: root, size: size, scale: 2, time: fade.beginTime + 1)
             rows.dropFirst(2).forEach { $0.removeFromSuperlayer() }
@@ -609,9 +595,7 @@ final class GPUIMirrorReuseTests: XCTestCase {
         let still = box(CGRect(x: 0, y: 0, width: 40, height: 40), color(0, 1, 0), in: root)
         for index in 0 ..< 20 { box(CGRect(x: index, y: 0, width: 5, height: 5), color(0, 0, 1), in: still) }
         let spinner = box(CGRect(x: 60, y: 0, width: 20, height: 20), color(1, 0, 0), in: root)
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.toValue = 2 * Double.pi
-        spin.duration = 1
+        let spin = CABasicAnimation("transform.rotation.z", to: 2 * Double.pi, seconds: 1)
         spin.repeatCount = .infinity
         spinner.add(spin, forKey: "spin")
         CATransaction.flush()

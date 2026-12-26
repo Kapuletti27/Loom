@@ -12,8 +12,7 @@ import LoomGalleryDemos
 
 final class GameCore3DTests: Headless3DTestCase {
     func make(_ source: String, trust: LoomTrust = .user) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
+        let v = try loomView(source, width: 400, height: 300, trust: trust)
         v.startSources()
         v.updateNow()
         return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))

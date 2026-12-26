@@ -106,7 +106,7 @@ extension LoomFlights {
 
     static func fadeParked(_ parked: LoomHostLayer, _ drop: LoomFlightDrop, completion: @escaping () -> Void) {
         guard let parked = parked as? CALayer, parked.superlayer != nil else { return parked.removeFromSuperlayer() }
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak parked] in
             parked?.removeFromSuperlayer()
             completion()
@@ -117,7 +117,7 @@ extension LoomFlights {
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
         parked.add(group, forKey: dropKey)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func dropAnimations(_ drop: LoomFlightDrop) -> [CAAnimation] {
@@ -151,17 +151,12 @@ enum LoomFlightStandIns {
     }
 
     static func fade(_ poster: CALayer) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak poster] in poster?.removeFromSuperlayer() }
         poster.opacity = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = LoomPresentationHostPlan.standInFadeDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomPresentationHostPlan.standInFadeDuration, curve: .init(name: .easeInEaseOut))
         poster.add(fade, forKey: fadeKey)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func hasVisiblePixels(_ contents: Any?) -> Bool {
@@ -401,15 +396,14 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
 }
 
 extension LoomModalView {
-    static func commit() { CATransaction.flush() }
+    static func commit() { LoomLayerTransaction.flush() }
 
     func changeBorder(to size: CGSize, duration: Double?) {
         guard let layer = container.border else { return }
         if let duration, layer.bounds.size != size { ModalLayer(layer: layer).resize(to: size, duration: duration) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.bounds = NSRect(origin: .zero, size: size)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func growContainer() {
@@ -424,11 +418,7 @@ extension LoomModalView {
         guard let color = style.dim, let layer else { return }
         layer.backgroundColor = visible ? color : CGColor(gray: 0, alpha: 0)
         guard let handover else { return }
-        let animation = CAKeyframeAnimation(keyPath: "backgroundColor")
-        animation.values = handover.alphas.map { alpha -> CGColor in color.copy(alpha: alpha) ?? color }
-        animation.keyTimes = handover.times.map { NSNumber(value: $0) }
-        animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let animation = CAKeyframeAnimation("backgroundColor", values: handover.alphas.map { alpha -> CGColor in color.copy(alpha: alpha) ?? color }, times: handover.times.map { NSNumber(value: $0) }, seconds: duration, curve: .init(name: .easeOut))
         layer.add(animation, forKey: "backgroundColor")
     }
 
@@ -436,11 +426,7 @@ extension LoomModalView {
         guard let layer else { return }
         let from = layer.backgroundColor
         layer.backgroundColor = CGColor(gray: 0, alpha: 0)
-        let dim = CABasicAnimation(keyPath: "backgroundColor")
-        dim.fromValue = from
-        dim.toValue = CGColor(gray: 0, alpha: 0)
-        dim.duration = duration
-        dim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let dim = CABasicAnimation("backgroundColor", from: from, to: CGColor(gray: 0, alpha: 0), seconds: duration, curve: .init(name: .easeOut))
         dim.isRemovedOnCompletion = false
         dim.fillMode = .forwards
         layer.add(dim, forKey: "modalMorph.dim")
@@ -473,7 +459,7 @@ extension LoomModalView {
         let opacities = layers.map(\.opacity)
         layers.forEach { $0.opacity = 0 }
         attach()
-        if !layers.isEmpty { CATransaction.flush() }
+        if !layers.isEmpty { LoomLayerTransaction.flush() }
         return {
             for (layer, opacity) in zip(layers, opacities) { layer.opacity = opacity }
         }
@@ -716,14 +702,13 @@ extension LoomDocumentModalView {
         guard let layer else { return }
         let start = layerRect(source.convert(rect, to: view)), end = layerRect(destination)
         guard LoomDocumentModalDismissAction.shouldFlyLayer(oldRect: start) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         flying.removeFromSuperlayer()
         flying.anchorPoint = .zero
         flying.frame = start
         layer.addSublayer(flying)
         play("fly", LoomDocumentModal.flight(start, end), moving: [.flight], flight: flying, holdsLastFrame: true)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 

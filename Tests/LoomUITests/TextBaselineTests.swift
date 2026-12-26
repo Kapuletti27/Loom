@@ -14,8 +14,7 @@ final class TextBaselineTests: LoomUITestCase {
 
     private func capCentre(text: String, size: Int, weight: String, box: Int, counter: Bool, family: LoomFontFamily?) throws -> (centre: CGFloat, inLine: CGFloat, height: CGFloat, font: NSFont) {
         let source = "VStack(alignment: .leading) { HStack(spacing: 0) { Text(\"\(text)\").font(size: \(size), weight: .\(weight)).lineLimit(1).padding(h: 5)\(counter ? ".counter()" : "") }.justify(.center).pixelCenter(\"round\").frame(minWidth: \(box), height: \(box)).id(\"pill\") }"
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         if let family {
             var theme = view.theme

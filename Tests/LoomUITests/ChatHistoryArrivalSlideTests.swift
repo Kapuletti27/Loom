@@ -10,15 +10,14 @@ final class ChatHistoryArrivalSlideTests: LoomUITestCase {
     }
 
     private func make() throws -> (LoomView, Element, ScrollLayer) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView(anchor: .bottom) {
             List(spacing: 0) {
                 for row in rows key row.k { Rect().fill("#3366cc").frame(height: row.h).fillWidth().id("m\\(row.k)") }
             }
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.structuralAnimation = 0.2
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }

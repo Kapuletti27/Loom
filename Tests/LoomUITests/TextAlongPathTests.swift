@@ -12,8 +12,7 @@ final class TextAlongPathTests: XCTestCase {
     }
 
     func render(_ source: String) throws -> (LoomView, NSWindow, TextLayer) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        let view = try loomView(source, width: 400, height: 400, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         var layer: TextLayer?

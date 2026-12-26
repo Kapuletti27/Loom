@@ -21,9 +21,9 @@ final class VoiceBlobTests: OneWindowTestCase {
     }
 
     private func speaker() throws -> (view: LoomView, wave: VoiceBlobShape) {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         VoiceBlob(level: 1, max: 1, animated: true, blobs: [[0.5, 1], [0.7, 0.8], [0, 0]]).id("speaker")
-        """), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        """, width: 100, height: 100)
         let window = makeWindow(view, deferred: true)
         window.orderFrontRegardless()
         self.window = window

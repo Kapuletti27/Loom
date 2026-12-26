@@ -248,30 +248,19 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             v.translatesAutoresizingMaskIntoConstraints = false
             sidebarEffect.addSubview(v)
         }
+        pin(sidebarTintView, to: sidebarEffect)
+        pin(sidebarHeader, to: sidebarEffect, .top, .leading, .trailing)
+        pin(sidebarHeaderSep, to: sidebarEffect, .leading, .trailing)
+        pin(searchContainer, to: sidebarEffect, .leading, .trailing)
+        pin(listScroll, to: sidebarEffect, .leading, .trailing, .bottom)
+        pin(emptySearchView, to: sidebarEffect, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            sidebarTintView.topAnchor.constraint(equalTo: sidebarEffect.topAnchor),
-            sidebarTintView.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            sidebarTintView.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
-            sidebarTintView.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor),
-            sidebarHeader.topAnchor.constraint(equalTo: sidebarEffect.topAnchor),
-            sidebarHeader.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            sidebarHeader.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
             sidebarHeader.heightAnchor.constraint(equalToConstant: LoomEditorWindowStyle.headerHeight),
             sidebarHeaderSep.topAnchor.constraint(equalTo: sidebarHeader.bottomAnchor),
-            sidebarHeaderSep.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            sidebarHeaderSep.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
             sidebarHeaderSep.heightAnchor.constraint(equalToConstant: 1),
             searchContainer.topAnchor.constraint(equalTo: sidebarHeaderSep.bottomAnchor),
-            searchContainer.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            searchContainer.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
             listScroll.topAnchor.constraint(equalTo: searchContainer.bottomAnchor),
-            listScroll.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            listScroll.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
-            listScroll.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor),
             emptySearchView.topAnchor.constraint(equalTo: searchContainer.bottomAnchor),
-            emptySearchView.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
-            emptySearchView.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
-            emptySearchView.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor),
         ])
 
         tabsBarHost.onEmit = { [weak self] name, args in
@@ -289,30 +278,20 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         }
         let tabsH = tabsBarHost.heightAnchor.constraint(equalToConstant: 0)
         tabsHeightConstraint = tabsH
+        pin(host, to: workspaceContainer, .top, .leading, .trailing)
+        pin(tabsSeparator, to: workspaceContainer, .leading, .trailing)
+        pin(tabsBarHost, to: workspaceContainer, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            host.topAnchor.constraint(equalTo: workspaceContainer.topAnchor),
-            host.leadingAnchor.constraint(equalTo: workspaceContainer.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: workspaceContainer.trailingAnchor),
             host.bottomAnchor.constraint(equalTo: tabsSeparator.topAnchor),
-            tabsSeparator.leadingAnchor.constraint(equalTo: workspaceContainer.leadingAnchor),
-            tabsSeparator.trailingAnchor.constraint(equalTo: workspaceContainer.trailingAnchor),
             tabsSeparator.heightAnchor.constraint(equalToConstant: 1),
             tabsSeparator.bottomAnchor.constraint(equalTo: tabsBarHost.topAnchor),
-            tabsBarHost.leadingAnchor.constraint(equalTo: workspaceContainer.leadingAnchor),
-            tabsBarHost.trailingAnchor.constraint(equalTo: workspaceContainer.trailingAnchor),
-            tabsBarHost.bottomAnchor.constraint(equalTo: workspaceContainer.bottomAnchor),
             tabsH,
         ])
 
         emptyWorkspaceView.translatesAutoresizingMaskIntoConstraints = false
         emptyWorkspaceView.isHidden = true
         host.addSubview(emptyWorkspaceView)
-        NSLayoutConstraint.activate([
-            emptyWorkspaceView.topAnchor.constraint(equalTo: host.topAnchor),
-            emptyWorkspaceView.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            emptyWorkspaceView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            emptyWorkspaceView.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-        ])
+        pin(emptyWorkspaceView, to: host)
 
         loading.translatesAutoresizingMaskIntoConstraints = false
         loading.font = .systemFont(ofSize: 11.5, weight: .medium)
@@ -344,11 +323,8 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         sidebarMin.priority = .defaultHigh
         let sidebarMax = sidebarEffect.widthAnchor.constraint(lessThanOrEqualToConstant: 360)
         sidebarMax.priority = .defaultHigh
+        pin(split, to: self)
         NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: topAnchor),
-            split.leadingAnchor.constraint(equalTo: leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.bottomAnchor.constraint(equalTo: bottomAnchor),
             sidebarMin,
             sidebarMax,
         ])
@@ -377,10 +353,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         emptySearchView.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: emptySearchView.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: emptySearchView.centerYAnchor),
-        ])
+        pin(stack, to: emptySearchView, .centerX, .centerY)
     }
 
     @objc private func clearFilterAction() {
@@ -964,30 +937,10 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 }
 
 public enum LoomEditorBrowserWindow {
-    private static var windows: [NSWindow] = []
-
     @discardableResult
     public static func present(title: String, items: [LoomEditorBrowserItem], selected: Int = 0, autosaveName: String = "LoomEditorBrowser", warmCapacity: Int = 4, cacheIdentity: (() -> AnyHashable?)? = nil) -> NSWindow {
         let browser = LoomEditorBrowserView(items: items, selected: selected, warmCapacity: warmCapacity, cacheIdentity: cacheIdentity)
-        let window = NSWindow(contentRect: browser.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-        LoomEditorWindowStyle.configure(window)
-        window.title = "Loom · \(title)"
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.contentMinSize = NSSize(width: 1020, height: 560)
-        window.contentView = browser
-        window.setFrameAutosaveName(autosaveName)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        windows.removeAll { !$0.isVisible }
-        windows.append(window)
-        if let editor = browser.editor { window.title = "Loom · \(editor.title)" }
-        let observer = WindowCloseObserver(window: window) {
-            browser.releaseAllEditors()
-            windows.removeAll { !$0.isVisible }
-        }
-        objc_setAssociatedObject(window, &WindowCloseObserver.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return window
+        return LoomEditorWindow.show(browser, title: browser.editor?.title ?? title, minimum: NSSize(width: 1020, height: 560), autosaveName: autosaveName, onClose: browser.releaseAllEditors)
     }
 }
 
@@ -1038,9 +991,8 @@ final class EmptyHintView: NSView {
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        pin(stack, to: self, .centerX, .centerY)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
         ])
@@ -1067,20 +1019,24 @@ public enum LoomEditorWindow {
     @discardableResult
     public static func present(_ config: LoomEditorConfiguration) -> NSWindow {
         let editor = LoomEditorView(config)
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        return show(editor, title: config.title, minimum: NSSize(width: 900, height: 520), autosaveName: "LoomEditor", onClose: editor.releasePreviewRuntime)
+    }
+
+    fileprivate static func show(_ content: NSView, title: String, minimum: NSSize, autosaveName: String, onClose: @escaping () -> Void) -> NSWindow {
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         LoomEditorWindowStyle.configure(window)
-        window.title = "Loom · \(config.title)"
+        window.title = "Loom · \(title)"
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
-        window.contentMinSize = NSSize(width: 900, height: 520)
-        window.contentView = editor
-        window.setFrameAutosaveName("LoomEditor")
+        window.contentMinSize = minimum
+        window.contentView = content
+        window.setFrameAutosaveName(autosaveName)
         window.center()
         window.makeKeyAndOrderFront(nil)
         windows.removeAll { !$0.isVisible }
         windows.append(window)
         let observer = WindowCloseObserver(window: window) {
-            editor.releasePreviewRuntime()
+            onClose()
             windows.removeAll { !$0.isVisible }
         }
         objc_setAssociatedObject(window, &WindowCloseObserver.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

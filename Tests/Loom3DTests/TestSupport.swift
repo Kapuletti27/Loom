@@ -12,8 +12,7 @@ class Loom3DTestCase: XCTestCase {
     }
 
     func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 300)) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)
+        let v = try loomView(source, width: size.width, height: size.height, trust: trust)
         v.startSources()
         v.updateNow()
         return v
@@ -32,8 +31,12 @@ class Headless3DTestCase: Loom3DTestCase {
     }
 }
 
+func loomView(_ source: String, width: CGFloat, height: CGFloat, trust: LoomTrust = .app) throws -> LoomView {
+    LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height), trust: trust)
+}
+
 func bothPictures(_ source: String, _ asset: Model3DAsset, side: CGFloat = 160) throws -> (metal: [UInt8], portable: [UInt8]) {
-    let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: side, height: side), trust: .app)
+    let view = try loomView(source, width: side, height: side)
     view.updateNow()
     let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
     guard let still = plugin.still() else { throw XCTSkip("Metal is unavailable") }

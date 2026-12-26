@@ -51,8 +51,7 @@ final class MetalGlassTests: XCTestCase {
     """
 
     private func view(_ source: String = MetalGlassTests.stripes) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let view = try loomView(source, width: 400, height: 300, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         return (view, window)
@@ -308,7 +307,7 @@ final class MetalGlassCostTests: XCTestCase {
             LoomMetalGlass.reduceTransparency = reduce
         }
         for rows in [0, 400] {
-            let doc = try Document(data: LoomCompiler.compile("""
+            let view = try loomView("""
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     for i in range(\(rows)) key i {
@@ -320,8 +319,7 @@ final class MetalGlassCostTests: XCTestCase {
                 }
                 ZStack {}.frame(width: 200, height: 150).glass(radius: 12).offset(x: 100, y: 75).id("glass")
             }.frame(width: 400, height: 300)
-            """).encoded())
-            let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+            """, width: 400, height: 300, encoded: true)
             let window = makeWindow(view)
             view.updateNow()
             defer { window.close() }
@@ -351,7 +349,7 @@ final class MetalGlassCostTests: XCTestCase {
 
 final class MetalLensTests: XCTestCase {
     func testBackdropStopsBelowTheHostAndDoesNotRetainTheLens() throws {
-        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        let view = try loomView("Rect()", width: 120, height: 40)
         let backing = try XCTUnwrap(view.layer)
         let root = CALayer()
         let child = CALayer()
@@ -395,7 +393,7 @@ final class MetalLensTests: XCTestCase {
             }.padding(8).glass(radius: 22).offset(x: 60, y: 50)
         }.frame(width: 480, height: 160)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 480, height: 160))
+        let view = try loomView(source, width: 480, height: 160)
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -542,8 +540,7 @@ extension MetalGlassTests {
                 Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
             }.frame(width: 420, height: 160)
             """
-            let doc = try Document(data: LoomCompiler.compile(source).encoded())
-            let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 420, height: 160))
+            let view = try loomView(source, width: 420, height: 160, encoded: true)
             let window = makeWindow(view)
             defer { window.close() }
             view.updateNow()
@@ -571,8 +568,7 @@ extension MetalGlassTests {
             Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
         }.frame(width: 420, height: 160)
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 420, height: 160))
+        let view = try loomView(source, width: 420, height: 160, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)
@@ -1010,10 +1006,9 @@ extension MetalGlassTests {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         back.contents = ctx.makeImage()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         spin()
         XCTAssertEqual(group.draws, before)
         LoomMetalGlass.contentsChanged()
@@ -1070,8 +1065,7 @@ extension MetalGlassTests {
         frames.hostTime = { host }
         defer { (LoomMetalGlass.stills, frames.hostTime) = saved }
         let source = "ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0, glassSize: \"xl\").id(\"seg\") }.frame(width: 300, height: 60)"
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 60))
+        let view = try loomView(source, width: 300, height: 60, encoded: true)
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()

@@ -6,7 +6,7 @@ import XCTest
 
 final class DragVelocityTests: LoomUITestCase {
     private func makeView(_ extra: String = "") throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state vxs = []
         state vys = []
         state begins = []
@@ -17,8 +17,7 @@ final class DragVelocityTests: LoomUITestCase {
                 \(extra)
                 .id("pad")
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, _ t: TimeInterval) -> NSEvent {

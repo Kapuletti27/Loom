@@ -97,7 +97,7 @@ final class BaselineRelayoutTests: XCTestCase {
 
 extension BaselineRelayoutTests {
     func testTextIsReshapedForItsFrameWhenAResizeFollowsAZeroWidthLayout() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state s4 = "two words"
         state n0 = 4.0
         state n1 = 10.0
@@ -121,7 +121,6 @@ extension BaselineRelayoutTests {
         }
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let measurer = RelayoutFuzzTests.Measurer()
         let engine = LayoutEngine(measurer: measurer)
         engine.layout(runtime.root, in: CGSize(width: 320, height: 800))

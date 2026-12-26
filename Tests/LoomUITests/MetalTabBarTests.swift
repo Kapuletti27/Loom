@@ -641,12 +641,11 @@ final class MetalTabBarTests: LoomUITestCase {
             let p = group.output.convert(CGPoint(x: x, y: icon.bounds.midY), from: icon)
             return picture.data[(Int(p.y * scale) * picture.width + Int(p.x * scale)) * 4] < 120
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         icon.sublayers?.forEach { $0.removeFromSuperlayer() }
         icon.addSublayer(drawing)
         drawing.frame = icon.bounds
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         for step in 0..<6 {
             let left = step % 2 == 0
             drawing.contents = try frame(CGRect(x: left ? 0 : 20, y: 0, width: 20, height: 40))

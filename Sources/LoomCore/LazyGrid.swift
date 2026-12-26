@@ -277,31 +277,23 @@ extension LayoutEngine {
     }
 
     private func resizeGridCells(_ s: ScrollState, height: CGFloat) {
-        var heights: [CGFloat] = []
-        swap(&heights, &s.rowHeights)
-        let sections = s.sectionRows ?? []
-        var start = 0
-        for section in 0...sections.count {
-            let end = section == sections.count ? heights.count : sections[section]
-            for i in start..<end {
-                heights[i] = LayoutEngine.measured(heights[i]) ? height : 0
-            }
-            start = end + 1
-        }
-        swap(&heights, &s.rowHeights)
+        updateGridCells(s) { _, old in LayoutEngine.measured(old) ? height : 0 }
     }
 
     private func clearUnrealizedGridCells(_ s: ScrollState) {
         guard let rows = s.lazyRows else { return }
+        updateGridCells(s) { i, old in rows[i] == nil ? 0 : old }
+    }
+
+    @inline(__always)
+    private func updateGridCells(_ s: ScrollState, _ height: (Int, CGFloat) -> CGFloat) {
         var heights: [CGFloat] = []
         swap(&heights, &s.rowHeights)
         let sections = s.sectionRows ?? []
         var start = 0
         for section in 0...sections.count {
             let end = section == sections.count ? heights.count : sections[section]
-            for i in start..<end where rows[i] == nil && heights[i] != 0 {
-                heights[i] = 0
-            }
+            for i in start..<end { heights[i] = height(i, heights[i]) }
             start = end + 1
         }
         swap(&heights, &s.rowHeights)

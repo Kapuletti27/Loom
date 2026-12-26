@@ -211,10 +211,9 @@ final class RadialTicker {
         let view = self.view
         let viewport = view?.visibleRect.insetBy(dx: -RadialTicker.viewportMargin, dy: -RadialTicker.viewportMargin)
         registry.tick { layers in
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             for l in layers where !l.waits(outside: viewport, of: view?.layer) { l.tick() }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 }
@@ -315,8 +314,7 @@ final class RadialProgressLayer: LoomLayer {
             model.set(state, animated: animated, at: time, reduceMotion: animated && RadialProgressLayer.reduceMotion())
         }
         horizon = model.horizon
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let frame = RadialProgressPresentationPolicy.layerFrame(diameter: p.diameter)
         if RadialProgressPresentationPolicy.needsLayerReset(frame: frame, currentBox: box, relayout: relayout) {
             box = frame
@@ -345,12 +343,12 @@ final class RadialProgressLayer: LoomLayer {
         applyRotation(frames, to: p.cutout ? cut : arc)
         let animating = horizon > time && !relayout
         if animating && animated && body.part != nil {
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             startTicking()
             return
         }
         displayFrame(at: time)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if horizon > time { startTicking() } else { stopTicking() }
     }
 
@@ -461,10 +459,7 @@ final class RadialProgressLayer: LoomLayer {
         if change == .keep { return }
         target.removeAnimation(forKey: "rotation")
         guard case let .turn(spin) = change else { return }
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = spin.from
-        a.toValue = spin.from + 2 * .pi
-        a.duration = RadialSpin.turn
+        let a = CABasicAnimation("transform.rotation.z", from: spin.from, to: spin.from + 2 * .pi, seconds: RadialSpin.turn)
         a.beginTime = spin.begin
         if spin.duration.isFinite { a.repeatDuration = spin.duration } else { a.repeatCount = .infinity }
         a.timingFunction = CAMediaTimingFunction(name: .linear)
@@ -517,15 +512,14 @@ final class InfiniteProgressLayer: LoomLayer {
         let ring = InfiniteProgressRing(size: bounds.size, style: motion.style)
         if let l = laidOut, l == (bounds.size, ring, contentsScale) { return }
         laidOut = (bounds.size, ring, contentsScale)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         shape.contentsScale = max(1, contentsScale)
         shape.frame = bounds
         let path = CGMutablePath()
         path.addArc(center: ring.center, radius: ring.radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
         shape.lineWidth = ring.lineWidth
         shape.path = path
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func startRotation() {
@@ -537,11 +531,8 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     private static func animation(_ track: InfiniteProgressTrack) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: track.property.rawValue)
-        a.fromValue = track.from
-        a.toValue = track.to
+        let a = CABasicAnimation(track.property.rawValue, from: track.from, to: track.to, seconds: track.duration)
         a.beginTime = track.begin
-        a.duration = track.duration
         a.fillMode = track.rest == .after ? .forwards : track.rest == .before ? .backwards : .removed
         return a
     }
@@ -552,11 +543,7 @@ final class InfiniteProgressLayer: LoomLayer {
             shape.removeAnimation(forKey: "progressIndefinite")
             shape.strokeStart = 0
             shape.strokeEnd = sweep.to
-            let a = CABasicAnimation(keyPath: "strokeEnd")
-            a.fromValue = sweep.from
-            a.toValue = sweep.to
-            a.duration = sweep.duration
-            a.timingFunction = InfiniteProgressLayer.ease
+            let a = CABasicAnimation("strokeEnd", from: sweep.from, to: sweep.to, seconds: sweep.duration, curve: InfiniteProgressLayer.ease)
             shape.add(a, forKey: "progressDeterminate")
         } else {
             shape.removeAnimation(forKey: "progressDeterminate")

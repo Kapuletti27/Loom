@@ -115,8 +115,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
     }
 
     private func host(_ source: String) throws -> LoomView {
-        let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        let view = try loomView(source, width: 300, height: 400, trust: .app, encoded: true)
         keepWindow(view)
         view.shapesOffMain = false
         view.onEmit = { [weak view] _, values in DispatchQueue.main.async { view?.runtime.set("told", values[0]) } }

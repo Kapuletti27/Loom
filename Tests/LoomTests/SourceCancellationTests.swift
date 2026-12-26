@@ -16,7 +16,7 @@ final class SourceCancellationTests: XCTestCase {
             emit(args[0])
             return { emit(.string("cancelled")) }
         }
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         import feed
         state query = "drafts"
         state selected = "" from feed.watch(query)
@@ -24,7 +24,6 @@ final class SourceCancellationTests: XCTestCase {
         on notice(text) { event = text }
         Text(selected)
         """, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries)
         runtime.activateSources()
         XCTAssertEqual(runtime.value(of: "selected"), .string("drafts"))
         XCTAssertEqual(emitters.count, 1)
@@ -67,13 +66,12 @@ final class SourceCancellationTests: XCTestCase {
             emitters.append(emit)
             return {}
         }
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         import feed
         state query = "a"
         state rows = [] from feed.watch(query)
         ScrollView { List { for row in rows key row.id { Text(row.title).frame(height: 20) } } }
         """, libraries: libraries, trust: .app)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
         runtime.activateSources()
         _ = runtime.flush()
         let rows = Value.list([.record(["id": .int(1), "title": .string("One")])])

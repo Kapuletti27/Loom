@@ -15,15 +15,14 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     private func makeParent(trust: LoomTrust = .app, childTrust: LoomTrust = .user) throws -> LoomView {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state name = "Alpha"
         state shown = true
         VStack {
             Text("Wallet")
             if shown { Media("wallet.card", state: ["title": name]).frame(width: 200, height: 80).id("card") }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: trust)
+        """, width: 300, height: 200, trust: trust)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try card(), trust: childTrust)
         return shown(view)
     }
@@ -107,10 +106,9 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     func testAChildWithoutAHeightTakesItsDocumentsHeight() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         VStack(spacing: 0) { Media("wallet.card", state: ["title": "A"]).fillWidth().id("card"); Text("below").id("below") }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        """, width: 300, height: 400, trust: .app)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
         state title = ""
         VStack(spacing: 0) { Text(title); Rect().frame(height: 120) }.fillWidth()
@@ -123,11 +121,10 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     func testAChildWithoutAHeightIsMeasuredAgainWhenItsStateChanges() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state name = "A"
         VStack(spacing: 0) { Media("wallet.card", state: ["title": name]).fillWidth().id("card"); Text("below").id("below") }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        """, width: 300, height: 400, trust: .app)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
         state title = ""
         VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
@@ -147,7 +144,7 @@ final class ChildDocumentTests: LoomUITestCase {
     }
 
     private func makeHost(_ source: String, configure: (LoomChildDocument) -> Void) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200, trust: .app)
         let spec = LoomChildDocument(document: try LoomCompiler.compile("""
         state taps = 0
         ZStack {

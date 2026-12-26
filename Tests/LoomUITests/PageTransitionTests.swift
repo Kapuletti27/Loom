@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-import LoomNavigation
+@testable import LoomNavigation
 
 final class LoomPageTransitionTests: XCTestCase {
     override func tearDown() {
@@ -176,9 +176,7 @@ final class LoomPageTransitionTests: XCTestCase {
         assertHeaderSurvivesItsDismissal { header, frame in
             XCTAssertNotNil(header.layer?.animation(forKey: "position"))
             header.frame = frame
-            let show = CABasicAnimation(keyPath: "position")
-            show.fromValue = NSValue(point: NSPoint(x: frame.minX, y: -frame.height))
-            show.duration = LoomNavigationStage.headerMotion.duration
+            let show = CABasicAnimation("position", from: NSValue(point: NSPoint(x: frame.minX, y: -frame.height)), seconds: LoomNavigationStage.headerMotion.duration)
             header.layer?.add(show, forKey: "position")
         }
     }

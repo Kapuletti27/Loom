@@ -15,8 +15,7 @@ final class DemoReplaySubmitTests: XCTestCase {
         }
         """
         _ = NSApplication.shared
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 220))
-        view.updateNow()
+        let view = try rendered(source, width: 400, height: 220)
         let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "composer"))))
         let replay = DemoReplay()
         replay.start(view)

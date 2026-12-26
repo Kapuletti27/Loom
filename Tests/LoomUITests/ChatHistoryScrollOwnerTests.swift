@@ -23,15 +23,14 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
     }
 
     private func make(keys: ClosedRange<Int>, show: Bool = true, before: ((LoomView) -> Void)? = nil) throws -> (LoomView, NSWindow) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView(anchor: .bottom) {
             List(spacing: 0) {
                 for row in rows key row.k { Rect().fill("#3366cc").frame(height: row.h).fillWidth().id("m\\(row.k)") }
             }
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.hostedViewsFollowScroll = true
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }
@@ -190,7 +189,7 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
     }
 
     func testStagedOpenKeepsVisibleEmojiReactionsAndPhotosMounted() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state stagedExpansion = 0
         ScrollView(anchor: .bottom) {
@@ -204,8 +203,7 @@ final class ChatHistoryScrollOwnerTests: LoomUITestCase {
                 }
             }
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         view.renderMargins = (0, 0)
         view.structuralAnimation = 0

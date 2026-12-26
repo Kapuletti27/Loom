@@ -20,7 +20,7 @@ final class LongPressDelayTests: LoomUITestCase {
     }
 
     private func makeView(_ modifier: String = ".onLongPress(delay: 0.25) { holds += 1 }") throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state holds = 0
         state taps = 0
         state drags = []
@@ -32,8 +32,7 @@ final class LongPressDelayTests: LoomUITestCase {
                 .onDrag { if ended { ends += 1 } else { drags = drags + [dx] } }
                 .id("tile")
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200)))
+        """, width: 300, height: 200, encoded: true))
     }
 
     func testHoldUsesThePerViewDelayThenDragsOnEveryMoveAndNeverTaps() throws {

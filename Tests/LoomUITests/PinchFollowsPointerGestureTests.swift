@@ -6,7 +6,7 @@ import XCTest
 
 final class PinchFollowsPointerGestureTests: LoomUITestCase {
     private func makeView(handler: String = ".onDrag { drags += 1 }") throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state scale = 1.0
         state angle = 0.0
         state ends = 0
@@ -22,8 +22,7 @@ final class PinchFollowsPointerGestureTests: LoomUITestCase {
                 .onMagnify { otherScale = otherScale * (1.0 + magnification) }
                 .id("other")
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? -1 }

@@ -91,8 +91,7 @@ final class StepSliderLayer: LoomLayer {
         let markerWidths = (box?.markers ?? []).map { $0.size.width }
         let g = LoomStepSliderGeometry(size: bounds.size, count: options.count, insets: insets, titled: titled, markerWidths: markerWidths, scale: contentsScale)
         geometry = g
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         lensHost.bounds = bounds
         lensHost.position = .zero
         lens?.layoutHost(lensHost.bounds)
@@ -105,7 +104,7 @@ final class StepSliderLayer: LoomLayer {
             sync(&markerLayers, 0)
             ink = LoomStepSliderInk()
             removeLens()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return
         }
         for l in [accentLine, grayLine, thumb] { l.isHidden = false }
@@ -125,7 +124,7 @@ final class StepSliderLayer: LoomLayer {
         layoutTexts(g, colors: colors)
         counterMirrorTexts()
         showPosition()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         updateLens(from: nil, animation: .immediate)
     }
 
@@ -206,10 +205,7 @@ final class StepSliderLayer: LoomLayer {
                 dot.removeAnimation(forKey: "stepSettle")
                 continue
             }
-            let a = CAKeyframeAnimation(keyPath: "backgroundColor")
-            a.values = track.passed.map(color)
-            a.keyTimes = track.times.map { NSNumber(value: $0) }
-            a.calculationMode = .discrete
+            let a = CAKeyframeAnimation("backgroundColor", values: track.passed.map(color), times: track.times.map { NSNumber(value: $0) }, mode: .discrete)
             play(a, on: dot)
         }
     }
@@ -253,11 +249,10 @@ final class StepSliderLayer: LoomLayer {
     private func fadeThumb(to opacity: Float) {
         guard thumb.opacity != opacity else { return }
         let previous = thumb.presentation()?.opacity ?? thumb.opacity
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         thumb.opacity = opacity
         thumb.add(LoomStepSliderMotion.fade.animation(keyPath: "opacity", from: previous, to: opacity), forKey: "stepFade")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func cancelPendingSelection() {

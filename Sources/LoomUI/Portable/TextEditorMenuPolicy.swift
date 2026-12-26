@@ -6,11 +6,6 @@ public enum TextEditorMenuPolicy {
     public struct ReplacementEdit: Equatable {
         public let range: NSRange
         public let replacementLength: Int
-
-        public init(range: NSRange, replacementLength: Int) {
-            self.range = range
-            self.replacementLength = replacementLength
-        }
     }
 
     public struct SelectionState: Equatable {

@@ -22,8 +22,7 @@ final class Character3DTests: Headless3DTestCase {
     """
 
     func make(_ source: String = Character3DTests.course) throws -> LoomScenePlugin {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
+        let v = try loomView(source, width: 400, height: 300, trust: .user)
         v.startSources()
         v.updateNow()
         return try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -109,8 +108,7 @@ final class Character3DTests: Headless3DTestCase {
 
     func testGalleryCharacterPageRuns() throws {
         let page = try XCTUnwrap(LoomGallery.page("physics-character-3d"))
-        let doc = try LoomCompiler.compile(page.source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .user)
+        let v = try loomView(page.source, width: 600, height: 600, trust: .user)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

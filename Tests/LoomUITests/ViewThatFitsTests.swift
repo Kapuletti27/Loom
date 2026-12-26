@@ -7,8 +7,7 @@ import XCTest
 
 final class ViewThatFitsTests: LoomUITestCase {
     private func make(_ source: String, width: CGFloat, height: CGFloat) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height, encoded: true)
         keepWindow(view, deferred: true)
         view.updateNow()
         return view

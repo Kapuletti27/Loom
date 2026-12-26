@@ -62,7 +62,7 @@ final class ControlTimelineTests: LoomUITestCase {
                 .keyframes(params: go ? ["width": [34, 60, 18]] : nil, events: go ? [["at": 0.5, "name": "spin"]] : [], duration: 1).id("d")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(source, width: 200, height: 200, trust: .app)
         view.media = { _, _ in let p = AnimatedProbe(); probes.append(p); return p }
         host(view)
         view.updateNow()

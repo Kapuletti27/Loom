@@ -25,7 +25,7 @@ final class ListUpdateTests: XCTestCase {
     }
 
     private func make(_ count: Int = 300) throws -> (view: LoomView, window: NSWindow, scroll: Element, list: Element) {
-        let view = LoomView(document: try LoomCompiler.compile(Self.source), frame: NSRect(x: 0, y: 0, width: 320, height: 600))
+        let view = try loomView(Self.source, width: 320, height: 600)
         let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", .list((0..<count).map { record($0) }))
         view.updateNow()

@@ -14,7 +14,7 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
     }
 
     private func checkCompactState(with ops: [LoomListOp], expectedKeys: [Int], expectedHeights: [CGFloat]) throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
             state compact = false
             state rows = [["id": 1, "extra": 1], ["id": 2, "extra": 2], ["id": 3, "extra": 3]]
             ScrollView {
@@ -25,7 +25,6 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
                 }
             }
             """, trust: .app)
-        let runtime = LoomRuntime(document: document, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         let engine = LayoutEngine(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 72)

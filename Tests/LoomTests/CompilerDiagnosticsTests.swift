@@ -67,13 +67,12 @@ final class CompilerDiagnosticsTests: XCTestCase {
             XCTAssertEqual(error.line, 3)
             XCTAssertEqual(error.column, column)
         }
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state count = 0
         func calculate(value) { value + 3 }
         on calculate(value) { count = calculate(value) }
         Text("OK")
         """)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("calculate", [.int(5)]))
         XCTAssertEqual(runtime.value(of: "count"), .int(8))
     }

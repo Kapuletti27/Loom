@@ -5,11 +5,6 @@ public struct MetalGlassSpring: Hashable, Sendable {
     public var response: Double
     public var dampingFraction: Double
 
-    public init(response: Double, dampingFraction: Double) {
-        self.response = response
-        self.dampingFraction = dampingFraction
-    }
-
     public static let lift = MetalGlassSpring(response: 0.2377, dampingFraction: 1.050)
     public static let drop = MetalGlassSpring(response: 0.2378, dampingFraction: 1.049)
     public static let move = MetalGlassSpring(response: 0.3397, dampingFraction: 1.030)
@@ -593,7 +588,6 @@ public final class MetalGlassSegmentedLens {
         public var pressAnimationEndMove = 0.7853
         public var pressAnimationEndWideMove = 1.1
         public var wideWidthChange = 40.0
-        public init() {}
     }
 
     public struct FrameGrid: Sendable, Equatable {

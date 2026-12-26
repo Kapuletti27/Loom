@@ -242,13 +242,12 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func hideHover(plotRect pr: CGRect) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         hoverLineLayer?.isHidden = true
         for b in bulletLayers { b.isHidden = true }
         tooltipLayer?.isHidden = true
         lastTooltipKey = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if ChartHoverClearPolicy.redrawPlot(effectiveType) {
             if effectiveType == .pie {
                 updatePieMotion(ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
@@ -319,9 +318,8 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func renderNow() {
         guard bounds.width > 1, bounds.height > 1 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
 
         show(options.stage)
         switch options.stage {
@@ -419,10 +417,9 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         } else {
             headerLayer.layoutTitle = { [weak self] in
                 guard let self, self.options.stage == .plot else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 self.renderHeaderTitle(range: range, scale: scale)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
             headerLayer.setNeedsLayout()
         }
@@ -593,11 +590,10 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func presentLatePlot(_ paths: [ChartPlotPath], request: ChartPlotRequest) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         presentPlot(paths, request: request)
         renderChrome(plotRect: request.rect, viewport: request.viewport)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func renderPlot(plotRect pr: CGRect, offMain: Bool = false) {
@@ -830,9 +826,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
 extension CALayer {
     func shake(_ offsets: [Double], duration: CFTimeInterval, key: String) {
-        let motion = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        motion.values = offsets
-        motion.duration = duration
+        let motion = CAKeyframeAnimation("transform.translation.x", values: offsets, seconds: duration)
         add(motion, forKey: key)
     }
 }
@@ -880,10 +874,7 @@ final class ChartSkeletonLayer: CALayer {
 
         shimmer.removeAnimation(forKey: Self.motionKey)
         if key.animated {
-            let anim = CABasicAnimation(keyPath: "locations")
-            anim.fromValue = ChartSkeletonGradient.start.bends
-            anim.toValue = ChartSkeletonGradient.end.bends
-            anim.duration = ChartSkeletonGradient.duration
+            let anim = CABasicAnimation("locations", from: ChartSkeletonGradient.start.bends, to: ChartSkeletonGradient.end.bends, seconds: ChartSkeletonGradient.duration)
             anim.repeatCount = .infinity
             anim.isRemovedOnCompletion = false
             shimmer.add(anim, forKey: Self.motionKey)

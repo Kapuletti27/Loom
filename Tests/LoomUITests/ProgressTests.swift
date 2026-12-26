@@ -6,10 +6,7 @@ import XCTest
 
 final class ProgressTests: XCTestCase {
     func view(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 100, height: 100, encoded: true)
     }
 
     func testSliderPlaybackIgnoresASeekOutsideTheIntegerRange() throws {

@@ -23,8 +23,7 @@ final class SliderDirectionTests: LoomUITestCase {
     }
 
     private func view(_ source: String, rtl: Bool) throws -> LoomView {
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = try loomView(source, width: 400, height: 200, encoded: true)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         return shown(view)
     }
@@ -184,7 +183,7 @@ final class SliderDirectionTests: LoomUITestCase {
 
 final class ControlPaddingTests: LoomUITestCase {
     private func view(_ source: String, rtl: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 500))
+        let view = try loomView(source, width: 400, height: 500)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         return shown(view)
     }

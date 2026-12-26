@@ -141,9 +141,7 @@ final class DemoReplayScrollTests: XCTestCase {
     }
 
     private func makeView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 220))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 400, height: 220)
     }
 
     private func record(_ deltas: [CGFloat], in view: LoomView, scroll: Element, horizontal: Bool) -> DemoReplay {

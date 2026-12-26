@@ -26,8 +26,6 @@ public class LoomTextEditor: NSObject {
         public var noGuesses = "No Guesses Found"
         public var ignoreSpelling = "Ignore Spelling"
         public var learnSpelling = "Learn Spelling"
-
-        public init() {}
     }
 
     public enum SpellingMark: Int {

@@ -263,7 +263,7 @@ final class RowPinsTests: LoomUITestCase {
     }
 
     func testPinsReuseTheRowKeysUntilTheRowsChange() throws {
-        let list = LoomView(document: try LoomCompiler.compile("""
+        let list = try loomView("""
         state rows = map(range(400), i => ["key": i, "title": "\\(i)"])
         state salt = 0
         ScrollView {
@@ -274,7 +274,7 @@ final class RowPinsTests: LoomUITestCase {
                 for row in rows key row.key + salt { Text(row.title).frame(height: 50) }.rowHeight(50)
             }
         }.fillWidth().fillHeight()
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
+        """, width: 200, height: 300, trust: .app)
         list.updateNow()
         let runtime = list.runtime
         func rows(_ index: Int) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.dropFirst(index).first) }

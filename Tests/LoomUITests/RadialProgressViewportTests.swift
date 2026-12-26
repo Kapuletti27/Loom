@@ -6,7 +6,7 @@ import XCTest
 
 final class RadialProgressViewportTests: XCTestCase {
     private func loading() throws -> (view: LoomView, window: NSWindow, scroll: Element) {
-        let document = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state p = 0.1
         ScrollView {
             VStack(spacing: 0) {
@@ -16,8 +16,7 @@ final class RadialProgressViewportTests: XCTestCase {
                 Rectangle().frame(width: 40, height: 300)
             }
         }.frame(width: 100, height: 100).id("scroll")
-        """).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        """, width: 100, height: 100, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         let scroll = try XCTUnwrap(view.element(id: "scroll"))

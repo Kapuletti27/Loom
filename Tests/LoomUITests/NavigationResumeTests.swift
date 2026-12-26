@@ -6,7 +6,7 @@ import XCTest
 
 final class NavigationResumeTests: XCTestCase {
     private func make() throws -> (LoomView, NSWindow, Element, ScrollLayer) {
-        let document = try Document(data: LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         state ids = range(0, 400)
         state tick = 0
         ZStack(alignment: .topLeading) {
@@ -19,8 +19,7 @@ final class NavigationResumeTests: XCTestCase {
             }.fillWidth().fillHeight().id("feed")
             Text("tick \(tick)").id("tick")
         }.fillWidth().fillHeight()
-        """#).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """#, width: 300, height: 400, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())

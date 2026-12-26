@@ -1147,25 +1147,12 @@ struct Codegen {
 
     static func writtenSlots(_ actions: [Action]) -> Set<Int32> {
         var written = Set<Int32>()
-        func visit(_ ops: [ActionOp]) {
-            for op in ops {
-                switch op {
-                case let .set(slot, _), let .append(slot, _), let .remove(slot, _), let .toggle(slot), let .setField(slot, _, _, _), let .setIndex(slot, _, _):
-                    written.insert(slot)
-                case let .animate(_, inner):
-                    visit(inner)
-                case let .timer(_, _, _, target, inner):
-                    if case let .state(slot) = target { written.insert(slot) }
-                    visit(inner)
-                case let .ifElse(_, a, b):
-                    visit(a)
-                    visit(b)
-                case .emit, .cancelTimer, .host, .bind, .setLocal, .awaitHost, .awaitGroup, .jump:
-                    break
-                }
+        for op in actions.flatMap(\.ops) {
+            op.visit {
+                if let slot = $0.writtenSlot { written.insert(slot) }
+                if case let .timer(_, _, _, .state(slot), _) = $0 { written.insert(slot) }
             }
         }
-        for action in actions { visit(action.ops) }
         return written
     }
 
@@ -1850,6 +1837,22 @@ struct Codegen {
         }
         guard case let .expr(e) = arg.value else { return }
         if let label = arg.label {
+            let plain: PropKey? = switch (kind, label) {
+            case (.hscroll, "reveal"), (.keyEntry, "text"): .text
+            case (.fireTimer, "deadline"): .value
+            case (.fireTimer, "timeout"): .maxValue
+            case (.fireTimer, "colors"), (.tokenField, "tokens"), (.pieChart, "items"): .steps
+            case (.fireTimer, "disc"): .inset
+            case (.colorPicker, "color"), (.timePicker, "time"), (.fireTimer, "sparksWhilePaused"), (.keyEntry, "selection"), (.tokenField, "failed"): .markers
+            case (.fireTimer, "paused"): .hold
+            case (.codeField, "count"): .columns
+            case (.media, "state"): .embedState
+            default: nil
+            }
+            if let plain {
+                props.append(Prop(plain, try propValue(e, scope)))
+                return
+            }
             switch (kind, label) {
             case (.textField, "text"), (.searchField, "text"), (.tokenField, "text"), (.slider, "value"), (.toggle, "isOn"), (.codeField, "code"), (_, "binding"):
                 props.append(Prop(.binding, try bindingSlot(e, loc, scope, advice: Codegen.bindingAdvice(kind, label))))
@@ -1858,9 +1861,6 @@ struct Codegen {
                 lintValue(.align, e, of: "alignment:", scope: scope, loc: loc)
                 props.append(Prop(.align, try propValue(e, scope)))
                 return
-            case (.hscroll, "reveal"):
-                props.append(Prop(.text, try propValue(e, scope)))
-                return
             case (.scroll, "offset"), (.hscroll, "offset"):
                 props.append(Prop(.scrollBinding, try slotTarget(e, "offset: takes a state binding: ScrollView(offset: $y)", loc, scope)))
                 return
@@ -1868,54 +1868,9 @@ struct Codegen {
                 guard case let .literal(.string(mode)) = e, mode == "horizontal" || mode == "pass" else { throw error("wheel: must be \"horizontal\" or \"pass\"", loc) }
                 props.append(Prop(.stripWheel, .constant(mode == "pass" ? .string(mode) : .bool(true))))
                 return
-            case (.fireTimer, "deadline"):
-                props.append(Prop(.value, try propValue(e, scope)))
-                return
-            case (.fireTimer, "timeout"):
-                props.append(Prop(.maxValue, try propValue(e, scope)))
-                return
-            case (.fireTimer, "colors"):
-                props.append(Prop(.steps, try propValue(e, scope)))
-                return
-            case (.fireTimer, "disc"):
-                props.append(Prop(.inset, try propValue(e, scope)))
-                return
-            case (.colorPicker, "color"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.timePicker, "time"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.fireTimer, "paused"):
-                props.append(Prop(.hold, try propValue(e, scope)))
-                return
-            case (.fireTimer, "sparksWhilePaused"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.codeField, "count"):
-                props.append(Prop(.columns, try propValue(e, scope)))
-                return
             case (.searchField, "chrome"), (.tokenField, "chrome"), (.codeField, "chrome"):
                 guard case let .literal(.bool(drawn)) = e else { throw error("chrome: takes true or false", loc) }
                 if !drawn { props.append(Prop(.stripWheel, .constant(true))) }
-                return
-            case (.keyEntry, "text"):
-                props.append(Prop(.text, try propValue(e, scope)))
-                return
-            case (.keyEntry, "selection"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.tokenField, "tokens"):
-                props.append(Prop(.steps, try propValue(e, scope)))
-                return
-            case (.tokenField, "failed"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.media, "state"):
-                props.append(Prop(.embedState, try propValue(e, scope)))
-                return
-            case (.pieChart, "items"):
-                props.append(Prop(.steps, try propValue(e, scope)))
                 return
             default:
                 guard let key = PropKey.named(label) else { throw error("unknown argument \(label)", loc) }
@@ -2062,13 +2017,9 @@ struct Codegen {
         case let .ident(_, l), let .binding(_, l), let .call(_, _, l), let .lambda(_, _, l): return l
         case let .awaitCall(_, _, _, l): return l
         case let .field(base, _, l): return location(of: base) ?? l
-        case let .index(base, _): return location(of: base)
-        case let .unary(_, inner): return location(of: inner)
-        case let .binary(_, lhs, rhs): return location(of: lhs) ?? location(of: rhs)
-        case let .ternary(c, a, b): return location(of: c) ?? location(of: a) ?? location(of: b)
-        case let .interpolation(parts), let .list(parts): return parts.lazy.compactMap { location(of: $0) }.first
-        case let .record(fields): return fields.lazy.compactMap { location(of: $0.1) }.first
-        case .literal, .enumCase: return nil
+        default:
+            for part in e.parts { if let location = location(of: part) { return location } }
+            return nil
         }
     }
 
@@ -2108,27 +2059,8 @@ struct Codegen {
         }
     }
 
-    static func effectKey(_ name: String) -> PropKey? {
-        switch name {
-        case "gradient": return .gradient
-        case "shadow": return .shadowStyle
-        case "alphaMorphology": return .alphaMorphology
-        case "pointerTransform": return .pointerTransform
-        case "rotation3D": return .rotation3D
-        case "mask": return .mask
-        case "particles": return .particles
-        case "replicate": return .replicate
-        case "transform": return .transform
-        case "anchor": return .anchor
-        case "backdrop": return .backdrop
-        case "stroke": return .stroke
-        case "scrub": return .scrub
-        case "roll": return .roll
-        case "alongPath": return .alongPath
-        case "cube": return .cube
-        default: return nil
-        }
-    }
+    static let effects: Set<String> = ["gradient", "alphaMorphology", "pointerTransform", "rotation3D", "mask", "particles", "replicate", "transform", "anchor", "backdrop", "stroke", "scrub", "roll", "alongPath", "cube"]
+    static func effectKey(_ name: String) -> PropKey? { name == "shadow" ? .shadowStyle : effects.contains(name) ? PropKey.named(name) : nil }
 
     static let colorModifiers: Set<String> = ["color", "foreground", "background", "fill", "tint", "pressColor", "hoverColor", "ripple", "hoverTint", "pressTint", "borderColor", "border", "caretColor"]
     static let colorLabels: Set<String> = ["opacity", "alpha", "light", "dark"]
@@ -2742,35 +2674,9 @@ struct Codegen {
 
     static func actionKey(_ name: String?) -> PropKey {
         switch name {
-        case "onChange": return .onChange
-        case "onMenu": return .onMenu
-        case "onLink": return .onLink
-        case "onTextAction": return .onTextAction
-        case "onDrag": return .onDrag
-        case "onMove": return .onMove
-        case "reveal", "onReveal", "onSwipeDrag": return .onReveal
-        case "onLongPress": return .onLongPress
-        case "onSwipe": return .onSwipe
-        case "onHover": return .onHover
-        case "onRemove": return .onRemove
-        case "onFocus": return .onFocus
-        case "onScrub": return .onScrub
-        case "onPage": return .onPage
-        case "onDrop": return .onDrop
-        case "onDropHover": return .onDropHover
-        case "onDoubleTap": return .onDoubleTap
-        case "onMagnify": return .onMagnify
-        case "onRotate": return .onRotate
-        case "onPress": return .onPress
-        case "onScroll": return .onScroll
-        case "onLook": return .onLook
-        case "onZoom": return .onZoom
-        case "onZoomOut": return .onZoomOut
-        case "onAppear": return .onAppear
-        case "onDisappear": return .onDisappear
-        case "onFlight": return .onFlight
-        case "accessibilityAction", "onAccessibilityAction": return .onAccessibilityAction
-        case "onAccessibilityPress": return .onAccessibilityPress
+        case "reveal", "onSwipeDrag": return .onReveal
+        case "accessibilityAction": return .onAccessibilityAction
+        case let name? where name == "onMove" || actionModifierNames.contains(name): return PropKey.named(name) ?? .onTap
         default: return .onTap
         }
     }

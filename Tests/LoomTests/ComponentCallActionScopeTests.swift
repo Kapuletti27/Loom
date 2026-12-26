@@ -110,11 +110,10 @@ final class ComponentCallActionScopeTests: XCTestCase {
     }
 
     func testJointOnComponentCallKeepsTheComponentsOwnJointArguments() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         component Box(anchor) { Rect().frame(width: 4, height: 4).body(.dynamic).joint(anchor, kind: .rope) }
         VStack { Box("a").joint("b").id("box") }
         """)
-        let runtime = LoomRuntime(document: document)
         _ = runtime.flush()
         var box: Element?
         runtime.root.forEachDescendant { if $0.style.id == "box" { box = $0 } }

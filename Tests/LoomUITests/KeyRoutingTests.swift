@@ -6,9 +6,7 @@ import XCTest
 
 final class KeyRoutingTests: XCTestCase {
     func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height))
-        view.updateNow()
-        return view
+        return try rendered(source, width: width, height: height)
     }
 
     func slot(_ view: LoomView, _ name: String) -> Value {

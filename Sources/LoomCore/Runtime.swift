@@ -8576,39 +8576,12 @@ public final class LoomRuntime {
         }
         var visited = Set<Int32>()
         func readsOps(_ ops: [ActionOp]) -> Bool {
-            for op in ops {
-                switch op {
-                case let .set(_, e), let .append(_, e), let .remove(_, e), let .bind(e):
-                    if readsExpr(e) { return true }
-                case let .emit(_, args), let .host(_, args):
-                    if args.contains(where: { readsExpr($0) }) { return true }
-                case let .setField(_, i, _, e), let .setIndex(_, i, e):
-                    if readsExpr(i) || readsExpr(e) { return true }
-                case let .setLocal(l, e):
-                    if l == index || readsExpr(e) { return true }
-                case let .animate(_, inner):
-                    if readsOps(inner) { return true }
-                case let .ifElse(c, t, o):
-                    if readsExpr(c) || readsOps(t) || readsOps(o) { return true }
-                case let .timer(_, key, delay, _, inner):
-                    if readsExpr(delay) || key.map({ readsExpr($0) }) == true || readsOps(inner) { return true }
-                case let .cancelTimer(expr):
-                    if readsExpr(expr) { return true }
-                case .toggle:
-                    break
-                case let .awaitGroup(_, branches, timeout, _, resume, _, onError):
-                    if branches.contains(where: { $0.args.contains(where: { readsExpr($0) }) }) || (timeout >= 0 && readsExpr(timeout)) { return true }
-                    if resume >= 0, Int(resume) < document.actions.count, visited.insert(resume).inserted, readsOps(document.actions[Int(resume)].ops) { return true }
-                    if onError >= 0, Int(onError) < document.actions.count, visited.insert(onError).inserted, readsOps(document.actions[Int(onError)].ops) { return true }
-                case let .awaitHost(_, args, timeout, _, resume, _, onError):
-                    if args.contains(where: { readsExpr($0) }) || (timeout >= 0 && readsExpr(timeout)) { return true }
-                    if resume >= 0, Int(resume) < document.actions.count, visited.insert(resume).inserted, readsOps(document.actions[Int(resume)].ops) { return true }
-                    if onError >= 0, Int(onError) < document.actions.count, visited.insert(onError).inserted, readsOps(document.actions[Int(onError)].ops) { return true }
-                case let .jump(target):
-                    if target >= 0, Int(target) < document.actions.count, visited.insert(target).inserted, readsOps(document.actions[Int(target)].ops) { return true }
+            ops.contains { op in
+                if case .setLocal(index, _) = op { return true }
+                return op.expressions.contains { readsExpr($0) } || op.blocks.contains(where: readsOps) || op.nextActions.contains {
+                    $0 >= 0 && Int($0) < document.actions.count && visited.insert($0).inserted && readsOps(document.actions[Int($0)].ops)
                 }
             }
-            return false
         }
         func visit(_ i: Int32) -> Bool {
             let nd = nodes[Int(i)]

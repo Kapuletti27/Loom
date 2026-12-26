@@ -367,8 +367,7 @@ final class ScrollMediaOrderTests: LoomUITestCase {
     }
 
     func testTheSwitchKeepsEverythingInTheContent() throws {
-        let doc = try LoomCompiler.compile(Self.rows(pill: Self.pill))
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(Self.rows(pill: Self.pill), width: 300, height: 400, encoded: true)
         view.liftsContentOverMedia = true
         view.renderer.liftsOverMedia = false
         view.mediaFollowsScroll = true

@@ -20,15 +20,15 @@ private final class PlainProbe: LoomNativeControl {
 @MainActor
 final class NativeHandoffTests: LoomUITestCase {
     func testANativeHandedOverToAnotherDocumentKeepsItsViewWithoutTheFactory() throws {
-        let source = LoomView(document: try LoomCompiler.compile("""
+        let source = try loomView("""
         VStack { Media("diamond").frame(width: 40, height: 40).id("flying") }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        """, width: 300, height: 300, trust: .app)
         let flying = PlainProbe()
         source.media = { _, _ in flying }
         var built = 0
-        let target = LoomView(document: try LoomCompiler.compile("""
+        let target = try loomView("""
         VStack { Spacer().frame(height: 100); Media("transfer:1").frame(width: 30, height: 30).id("slot") }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        """, width: 300, height: 300, trust: .app)
         target.media = { _, _ in built += 1; return PlainProbe() }
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
         container.addSubview(target)
@@ -52,9 +52,9 @@ final class NativeHandoffTests: LoomUITestCase {
     }
 
     func testAWindowOverlayHandsItsNativeToThePresenter() throws {
-        let presenter = LoomView(document: try LoomCompiler.compile("""
+        let presenter = try loomView("""
         VStack { Media("transfer:1").frame(width: 30, height: 30).id("slot") }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        """, width: 300, height: 300, trust: .app)
         presenter.media = { _, _ in PlainProbe() }
         host(presenter)
         presenter.updateNow()
@@ -70,13 +70,13 @@ final class NativeHandoffTests: LoomUITestCase {
     }
 
     func testAHandedOverNativeLandsInAScrolledRowWithoutLeavingTheWindow() throws {
-        let presenter = LoomView(document: try LoomCompiler.compile("""
+        let presenter = try loomView("""
         ScrollView {
             VStack(spacing: 0) {
                 for r in range(20) key r { Media("row:\\(r)").frame(width: 30, height: 40).id("row\\(r)") }
             }
         }.frame(width: 300, height: 300).id("feed")
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        """, width: 300, height: 300, trust: .app)
         presenter.mediaFollowsScroll = true
         presenter.hostedViewsFollowScroll = true
         presenter.media = { _, _ in PlainProbe() }

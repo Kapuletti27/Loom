@@ -7,7 +7,7 @@ import XCTest
 final class DragThresholdTests: LoomUITestCase {
     func makeView(threshold: CGFloat? = nil, handlesDrag: Bool = true) throws -> LoomView {
         let dragHandler = handlesDrag ? ".onDrag { if ended { ends += 1 } else { drags += 1 } }" : ""
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state drags = 0
         state ends = 0
         state taps = 0
@@ -17,8 +17,7 @@ final class DragThresholdTests: LoomUITestCase {
                 \(dragHandler)
                 .id("handle")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        """, width: 400, height: 300, encoded: true)
         if let threshold { view.dragThreshold = threshold }
         return shown(view)
     }

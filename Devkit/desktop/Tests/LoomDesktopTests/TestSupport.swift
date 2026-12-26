@@ -121,6 +121,17 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
 
 func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }
 
+func film(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, rate: Double = 60, _ act: @escaping (Int) -> Void) throws -> Data {
+    var time = 0.0
+    screen.clock.uptime = { time }
+    return try captureData(size, scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+        guard step < steps else { return false }
+        time = Double(step + 1) / rate
+        act(step)
+        return true
+    })
+}
+
 extension XCTestCase {
     func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
         write(new)

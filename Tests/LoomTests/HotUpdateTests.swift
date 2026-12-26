@@ -71,8 +71,7 @@ final class HotUpdateTests: XCTestCase {
     }
 
     func testEveryChangedElementIsTouchedUpToTheRootInEachFlush() throws {
-        let doc = try LoomCompiler.compile(HotUpdateTests.source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(HotUpdateTests.source)
         let le = LayoutEngine(measurer: M())
         le.layout(rt.root, in: CGSize(width: 320, height: 600))
         for step in 1...6 {
@@ -100,8 +99,7 @@ final class HotUpdateTests: XCTestCase {
     }
 
     func testTextChangeKeepsLayoutChildrenAndHiddenChangeRebuildsThem() throws {
-        let doc = try LoomCompiler.compile(HotUpdateTests.source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(HotUpdateTests.source)
         let le = LayoutEngine(measurer: M())
         le.layout(rt.root, in: CGSize(width: 320, height: 600))
         let stack = rt.root.children[0]

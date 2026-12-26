@@ -261,8 +261,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     private func redraw() {
         let scale = max(1, contentsScale)
         let focused = isFocused || becoming ? focusedField : nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (i, (l, digits)) in zip(fieldLayers, time.digits).enumerated() {
             l.configure(string: digits, color: focused == i ? palette.selected : palette.text, fill: focused == i ? palette.accent : nil, scale: scale)
         }
@@ -272,7 +271,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
         layoutFields()
         for layer in fieldLayers { layer.displayIfNeeded() }
         for layer in separators { layer.displayIfNeeded() }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     override func layoutSublayers() {
@@ -284,10 +283,9 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
             redraw()
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layoutFields()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func layoutFields() {

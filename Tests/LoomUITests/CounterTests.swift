@@ -13,8 +13,7 @@ final class CounterTests: LoomUITestCase {
     }
 
     private func makeView(_ source: String) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         view.updateNow()
         return view

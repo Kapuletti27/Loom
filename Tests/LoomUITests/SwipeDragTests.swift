@@ -31,7 +31,7 @@ final class SwipeDragTests: VisibleWindowTestCase {
         }.fillWidth().fillHeight()
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
         view.hostedViewsFollowScroll = true
         var clock: CFTimeInterval = 0
         view.revealSampleClock = {
@@ -147,9 +147,7 @@ final class SwipeDragTests: VisibleWindowTestCase {
     }
 
     func testTheModifierCompilesToADragReveal() throws {
-        let document = try LoomCompiler.compile("Rect().frame(height: 40).fillWidth().onSwipeDrag(trailing: true) { emit(\"d\", phase) }.id(\"r\")")
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        view.updateNow()
+        let view = try rendered("Rect().frame(height: 40).fillWidth().onSwipeDrag(trailing: true) { emit(\"d\", phase) }.id(\"r\")", width: 200, height: 100)
         guard case let .record(options) = try XCTUnwrap(view.element(id: "r")).style.reveal else { return XCTFail("no reveal record") }
         XCTAssertEqual(options["drag"]?.isTruthy, true)
         XCTAssertEqual(options["trailing"]?.isTruthy, true)

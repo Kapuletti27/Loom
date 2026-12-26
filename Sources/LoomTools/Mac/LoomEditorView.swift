@@ -392,14 +392,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
         let minimapW = minimap.widthAnchor.constraint(equalToConstant: isMinimapVisible ? CodeMinimapView.defaultWidth : 0)
         minimapWidthConstraint = minimapW
+        pin(codeScroll, to: codeZone, .top, .leading, .bottom)
+        pin(minimap, to: codeZone, .top, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            codeScroll.topAnchor.constraint(equalTo: codeZone.topAnchor),
-            codeScroll.leadingAnchor.constraint(equalTo: codeZone.leadingAnchor),
-            codeScroll.bottomAnchor.constraint(equalTo: codeZone.bottomAnchor),
             codeScroll.trailingAnchor.constraint(equalTo: minimap.leadingAnchor),
-            minimap.topAnchor.constraint(equalTo: codeZone.topAnchor),
-            minimap.trailingAnchor.constraint(equalTo: codeZone.trailingAnchor),
-            minimap.bottomAnchor.constraint(equalTo: codeZone.bottomAnchor),
             minimapW,
         ])
 
@@ -509,19 +505,14 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
         let topToSep = canvas.topAnchor.constraint(equalTo: previewBarSeparator.bottomAnchor)
         canvasTopToPreviewSep = topToSep
+        pin(previewBarHost, to: previewColumn, .top, .leading, .trailing)
+        pin(previewBarSeparator, to: previewColumn, .leading, .trailing)
+        pin(canvas, to: previewColumn, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            previewBarHost.topAnchor.constraint(equalTo: previewColumn.topAnchor),
-            previewBarHost.leadingAnchor.constraint(equalTo: previewColumn.leadingAnchor),
-            previewBarHost.trailingAnchor.constraint(equalTo: previewColumn.trailingAnchor),
             previewBarHost.heightAnchor.constraint(equalToConstant: 34),
             previewBarSeparator.topAnchor.constraint(equalTo: previewBarHost.bottomAnchor),
-            previewBarSeparator.leadingAnchor.constraint(equalTo: previewColumn.leadingAnchor),
-            previewBarSeparator.trailingAnchor.constraint(equalTo: previewColumn.trailingAnchor),
             previewBarSeparator.heightAnchor.constraint(equalToConstant: 1),
             topToSep,
-            canvas.leadingAnchor.constraint(equalTo: previewColumn.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: previewColumn.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: previewColumn.bottomAnchor),
         ])
 
         buildBottomPanel()
@@ -558,26 +549,19 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let splitMinH = split.heightAnchor.constraint(greaterThanOrEqualToConstant: 220)
         splitMinH.priority = .defaultHigh
 
+        pin(toolbarHost, to: self, .top, .leading, .trailing)
+        pin(topSeparator, to: self, .leading, .trailing)
+        pin(workspace, to: self, .leading, .trailing)
+        pin(bottomSeparator, to: self, .leading, .trailing)
+        pin(statusBarHost, to: self, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            toolbarHost.topAnchor.constraint(equalTo: topAnchor),
-            toolbarHost.leadingAnchor.constraint(equalTo: leadingAnchor),
-            toolbarHost.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHost.heightAnchor.constraint(equalToConstant: LoomEditorWindowStyle.headerHeight),
             topSeparator.topAnchor.constraint(equalTo: toolbarHost.bottomAnchor),
-            topSeparator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topSeparator.trailingAnchor.constraint(equalTo: trailingAnchor),
             topSeparator.heightAnchor.constraint(equalToConstant: 1),
             workspace.topAnchor.constraint(equalTo: topSeparator.bottomAnchor),
-            workspace.leadingAnchor.constraint(equalTo: leadingAnchor),
-            workspace.trailingAnchor.constraint(equalTo: trailingAnchor),
             workspace.bottomAnchor.constraint(equalTo: bottomSeparator.topAnchor),
-            bottomSeparator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomSeparator.trailingAnchor.constraint(equalTo: trailingAnchor),
             bottomSeparator.heightAnchor.constraint(equalToConstant: 1),
             bottomSeparator.bottomAnchor.constraint(equalTo: statusBarHost.topAnchor),
-            statusBarHost.leadingAnchor.constraint(equalTo: leadingAnchor),
-            statusBarHost.trailingAnchor.constraint(equalTo: trailingAnchor),
-            statusBarHost.bottomAnchor.constraint(equalTo: bottomAnchor),
             statusBarHost.heightAnchor.constraint(equalToConstant: 26),
             libraryMinW,
             codeMinW,
@@ -677,19 +661,14 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         headerH.priority = .defaultHigh
         let sepH = bottomHeaderSeparator.heightAnchor.constraint(equalToConstant: 1)
         sepH.priority = .defaultHigh
+        pin(bottomHeaderHost, to: bottomPanel, .top, .leading, .trailing)
+        pin(bottomHeaderSeparator, to: bottomPanel, .leading, .trailing)
+        pin(inspectorTabs, to: bottomPanel, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            bottomHeaderHost.topAnchor.constraint(equalTo: bottomPanel.topAnchor),
-            bottomHeaderHost.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor),
-            bottomHeaderHost.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor),
             headerH,
             bottomHeaderSeparator.topAnchor.constraint(equalTo: bottomHeaderHost.bottomAnchor),
-            bottomHeaderSeparator.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor),
-            bottomHeaderSeparator.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor),
             sepH,
             inspectorTabs.topAnchor.constraint(equalTo: bottomHeaderSeparator.bottomAnchor),
-            inspectorTabs.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor),
-            inspectorTabs.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor),
-            inspectorTabs.bottomAnchor.constraint(equalTo: bottomPanel.bottomAnchor),
         ])
     }
 
@@ -699,16 +678,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             v.translatesAutoresizingMaskIntoConstraints = false
             host.addSubview(v)
         }
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: host.topAnchor),
-            content.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-            empty.topAnchor.constraint(equalTo: host.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-        ])
+        pin(content, to: host)
+        pin(empty, to: host)
         return host
     }
 
@@ -735,10 +706,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                 canvasTopToPreviewSep?.isActive = false
                 let topToDebug = canvas.topAnchor.constraint(equalTo: debugBar.bottomAnchor)
                 canvasTopToDebugBar = topToDebug
+                pin(debugBar, to: previewColumn, .leading, .trailing)
                 NSLayoutConstraint.activate([
                     debugBar.topAnchor.constraint(equalTo: previewBarSeparator.bottomAnchor),
-                    debugBar.leadingAnchor.constraint(equalTo: previewColumn.leadingAnchor),
-                    debugBar.trailingAnchor.constraint(equalTo: previewColumn.trailingAnchor),
                     topToDebug,
                 ])
             }
@@ -2771,6 +2741,8 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
             v.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(v)
         }
+        pin(divider, to: effect, .leading, .trailing)
+        pin(listHost, to: effect, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
             searchIcon.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
             searchIcon.topAnchor.constraint(equalTo: effect.topAnchor, constant: 14),
@@ -2782,13 +2754,8 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
             hintBadge.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
             hintBadge.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
             divider.topAnchor.constraint(equalTo: effect.topAnchor, constant: 44),
-            divider.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
             listHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
-            listHost.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            listHost.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            listHost.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
         ])
         panel.contentView = effect
     }

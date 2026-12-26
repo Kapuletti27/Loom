@@ -127,8 +127,7 @@ public final class LoomModalTransition {
         func numbers(_ value: (ModalMorphFrame) -> CGFloat) -> [Any] { frames.map { NSNumber(value: Double(value($0))) } }
 
         let contentLayer = views.contentLayer
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         bubble.position = last.position(anchor: anchor)
         bubble.bounds = last.bounds
         if perCorner {
@@ -153,11 +152,10 @@ public final class LoomModalTransition {
             contentLayer.transform = CATransform3DMakeScale(last.contentScale, last.contentScale, 1)
             contentLayer.opacity = Float(last.contentOpacity)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
 
         if let landingLayer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             let travel = track("position", points { $0.landingOffset ?? .zero })
             travel.isAdditive = true
             landingLayer.add(travel, forKey: "modalMorph.liveControl")
@@ -167,7 +165,7 @@ public final class LoomModalTransition {
                 dimLayer.backgroundColor = colors.last
                 dimLayer.add(track("backgroundColor", colors), forKey: "modalMorph.dim")
             }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
 
         let completion = self.completion
@@ -229,11 +227,7 @@ public final class LoomModalTransition {
     }
 
     private static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.values = values
-        animation.keyTimes = keyTimes
-        animation.duration = duration
-        animation.calculationMode = .linear
+        let animation = CAKeyframeAnimation(keyPath, values: values, times: keyTimes, seconds: duration)
         animation.isRemovedOnCompletion = false
         animation.fillMode = .forwards
         return animation
@@ -482,9 +476,7 @@ public enum LoomGlassLensAnimation {
         case .immediate:
             return
         case let .animated(duration, timingFunction):
-            animation = CABasicAnimation(keyPath: key)
-            animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: timingFunction)
+            animation = CABasicAnimation(key, seconds: duration, curve: .init(name: timingFunction))
         case let .spring(duration):
             animation = CASpringAnimation.navigation(keyPath: key, duration: duration)
         }

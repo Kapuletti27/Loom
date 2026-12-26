@@ -43,8 +43,7 @@ final class FlightModuleTests: Headless3DTestCase {
     }
 
     func make(_ source: String) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
+        let v = try loomView(source, width: 400, height: 300, trust: .user)
         v.startSources()
         v.updateNow()
         return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))
@@ -130,8 +129,7 @@ final class FlightGalleryTests: XCTestCase {
         Loom3D.headless = true
         defer { Loom3D.headless = false }
         let page = try XCTUnwrap(LoomGallery.page("g3d-flight"))
-        let doc = try LoomCompiler.compile(page.source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 800, height: 600), trust: .user)
+        let v = try loomView(page.source, width: 800, height: 600, trust: .user)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

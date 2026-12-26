@@ -18,7 +18,7 @@ final class ScrollTargetsTests: LoomUITestCase {
     ]
 
     private func makeView(_ source: String, width: CGFloat = 200, height: CGFloat = 300) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height)
         view.structuralAnimation = 0
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: width, height: height))
         view.updateNow()

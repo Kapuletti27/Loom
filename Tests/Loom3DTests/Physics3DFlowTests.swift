@@ -9,8 +9,7 @@ import LoomCore
 
 final class Physics3DFlowTests: Headless3DTestCase {
     func view(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
+        let v = try loomView(source, width: 400, height: 300, trust: trust)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -234,8 +233,7 @@ final class Scene3DPhysicsLeakTests: XCTestCase {
         weak var weakPhysics: ScenePhysics?
         weak var weakWorld: P3World?
         try autoreleasepool {
-            let doc = try LoomCompiler.compile(Physics3DFlowTests.drop)
-            let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+            let v = try loomView(Physics3DFlowTests.drop, width: 300, height: 300)
             v.startSources()
             v.updateNow()
             let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

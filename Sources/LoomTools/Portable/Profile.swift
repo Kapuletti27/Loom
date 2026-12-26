@@ -16,34 +16,6 @@ public struct LoomProfileReport: Encodable {
         public let dirtyCauses: [String: Int]
         public let renderCauses: [String: Int]
         public let scrollDistance: Double
-
-        public init(
-            name: String,
-            instructions: UInt64?,
-            milliseconds: Double,
-            memoryDeltaBytes: Int,
-            layers: Int,
-            flatLayers: Int,
-            evaluations: Int,
-            renderPasses: Int,
-            elementEvaluations: [String: Int],
-            dirtyCauses: [String: Int],
-            renderCauses: [String: Int],
-            scrollDistance: Double
-        ) {
-            self.name = name
-            self.instructions = instructions
-            self.milliseconds = milliseconds
-            self.memoryDeltaBytes = memoryDeltaBytes
-            self.layers = layers
-            self.flatLayers = flatLayers
-            self.evaluations = evaluations
-            self.renderPasses = renderPasses
-            self.elementEvaluations = elementEvaluations
-            self.dirtyCauses = dirtyCauses
-            self.renderCauses = renderCauses
-            self.scrollDistance = scrollDistance
-        }
     }
 
     public let scenario: String
@@ -52,22 +24,6 @@ public struct LoomProfileReport: Encodable {
     public let phases: [Phase]
     public var functions: [LoomProfiler.Report] = []
     public var faults: [LoomRuntimeFault] = []
-
-    public init(
-        scenario: String,
-        instrumentationAvailable: Bool,
-        updateSlots: [String],
-        phases: [Phase],
-        functions: [LoomProfiler.Report] = [],
-        faults: [LoomRuntimeFault] = []
-    ) {
-        self.scenario = scenario
-        self.instrumentationAvailable = instrumentationAvailable
-        self.updateSlots = updateSlots
-        self.phases = phases
-        self.functions = functions
-        self.faults = faults
-    }
 
     public func summary(top: Int, unavailableReason: String?, countUnit: String = "layers") -> String {
         let measured = phases.map { phase in

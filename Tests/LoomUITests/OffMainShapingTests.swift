@@ -6,8 +6,7 @@ import XCTest
 
 final class OffMainShapingTests: XCTestCase {
     private func make(_ source: String) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+        let view = try loomView(source, width: 320, height: 400, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)

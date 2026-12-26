@@ -1,23 +1,19 @@
 import Foundation
 import LoomCore
 
-final class LoomGradientLayer: CAGradientLayer {
+final class LoomGradientLayer: LoomActionlessGradient {
     var applied: Value = .null
     var appliedTheme = -1
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-class LoomShapeLayer: CAShapeLayer {
+class LoomShapeLayer: LoomActionlessShape {
     final var animatesPath = false
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
 final class LoomPathLayer: LoomShapeLayer {}
 
-final class LoomSlicedImageMask: CALayer {
+final class LoomSlicedImageMask: LoomActionlessCALayer {
     private(set) var previousOwnerFlip: Bool?
-
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 
     func setOwnerFlip(_ enabled: Bool, on owner: LoomLayer) {
         if enabled {
@@ -1057,9 +1053,8 @@ extension LoomView {
 
     func gradientSpaceDidChange(_ name: String) {
         guard renderer.gradientSpaces.hasBindings else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         renderer.gradientSpaces.resample(in: renderer.root, only: name)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }

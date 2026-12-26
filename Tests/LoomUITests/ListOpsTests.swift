@@ -1084,8 +1084,7 @@ final class ListOpsTests: XCTestCase {
             }
         }.fillHeight()
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let view = try loomView(src, width: 400, height: 600)
         view.prefetchBudget = 0
         view.updateNow()
 

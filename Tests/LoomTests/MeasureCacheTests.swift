@@ -171,10 +171,9 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     func testTheMostRecentAnswerStaysInline() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack { Text("one two three four five six") }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: WordMeasurer())
         let stack: Element = runtime.root
         let p1 = CGSize(width: 60, height: CGFloat.infinity)
@@ -317,11 +316,10 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     func testATextIsMeasuredOncePerChangeAtItsWidth() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state count = 0
         Text("\\(count)")
         """)
-        let runtime = LoomRuntime(document: document)
         let measurer = WordMeasurer()
         let engine = LayoutEngine(measurer: measurer)
         let size = CGSize(width: 400, height: 800)
@@ -337,11 +335,10 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     func testPlacementMeasuresATextAgainAfterAnyChangeOrAtAnotherWidth() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state color = false
         VStack { Text("some words to wrap").foreground(color ? .red : .blue).frame(maxWidth: .infinity) }
         """)
-        let runtime = LoomRuntime(document: document)
         let measurer = WordMeasurer()
         let engine = LayoutEngine(measurer: measurer)
         let text = runtime.root.children[0]
@@ -365,10 +362,9 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     func testAMeasurerThatInvalidatesDuringTheCallLeavesNoWidthBehind() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack { Text("one two") }
         """)
-        let runtime = LoomRuntime(document: document)
         let measurer = WordMeasurer()
         let engine = LayoutEngine(measurer: measurer)
         let text = runtime.root.children[0]

@@ -5,11 +5,6 @@ package struct LoomGlyphGroup: Equatable {
     package let location: Int
     package let glyphs: Range<Int>
 
-    package init(location: Int, glyphs: Range<Int>) {
-        self.location = location
-        self.glyphs = glyphs
-    }
-
     package static func ranges(of groups: [LoomGlyphGroup], runEnd: Int, in text: NSString) -> [NSRange] {
         let reversed = groups.count > 1 && groups[0].location > groups[1].location
         let ordered = groups.indices.dropFirst().allSatisfy { i in

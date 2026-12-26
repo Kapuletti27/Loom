@@ -112,12 +112,11 @@ final class LinearScene3DTests: Loom3DTestCase {
     }
 
     func testATickThatChangesNothingDoesNotUpdateTheDocument() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         state left = 2
         on tick(dt) { if left > 0 { left -= 1 } }
         Scene3D(camera: .perspective(fov: 45, position: [0, 0, 5], target: [0, 0, 0])) { Mesh(.box).position([left, 0, 0]) }.frame(width: 40, height: 40)
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        """, width: 40, height: 40)
         view.startSources()
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
@@ -130,15 +129,14 @@ final class LinearScene3DTests: Loom3DTestCase {
     }
 
     func testAQuietSceneRunsNoTicksAndStillSlidesItsPictures() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         state busy = true
         state elapsed = 0.0
         on tick(dt) { elapsed += dt }
         Scene3D(camera: .perspective(fov: 45, position: [0, 0, 5], target: [0, 0, 0]), linear: true, ticks: busy) {
             Mesh(.box).material(.gloss("#ffffff", texture: ["asset": "half", "slide": ["by": [1, 0]]]))
         }.frame(width: 40, height: 40)
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        """, width: 40, height: 40)
         view.startSources()
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))

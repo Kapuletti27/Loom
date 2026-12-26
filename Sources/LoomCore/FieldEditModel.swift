@@ -27,13 +27,6 @@ public struct LoomFieldSurrounding: Equatable, Hashable, Sendable {
     public let selectionStart: Int
     public let selectionEnd: Int
     public let offset: Int
-
-    public init(text: String, selectionStart: Int, selectionEnd: Int, offset: Int) {
-        self.text = text
-        self.selectionStart = selectionStart
-        self.selectionEnd = selectionEnd
-        self.offset = offset
-    }
 }
 
 public struct LoomFieldEditResult: Equatable, Hashable, Sendable {

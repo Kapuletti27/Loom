@@ -6,8 +6,7 @@ import XCTest
 
 final class SpoilerTests: XCTestCase {
     func render(_ source: String) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = try loomView(source, width: 400, height: 200, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
@@ -22,14 +21,12 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testResizeDuringRevealKeepsDustAndFadingGlyphsTogether() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state wide = false
         VStack {
             Text("Code ||1234||").markdown(.rich).textAlign(.center).frame(width: wide ? 260 : 160, height: wide ? 52 : 28).id("line")
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        view.updateNow()
+        """, width: 300, height: 100)
         let layer = try XCTUnwrap(view.element(id: "line")?.renderObject as? TextLayer)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         let initial = dust.frame
@@ -217,12 +214,10 @@ final class SpoilerTests: XCTestCase {
     }
 
     func testRecyclingDuringRevealDetachesTheFadingDustImmediately() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state show = true
         VStack { if show { Text("Code ||123456||").markdown(.rich).id("message") } }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
-        view.updateNow()
+        """, width: 300, height: 80)
         let layer = try XCTUnwrap(view.element(id: "message")?.renderObject as? TextLayer)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         layer.reveal()

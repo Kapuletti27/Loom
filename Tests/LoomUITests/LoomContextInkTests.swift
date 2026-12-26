@@ -7,7 +7,7 @@ import XCTest
 
 final class LoomContextInkTests: XCTestCase {
     func testArtworkImageUsesOnlyTheNamedSubtree() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         ZStack(alignment: .topLeading) {
             Rect().fill("#00ff00").frame(width: 240, height: 140)
             ZStack(alignment: .topLeading) {
@@ -15,8 +15,7 @@ final class LoomContextInkTests: XCTestCase {
                     .offset(x: 10, y: 5).id("disc")
             }.frame(width: 240, height: 140).opacity(0)
         }.frame(width: 240, height: 140)
-        """)
-        let view = LoomView(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 240, height: 140), trust: .app)
+        """, width: 240, height: 140, trust: .app)
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(view.artworkImage(source: "disc", scale: 1)))
         XCTAssertEqual(bitmap.pixelsWide, 128)
         XCTAssertEqual(bitmap.colorAt(x: 64, y: 64)?.alphaComponent, 1)

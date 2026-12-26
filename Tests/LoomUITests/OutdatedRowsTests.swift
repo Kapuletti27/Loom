@@ -19,7 +19,7 @@ final class OutdatedRowsTests: XCTestCase {
             }.padding(top: 12)
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         settle(view)

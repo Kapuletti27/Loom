@@ -88,14 +88,13 @@ final class SamplingAndSnapTests: LoomUITestCase {
     }
 
     func testPixelSnapFalseKeepsFractionalFramesAndExactCentring() throws {
-        let document = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state snap = false
         VStack(spacing: 0) {
             ZStack { Rect().fill("blue").frame(width: 82.796, height: 52.5).pixelSnap(snap).id("card") }.frame(width: 120, height: 80)
             HStack { Rect().fill("red").frame(width: 20, height: 7.3).pixelSnap(snap).id("row") }.frame(width: 120, height: 10)
         }
-        """).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 120, height: 90))
+        """, width: 120, height: 90, encoded: true)
         keepWindow(view, deferred: true)
         view.updateNow()
         let card = try XCTUnwrap(view.element(id: "card"))

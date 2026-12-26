@@ -9,8 +9,7 @@ final class StackShrinkOrderTests: XCTestCase {
     }
 
     func testWideStackShrinksInLinearTime() throws {
-        let doc = try LoomCompiler.compile(ShrinkOrderFixture.wide(count: 20_000))
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(ShrinkOrderFixture.wide(count: 20_000))
         let le = LayoutEngine(measurer: ShrinkOrderFixture.Measurer())
         let start = Date()
         le.layout(rt.root, in: CGSize(width: 900, height: 100_000))
@@ -88,8 +87,7 @@ enum ShrinkOrderFixture {
     }
 
     static func digest(_ source: String, width: CGFloat) throws -> UInt64 {
-        let doc = try LoomCompiler.compile(source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(source)
         let le = LayoutEngine(measurer: Measurer())
         le.layout(rt.root, in: CGSize(width: width, height: 100_000))
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325

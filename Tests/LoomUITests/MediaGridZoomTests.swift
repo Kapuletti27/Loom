@@ -11,8 +11,7 @@ final class MediaGridZoomTests: LoomUITestCase {
     }
 
     private func make(_ source: String, count: Int = 24, width: CGFloat = 360, height: CGFloat = 360, video: Bool = false) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height, encoded: true)
         let window = keepWindow(view)
         window.orderFrontRegardless()
         view.runtime.set("items", items(count, video: video))

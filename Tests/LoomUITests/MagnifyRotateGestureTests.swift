@@ -6,7 +6,7 @@ import XCTest
 
 final class MagnifyRotateGestureTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state scale = 1.0
         state angle = 0.0
         state magnifyEnds = 0
@@ -20,8 +20,7 @@ final class MagnifyRotateGestureTests: LoomUITestCase {
                 .id("target")
             Rect().frame(width: 80, height: 60).margin(leading: 250, top: 50).id("plain")
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func double(_ view: LoomView, _ name: String) -> Double {
@@ -73,12 +72,11 @@ final class MagnifyRotateGestureTests: LoomUITestCase {
     }
 
     func testDocumentsWithoutTheHandlersNeverResolveATarget() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50).onTap { }
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        """, width: 400, height: 300, encoded: true)
         view.updateNow()
         XCTAssertFalse(view.runtime.pinchHandlers)
         XCTAssertFalse(view.gestureMagnify(at: CGPoint(x: 130, y: 70), phase: .began, magnification: 0.2))
@@ -88,7 +86,7 @@ final class MagnifyRotateGestureTests: LoomUITestCase {
     }
 
     func testThePointerIsPassedToMagnifyAndRotate() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         state mx = -1.0
         state my = -1.0
         state rx = -1.0
@@ -104,9 +102,7 @@ final class MagnifyRotateGestureTests: LoomUITestCase {
                     ry = y
                 }
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        view.updateNow()
+        """, width: 400, height: 300, encoded: true)
         XCTAssertTrue(view.gestureMagnify(at: CGPoint(x: 130, y: 70), phase: .began, magnification: 0.1))
         XCTAssertTrue(view.gestureRotate(at: CGPoint(x: 150, y: 90), phase: .began, degrees: 1))
         XCTAssertEqual(double(view, "mx"), 30, accuracy: 0.0001)

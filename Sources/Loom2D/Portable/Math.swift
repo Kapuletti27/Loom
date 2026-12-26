@@ -40,9 +40,8 @@ public typealias V2 = SIMD2<Float>
 @inline(__always) func evenRotation(_ a: V2, _ b: V2, _ t: Float) -> V2 { mulRot(a, rotation(relativeAngle(b, a) * t)) }
 
 public struct P2Transform: Equatable {
-    public var p: V2
-    public var q: V2
-    public init(p: V2 = .zero, q: V2 = V2(1, 0)) { self.p = p; self.q = q }
+    public var p: V2 = .zero
+    public var q: V2 = V2(1, 0)
     public var angle: Float { atan2(q.y, q.x) }
     @inline(__always) func apply(_ v: V2) -> V2 { p + rotate(q, v) }
     @inline(__always) func invApply(_ v: V2) -> V2 { invRotate(q, v - p) }

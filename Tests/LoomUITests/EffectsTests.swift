@@ -278,10 +278,10 @@ final class EffectsTests: XCTestCase {
 
 final class EffectMotionTests: LoomUITestCase {
     private func render(_ box: String, onScreen: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ZStack(alignment: .topLeading) { \(box).animation(duration: 1, curve: "linear").id("box") }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         if onScreen {
             keepWindow(view)
         }
@@ -341,10 +341,10 @@ final class EffectMotionTests: LoomUITestCase {
     }
 
     func testTheShadowOfAListRowGrowsTogetherWithTheRow() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ScrollView { List { VStack { Rect().frame(width: 10, height: on ? 60 : 20); if on { Rect().frame(width: 5, height: 5) } }.fillWidth().background("yellow").shadow(6).id("box") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         view.structuralAnimation = 0.2
         view.updateNow()
         let row = try layer(view)
@@ -379,7 +379,7 @@ final class EffectMotionTests: LoomUITestCase {
     }
 
     func testAMatchedGradientGrowsOutOfTheOldView() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ZStack(alignment: .topLeading) {
             if on {
@@ -388,7 +388,7 @@ final class EffectMotionTests: LoomUITestCase {
                 Rect().gradient(colors: ["red", "blue"]).frame(width: 40, height: 30).matchedGeometry("card").animation(duration: 1, curve: "linear")
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         view.structuralAnimation = 0
         view.updateNow()
         turn(view)

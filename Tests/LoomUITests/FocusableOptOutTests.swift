@@ -6,14 +6,13 @@ import XCTest
 
 final class FocusableOptOutTests: LoomUITestCase {
     private func makeView(_ body: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state taps = 0
         state size = 0.5
         state text = ""
         state tabbable = false
         \(body)
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func press(_ view: LoomView, _ keyCode: UInt16, _ characters: String) {

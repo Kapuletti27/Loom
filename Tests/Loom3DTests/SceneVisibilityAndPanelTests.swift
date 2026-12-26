@@ -8,7 +8,7 @@ import LoomCore
 
 final class SceneVisibilityAndPanelTests: Loom3DTestCase {
     private func shown(_ source: String) throws -> (view: LoomView, window: NSWindow, plugin: LoomScenePlugin) {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let view = try loomView(source, width: 400, height: 300)
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -173,7 +173,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
 
     func testNewPanelsStayHiddenUntilTheSceneHasPlacedThem() throws {
         for mode in [".layers", ".texture"] {
-            let doc = try LoomCompiler.compile("""
+            let view = try loomView("""
             state show = false
             Scene3D(camera: .perspective(fov: 40, position: [0, 6, 8], target: [0, 0, 0]), shadows: false) {
                 Mesh(.plane).size([20, 1, 20])
@@ -182,8 +182,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
                     Panel3D(\(mode), width: 2) { Text("ring").padding(8).background("#ffffff") }.position([3, 0.05, 1]).rotation([-90, 0, 0])
                 }
             }.frame(width: 400, height: 300)
-            """)
-            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+            """, width: 400, height: 300)
             view.startSources()
             view.updateNow()
             let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))

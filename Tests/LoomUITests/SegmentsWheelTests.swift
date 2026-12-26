@@ -16,8 +16,7 @@ final class SegmentsWheelTests: XCTestCase {
     """
 
     private func make() throws -> (LoomView, Element, SegmentsLayer, CGPoint) {
-        let view = LoomView(document: try LoomCompiler.compile(Self.source), frame: NSRect(x: 0, y: 0, width: 260, height: 400))
-        view.updateNow()
+        let view = try rendered(Self.source, width: 260, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
         let segments = try XCTUnwrap(view.element(id: "s"))
         let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)

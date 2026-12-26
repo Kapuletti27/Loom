@@ -6,7 +6,7 @@ import XCTest
 
 final class BelowNativesTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         view.media = { _, _ in EmptyControl() }
         keepWindow(view, deferred: true)

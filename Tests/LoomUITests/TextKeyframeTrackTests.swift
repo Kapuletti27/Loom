@@ -60,9 +60,7 @@ final class TextKeyframeTrackTests: LoomUITestCase {
     }
 
     func testRemovingTheTrackShowsTheTextAgain() throws {
-        let doc = try Document(data: LoomCompiler.compile("state on = true\non stop { on = false }\nZStack { Text(\"A\").keyframes(text: on ? [\"B\", \"C\"] : [], duration: 5).id(\"t\") }").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
-        view.updateNow()
+        let view = try rendered("state on = true\non stop { on = false }\nZStack { Text(\"A\").keyframes(text: on ? [\"B\", \"C\"] : [], duration: 5).id(\"t\") }", width: 200, height: 80, encoded: true)
         var layer: TextLayer?
         view.runtime.root.forEachDescendant { if $0.style.id == "t" { layer = $0.renderObject as? TextLayer } }
         XCTAssertNotNil(layer?.textTrack)
@@ -74,8 +72,7 @@ final class TextKeyframeTrackTests: LoomUITestCase {
     }
 
     private func plain(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        let view = try loomView(source, width: 300, height: 80, encoded: true)
         let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view

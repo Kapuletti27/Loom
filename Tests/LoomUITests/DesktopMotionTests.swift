@@ -52,7 +52,7 @@ final class DesktopMotionTests: LoomUITestCase {
     }
 
     func testOpposingSlidesKeepTheSelectionBarEdgesTogether() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state selected = false
         ZStack {
             if selected {
@@ -61,7 +61,7 @@ final class DesktopMotionTests: LoomUITestCase {
                 Rect().frame(width: 380, height: 54).background("#334455").transition("|slideBottom/0.15/easeOutCirc").id("normal")
             }
         }.frame(width: 380, height: 54).clip()
-        """), frame: CGRect(x: 0, y: 0, width: 380, height: 54))
+        """, width: 380, height: 54)
         parent().addSubview(view)
         view.updateNow()
         let normal = try XCTUnwrap(view.element(id: "normal")?.renderObject as? LoomLayer)

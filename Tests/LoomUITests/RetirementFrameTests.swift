@@ -11,7 +11,7 @@ final class RetirementFrameTests: LoomUITestCase {
     }
 
     private func makeView(_ source: String, structural: Double = 0, shown: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(source, width: 300, height: 100)
         view.structuralAnimation = structural
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 100), deferred: true)
         if shown { window.orderFrontRegardless() }
@@ -338,7 +338,7 @@ final class RetirementFrameTests: LoomUITestCase {
     }
 
     func testALayerLeavesAtOnceWithoutAWindow() throws {
-        let view = LoomView(document: try LoomCompiler.compile(rows), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(rows, width: 300, height: 100)
         view.structuralAnimation = 60
         view.updateNow()
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)

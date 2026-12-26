@@ -7,14 +7,13 @@ final class PagerLayoutTests: XCTestCase {
     private let size = CGSize(width: 200, height: 120)
 
     func testEmptyPagerDropsPreviousPlacementAndPendingTransition() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state count = 4
         state page = 3
         Pager(selection: $page) {
             for i in range(count) key i { Rect() }
         }.padding(h: 10)
         """)
-        let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
         let engine = LayoutEngine(measurer: ZeroMeasurer())
         func update(_ count: Int, _ page: Int) {
@@ -48,14 +47,13 @@ final class PagerLayoutTests: XCTestCase {
     }
 
     func testLosingTheSelectedPageCancelsItsDrag() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state count = 4
         state page = 3
         Pager(selection: page) {
             for i in range(count) key i { Rect() }
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
         let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.layout(pager, in: size)
@@ -73,11 +71,10 @@ final class PagerLayoutTests: XCTestCase {
     }
 
     func testSelectionDuringResizeStartsOnTheOutgoingPage() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state page = 3
         Pager(selection: page) { Rect(); Rect(); Rect(); Rect() }.padding(h: 10)
         """)
-        let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
         let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.layout(pager, in: size)
@@ -105,11 +102,10 @@ final class PagerLayoutTests: XCTestCase {
 
     func testSelectionClampsBeforeIntegerConversion() throws {
         for selection in ["page", "$page"] {
-            let document = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             state page = 0
             Pager(selection: \(selection)) { Rect(); Rect(); Rect() }
             """)
-            let runtime = LoomRuntime(document: document)
             let pager = try XCTUnwrap(runtime.root)
             let engine = LayoutEngine(measurer: ZeroMeasurer())
             let cases: [(Value, Int)] = [

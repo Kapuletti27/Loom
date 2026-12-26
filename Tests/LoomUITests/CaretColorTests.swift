@@ -10,15 +10,14 @@ final class CaretColorTests: LoomUITestCase {
     }
 
     func testCaretColorPaintsTheEditedFieldCursorAndFollowsTheTheme() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state name = ""
         state code = ""
         VStack(spacing: 0) {
             TextField("Coloured", text: $code).caretColor(.red).fillWidth().id("coloured")
             TextField("Plain", text: $name).fillWidth().id("plain")
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        """, width: 320, height: 200, encoded: true)
         let window = keepWindow(view, style: [.titled])
         view.updateNow()
         XCTAssertEqual(view.element(id: "coloured")?.style.caretColor, ColorRef.token("red"))
@@ -36,11 +35,10 @@ final class CaretColorTests: LoomUITestCase {
     }
 
     func testThemeChangeRecoloursTheCursorOfTheFieldBeingEdited() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state code = ""
         TextField("Code", text: $code).caretColor(.text).fillWidth()
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), theme: .light, frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        """, width: 320, height: 200, encoded: true)
         let window = keepWindow(view, style: [.titled])
         view.updateNow()
 

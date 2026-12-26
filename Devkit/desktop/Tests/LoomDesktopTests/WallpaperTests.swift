@@ -7,24 +7,13 @@ import XCTest
 final class WallpaperTests: XCTestCase {
     private let four = "[\"#7FA381\", \"#FFF5C5\", \"#336F55\", \"#FBE37D\"]"
 
-    private final class Stage {
-        private let session: LoomLayoutSession
-        let painter: Painter
-
-        init(_ source: String) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
-        }
+    private final class Stage: PaintStage {
+        init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 200), paper: .clear) }
 
         func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
 
         @discardableResult
-        func nextFrame(at time: Double) -> Double? {
-            let size = CGSize(width: 200, height: 200)
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
-        }
+        func nextFrame(at time: Double) -> Double? { frame(time) }
     }
 
     private func shot(_ body: String) throws -> Data {

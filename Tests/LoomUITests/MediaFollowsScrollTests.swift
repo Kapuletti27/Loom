@@ -25,7 +25,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         let height = tallRow.map { "r == \($0) ? 100 : rowHeight" } ?? "rowHeight"
         let media = #"Media("row:\(r)").frame(height: \#(height)).fillWidth().id("m\(r)")"# + rowModifier
         let row = wrapped ? "VStack { \(media) }.background(.background)" : media
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state rowHeight = 50
         \(states)
@@ -34,8 +34,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
                 for r in rows key r { \(row) }\(loopModifier)
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.hostedViewsFollowScroll = native
         view.mediaFollowsScroll = follow
         view.media = { _, _ in FollowRow() }
@@ -526,7 +525,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
     }
 
     func testHostedLayerFilterKeepsFollowedRowsLayerlessAndHostsOnlyAcceptedMedia() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ZStack(alignment: .topLeading) {
             ScrollView(anchor: .bottom) {
@@ -536,8 +535,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
             }
             Media("player:40").frame(width: 40, height: 40).id("p40")
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.mediaFollowsScroll = true
         view.media = { _, _ in FollowRow() }
         var made: [String: HostedFollowRow] = [:]

@@ -46,7 +46,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
     }
 
     private func makeView(rows: Int, make: @escaping () -> ProbeRow) throws -> (LoomView, Element) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state rowHeight = 50
         ScrollView {
@@ -54,8 +54,7 @@ final class ScrollFrameCommitTests: LoomUITestCase {
                 for r in rows key r { Media("row:\\(r)").frame(height: rowHeight).fillWidth().id("m\\(r)") }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.media = { _, _ in make() }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1 ... rows).map { .int($0) }))
@@ -167,15 +166,14 @@ final class ScrollFrameCommitTests: LoomUITestCase {
 
     func testScrollFrameDrainingDeliveriesCommitsWithTheRunLoop() throws {
         let probe = CommitProbe()
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView {
             List(spacing: 0) {
                 for r in rows key r { Text("Row \\(r)").frame(height: 50).fillWidth().id("t\\(r)") }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1 ... 40).map { .int($0) }))
         view.updateNow()

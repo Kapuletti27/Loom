@@ -6,7 +6,7 @@ import XCTest
 
 final class BehindWindowBackdropTests: LoomUITestCase {
     private func material(_ source: String) throws -> LoomMaterial {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+        let view = try loomView(source, width: 320, height: 80)
         view.trust = .app
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 320, height: 80), deferred: true)
         window.isOpaque = false

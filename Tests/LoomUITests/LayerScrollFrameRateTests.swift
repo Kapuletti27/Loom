@@ -16,8 +16,7 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
             }
         }
         """#
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
         shown(view)
         let clock = LoomFrameClock(view: view)
         clock.visibilityOverride = visible

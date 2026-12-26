@@ -50,7 +50,7 @@ final class HorizontalScrollViewTests: XCTestCase {
 
     func testWheelMovesHoverBetweenTilesUnderAStationaryPointer() throws {
         hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state events = ""
         ScrollView(.horizontal) {
             for i in range(6) key i {
@@ -61,9 +61,7 @@ final class HorizontalScrollViewTests: XCTestCase {
                     }
             }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 160, height: 80))
-        view.updateNow()
+        """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
         let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
@@ -90,12 +88,11 @@ final class HorizontalScrollViewTests: XCTestCase {
 
     func testWheelMovesTheHighlightBetweenTilesUnderAStationaryPointer() throws {
         hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         ScrollView(.horizontal) {
             for i in range(6) key i { Rect().frame(width: 80, height: 80).hoverColor(.accent).id("t\\(i)") }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 160, height: 80))
-        view.updateNow()
+        """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
         let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
@@ -109,7 +106,7 @@ final class HorizontalScrollViewTests: XCTestCase {
 
     func testScrollingUnderAStationaryPointerMovesTheHoverToTheRowThatArrives() throws {
         hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state events = ""
         ScrollView {
             List(spacing: 0) {
@@ -118,8 +115,7 @@ final class HorizontalScrollViewTests: XCTestCase {
                 }
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 400))
-        view.updateNow()
+        """, width: 200, height: 400)
         let point = CGPoint(x: 40, y: 100)
         let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
@@ -229,16 +225,14 @@ final class HorizontalScrollViewTests: XCTestCase {
     }
 
     func testNarrowingUsesTheNewPositionWhenTheStripReflows() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state leading = 220
         ScrollView(.horizontal, reveal: "item") {
             Spacer().frame(width: leading)
             Rect().frame(width: 50, height: 40).id("item")
             Spacer().frame(width: 520 - leading)
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 40))
-        view.updateNow()
+        """, width: 300, height: 40)
         let item = try XCTUnwrap(view.element(id: "item"))
         XCTAssertEqual(view.renderedFrame(item).minX, 220)
         view.runtime.set("leading", .int(20))
@@ -369,8 +363,7 @@ final class CornerCurveTests: XCTestCase {
         state smooth = true
         VStack { ZStack { Text("x") }.frame(width: 80, height: 55).background(.card).cornerRadius(10, curve: smooth ? "continuous" : "circular").border(.separator, 1).id("card") }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 100)
         var card: Element?
         view.runtime.root.forEachDescendant { if $0.style.id == "card" { card = $0 } }
         let layer = try XCTUnwrap(card?.renderObject as? CALayer)

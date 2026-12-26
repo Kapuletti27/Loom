@@ -6,7 +6,7 @@ import XCTest
 
 final class LazyFirstRowProbeTests: LoomUITestCase {
     private func make(rowHeight: Int, count: Int, meta: String = "") throws -> LoomView {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         \(meta)
         state rows = []
         ScrollView {
@@ -14,8 +14,7 @@ final class LazyFirstRowProbeTests: LoomUITestCase {
                 for row in rows key row { Rect().fill("#3366cc").frame(height: \(rowHeight)).fillWidth() }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 800))
+        """, width: 300, height: 800, encoded: true)
         keepWindow(view, deferred: true)
         view.runtime.set("rows", .list((0..<count).map { .int($0) }))
         view.updateNow()

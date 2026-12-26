@@ -94,8 +94,7 @@ class GPUIPixelTestCase: XCTestCase {
         let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue, kCARendererColorSpace: space])
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let canvas = CALayer()
         canvas.frame = CGRect(x: 0, y: 0, width: width, height: height)
         root.transform = CATransform3DMakeScale(scale, scale, 1)
@@ -103,8 +102,8 @@ class GPUIPixelTestCase: XCTestCase {
         canvas.addSublayer(root)
         renderer.layer = canvas
         renderer.bounds = canvas.bounds
-        CATransaction.commit()
-        CATransaction.flush()
+        LoomLayerTransaction.commit()
+        LoomLayerTransaction.flush()
         renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
         renderer.addUpdate(renderer.bounds)
         renderer.render()
@@ -114,11 +113,10 @@ class GPUIPixelTestCase: XCTestCase {
         buffer.waitUntilCompleted()
         renderer.layer = nil
         root.removeFromSuperlayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         root.transform = CATransform3DIdentity
         root.position = CGPoint(x: size.width / 2, y: size.height / 2)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         texture.getBytes(&pixels, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
         return (0 ..< height).reversed().flatMap { pixels[($0 * width * 4) ..< (($0 + 1) * width * 4)] }

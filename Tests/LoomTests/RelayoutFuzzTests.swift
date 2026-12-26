@@ -459,11 +459,10 @@ final class RelayoutFuzzTests: XCTestCase {
     }
 
     func testSameWidthRootEditSkipsChildScanUntilResize() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state label = "one"
         VStack { Text(label); Text("two") }.padding(4)
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: Measurer())
         let proposal = CGSize(width: 400, height: 500)
         engine.layout(runtime.root, in: proposal)
@@ -497,11 +496,10 @@ final class RelayoutFuzzTests: XCTestCase {
     }
 
     func testBoundaryLosesItsRangeWhenTheSameSizeTextTruncates() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state label = "one"
         VStack { Text(label).lineLimit(1) }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: Measurer())
         let proposal = CGSize(width: 100, height: 500)
         engine.layout(runtime.root, in: proposal)
@@ -517,10 +515,9 @@ final class RelayoutFuzzTests: XCTestCase {
     }
 
     func testIdealRowSurvivesSeveralConstrainedProbes() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         HStack { Text("one two three four"); Text("five six seven") }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: Measurer())
         func measure(_ width: CGFloat) -> CGSize {
             engine.size(runtime.root, CGSize(width: width, height: 500))

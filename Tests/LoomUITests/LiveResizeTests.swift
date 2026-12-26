@@ -285,7 +285,7 @@ final class LiveResizeTests: LoomUITestCase {
 
     func testEndOfALiveResizeForgetsItsWidths() throws {
         let key = paragraph("One")
-        let view = LoomView(document: try LoomCompiler.compile("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()"), frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        let view = try loomView("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()", width: 320, height: 200)
         view.textSystem.sharedBoxes = nil
         view.updateNow()
         let text = try XCTUnwrap(view.element(id: "text"))
@@ -371,8 +371,7 @@ final class LiveResizeTests: LoomUITestCase {
             }
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+        let view = try loomView(source, width: 320, height: 400, encoded: true)
         view.textSystem.sharedBoxes = nil
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
@@ -499,8 +498,7 @@ final class LiveResizeTests: LoomUITestCase {
             Text("Trailing label").id("trail").textAlign(.trailing).padding(h: 12, v: 4).fillWidth()
         }.padding(12).fillWidth()
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        let view = try loomView(source, width: 320, height: 200, encoded: true)
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         window.colorSpace = .sRGB
         window.contentView = view
@@ -713,8 +711,7 @@ final class LiveResizeTests: LoomUITestCase {
             "pinned": .list((1 ..< 5).map(makeRow)),
             "rest": .list((5 ..< 405).map(makeRow)),
         ]
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: state, frame: NSRect(x: 0, y: 0, width: 300, height: 480))
+        let view = try loomView(source, width: 300, height: 480, state: state, encoded: true)
         view.lazyKeep = 8
         view.lazyGridKeep = 8
         keepWindow(view, style: [.titled, .resizable])
@@ -785,8 +782,7 @@ final class LiveResizeTests: LoomUITestCase {
         let state: [String: Value] = [
             "items": .list((0 ..< 500).map { .record(["id": .int($0), "title": .string("Item \($0)")]) })
         ]
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: state, frame: NSRect(x: 0, y: 0, width: 360, height: 600))
+        let view = try loomView(source, width: 360, height: 600, state: state, encoded: true)
         view.lazyKeep = 8
         view.lazyGridKeep = 8
         keepWindow(view, style: [.titled, .resizable])
@@ -860,8 +856,7 @@ final class LiveResizeTests: LoomUITestCase {
             Text("Info").tooltip("Helpful tip").padding(8)
         }.fillWidth().fillHeight()
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(source, width: 300, height: 100, encoded: true)
         keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
         view.updateTrackingAreas()
@@ -899,8 +894,7 @@ final class LiveResizeTests: LoomUITestCase {
         let rows: [Value] = (0 ..< 200).map { i in
             .record(["id": .string("r\(i)"), "body": .string("Message \(i) with enough words to wrap across lines when the window narrows")])
         }
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: ["rows": .list(rows)], frame: NSRect(x: 0, y: 0, width: 300, height: 480))
+        let view = try loomView(source, width: 300, height: 480, state: ["rows": .list(rows)], encoded: true)
         let window = keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 

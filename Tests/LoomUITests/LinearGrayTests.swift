@@ -48,9 +48,7 @@ final class LinearGrayTests: XCTestCase {
     }
 
     private func stage(_ image: String, theme: LoomTheme = .light, images: LoomImageSource? = nil) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("state gray = true\nstate mode = \"original\"\nVStack { \(image).id(\"i\") }"), theme: theme, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: images, trust: .app)
-        view.updateNow()
-        return view
+        return try rendered("state gray = true\nstate mode = \"original\"\nVStack { \(image).id(\"i\") }", width: 100, height: 100, theme: theme, images: images, trust: .app)
     }
 
     func testEveryPixelFollowsTheLinearLightFormula() throws {

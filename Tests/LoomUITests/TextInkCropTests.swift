@@ -50,8 +50,7 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testCroppedTextKeepsEveryInkedPixel() throws {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 900))
+        let view = try loomView(source, width: 420, height: 900, encoded: true)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
@@ -100,8 +99,7 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testTextLayerShowsTheCentredCrop() throws {
-        let doc = try Document(data: LoomCompiler.compile(#"VStack { Text("Popcorn").id("p") }.padding(10)"#).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(#"VStack { Text("Popcorn").id("p") }.padding(10)"#, width: 200, height: 100, encoded: true)
         let window = RetinaTestWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view

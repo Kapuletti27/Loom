@@ -26,7 +26,7 @@ private final class OwnTrackedNative: LoomNativeControl {
 
 final class NativeFollowTests: LoomUITestCase {
     private func makeView(_ source: String, scrolls: Bool = true, followsOpacity: Bool = true, followsMotion: Bool = true) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
         view.hostedViewsFollowScroll = scrolls
         view.mediaFollowsScroll = scrolls
         view.media = { _, _ in FollowedNative(followsOpacity: followsOpacity, followsMotion: followsMotion) }
@@ -344,21 +344,13 @@ final class NativeFollowTests: LoomUITestCase {
         VStack(spacing: 0) { Media("a").frame(height: 50).fillWidth().id("m") }.fillWidth().background(.card).id("row")
         """#, scrolls: false)
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? LoomLayer)
-        let reveal = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        reveal.values = [0, -40]
-        reveal.duration = 0.3
+        let reveal = CAKeyframeAnimation("transform.translation.x", values: [0, -40], seconds: 0.3)
         row.add(reveal, forKey: "loom.reveal.transform")
-        let press = CABasicAnimation(keyPath: "transform.scale")
-        press.fromValue = 1.03
-        press.toValue = 1
-        press.duration = 0.3
+        let press = CABasicAnimation("transform.scale", from: 1.03, to: 1, seconds: 0.3)
         row.add(press, forKey: LoomView.pressScaleKey)
         view.syncNativesAfterPluginMove()
         XCTAssertTrue(mirrors(try XCTUnwrap(natives(view).first).layer).isEmpty)
-        let ordinary = CABasicAnimation(keyPath: "transform.translation.x")
-        ordinary.fromValue = 30
-        ordinary.toValue = 0
-        ordinary.duration = 0.3
+        let ordinary = CABasicAnimation("transform.translation.x", from: 30, to: 0, seconds: 0.3)
         row.add(ordinary, forKey: "other")
         view.syncNativesAfterPluginMove()
         XCTAssertEqual(mirrors(try XCTUnwrap(natives(view).first).layer).count, 1)
@@ -414,9 +406,7 @@ final class NativeFollowTests: LoomUITestCase {
         let native = try XCTUnwrap(natives(view).first)
         var from = CATransform3DMakeScale(0.5, 0.5, 1)
         from = CATransform3DConcat(from, CATransform3DMakeTranslation(0, 20, 0))
-        let combined = CABasicAnimation(keyPath: "transform")
-        combined.fromValue = NSValue(caTransform3D: from)
-        combined.duration = 0.3
+        let combined = CABasicAnimation("transform", from: NSValue(caTransform3D: from), seconds: 0.3)
         row.add(combined, forKey: "combined")
         view.syncNativesAfterPluginMove()
         let mirrored = try XCTUnwrap(try single(native.layer) as? CABasicAnimation)
@@ -426,9 +416,7 @@ final class NativeFollowTests: LoomUITestCase {
         row.removeAnimation(forKey: "combined")
         view.syncNativesAfterPluginMove()
         XCTAssertTrue(mirrors(native.layer).isEmpty)
-        let rotated = CABasicAnimation(keyPath: "transform")
-        rotated.fromValue = NSValue(caTransform3D: CATransform3DMakeRotation(0.5, 0, 0, 1))
-        rotated.duration = 0.3
+        let rotated = CABasicAnimation("transform", from: NSValue(caTransform3D: CATransform3DMakeRotation(0.5, 0, 0, 1)), seconds: 0.3)
         row.add(rotated, forKey: "rotated")
         view.syncNativesAfterPluginMove()
         XCTAssertTrue(mirrors(native.layer).isEmpty)
@@ -442,10 +430,7 @@ final class NativeFollowTests: LoomUITestCase {
         let media = try XCTUnwrap(view.element(id: "m"))
         let native = try XCTUnwrap(natives(view).first)
         view.suppressFollow(ObjectIdentifier(media), for: 1)
-        let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = 20
-        slide.toValue = 0
-        slide.duration = 0.3
+        let slide = CABasicAnimation("transform.translation.y", from: 20, to: 0, seconds: 0.3)
         row.add(slide, forKey: "slide")
         view.syncNativesAfterPluginMove()
         XCTAssertTrue(mirrors(native.layer).isEmpty)
@@ -460,7 +445,7 @@ final class NativeFollowTests: LoomUITestCase {
             if run > 0 { Text("new") }
         }.fillWidth()
         """#
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
         view.media = { _, _ in OwnTrackedNative() }
         view.structuralAnimation = 0.2
         let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400))

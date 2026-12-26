@@ -32,8 +32,7 @@ final class SeveralScenesTests: Loom3DTestCase {
     """
 
     func hosted(_ source: String) throws -> (LoomView, NSWindow, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let view = try loomView(source, width: 400, height: 300)
         let window = SnapshotWindow(hosting: view)
         view.startSources()
         view.updateNow()

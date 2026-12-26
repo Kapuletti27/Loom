@@ -2,6 +2,12 @@ import AppKit
 import LoomCore
 import LoomUI
 
+func pin(_ item: Any, to other: Any, _ edges: NSLayoutConstraint.Attribute...) {
+    NSLayoutConstraint.activate((edges.isEmpty ? [.top, .leading, .trailing, .bottom] : edges).map {
+        NSLayoutConstraint(item: item, attribute: $0, relatedBy: .equal, toItem: other, attribute: $0, multiplier: 1, constant: 0)
+    })
+}
+
 final class DemoToolPane: NSView {
     private let headerBar = NSView()
     private let help = NSTextField(wrappingLabelWithString: "")
@@ -45,22 +51,14 @@ final class DemoToolPane: NSView {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        pin(headerStack, to: headerBar)
+        pin(headerBar, to: self, .top, .leading, .trailing)
+        pin(separator, to: self, .leading, .trailing)
+        pin(scroll, to: self, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            headerStack.topAnchor.constraint(equalTo: headerBar.topAnchor),
-            headerStack.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
-            headerStack.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
-            headerStack.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
-            headerBar.topAnchor.constraint(equalTo: topAnchor),
-            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
             scroll.topAnchor.constraint(equalTo: separator.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         applyAppearance()
     }

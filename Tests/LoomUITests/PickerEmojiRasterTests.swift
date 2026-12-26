@@ -27,8 +27,7 @@ final class PickerEmojiRasterTests: XCTestCase {
 
     func testPickerCellCentersTheRaster() throws {
         let source = #"ZStack { Text("😀").id("glyph").font(size: 26) }.frame(width: 41, height: 34).pixelCenter()"#
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 41, height: 34))
+        let view = try loomView(source, width: 41, height: 34, encoded: true)
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()

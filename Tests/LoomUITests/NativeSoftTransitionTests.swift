@@ -22,14 +22,14 @@ final class NativeSoftTransitionTests: LoomUITestCase {
     private var made: [String: SoftMedia] = [:]
 
     private func view(_ transition: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state open = false
         ZStack(alignment: .topLeading) {
             if open {
                 Media("page").frame(width: 120, height: 80).transition("\(transition)").id("page")
             }
         }.frame(width: 300, height: 300)
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300)
         view.media = { [unowned self] e, _ in
             let m = SoftMedia()
             self.made[e.style.image] = m

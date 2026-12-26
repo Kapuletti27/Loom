@@ -10,9 +10,9 @@ final class OverlayTests: LoomUITestCase {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         window.contentView = root
         windows.append(window)
-        let grid = LoomView(document: try LoomCompiler.compile("""
+        let grid = try loomView("""
         ScrollView { VStack { Rect().frame(width: 60, height: 60).margin(leading: 20, top: 30).id("tile") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
+        """, width: 200, height: 300, trust: .app)
         root.addSubview(grid)
         let card = NSView(frame: NSRect(x: 200, y: 0, width: 200, height: 300))
         root.addSubview(card)

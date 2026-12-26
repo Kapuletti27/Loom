@@ -129,7 +129,7 @@ final class PatchedReadsTests: XCTestCase {
 
     func testPatchesReachValuesBehindManyLocals() throws {
         let lets = (0..<90).map { "let v\($0) = \($0 == 0 ? "row.size" : "v\($0 - 1) + 1")" }.joined(separator: "\n")
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state rows = []
         VStack {
             for row in rows key row.id {
@@ -141,8 +141,7 @@ final class PatchedReadsTests: XCTestCase {
                 }
             }
         }
-        """)
-        let runtime = LoomRuntime(document: document, initialState: ["rows": .list([.record(["id": .int(1), "size": .int(0), "title": .string("a")])])], trust: .app)
+        """, state: ["rows": .list([.record(["id": .int(1), "size": .int(0), "title": .string("a")])])], trust: .app)
         func shown() -> [String] {
             var out: [String] = []
             runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }

@@ -23,7 +23,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
 
     private func make(_ source: String) throws -> (LoomView, NSWindow) {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()

@@ -9,11 +9,6 @@ public enum EditorToolViewsPolicy {
     public struct ItemSecondaryVisibility: Equatable, Sendable {
         public let isSubtitleHidden: Bool
         public let isInlineDetailHidden: Bool
-
-        public init(isSubtitleHidden: Bool, isInlineDetailHidden: Bool) {
-            self.isSubtitleHidden = isSubtitleHidden
-            self.isInlineDetailHidden = isInlineDetailHidden
-        }
     }
 
     public struct SectionHeaderPresentation: Equatable, Sendable {
@@ -21,13 +16,6 @@ public enum EditorToolViewsPolicy {
         public let title: String
         public let countText: String
         public let chevronSymbol: String
-
-        public init(topOffset: CGFloat, title: String, countText: String, chevronSymbol: String) {
-            self.topOffset = topOffset
-            self.title = title
-            self.countText = countText
-            self.chevronSymbol = chevronSymbol
-        }
     }
 
     public static func rowSelectionPill(bounds: CGRect, selected: Bool, hovered: Bool) -> CGRect? {

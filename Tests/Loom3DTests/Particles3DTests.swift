@@ -28,8 +28,7 @@ final class Particles3DTests: Loom3DTestCase {
             weather.Dust()
         }.frame(width: 300, height: 200)
         """
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200)
         view.startSources()
         view.updateNow()
         let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene

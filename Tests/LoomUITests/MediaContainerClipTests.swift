@@ -45,7 +45,7 @@ final class MediaContainerClipTests: LoomUITestCase {
     }
 
     private func makeView() throws -> LoomView {
-        let doc = try LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         HStack(spacing: 0, alignment: .top) {
         ZStack(alignment: .topLeading) {
             ScrollView {
@@ -57,8 +57,7 @@ final class MediaContainerClipTests: LoomUITestCase {
         }.frame(width: 300, height: 400).clip()
             Spacer()
         }.fillWidth()
-        """#)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+        """#, width: 800, height: 400, encoded: true)
         view.mediaFollowsScroll = true
         view.media = { _, _ in ClipRow() }
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 800, height: 400), deferred: true)

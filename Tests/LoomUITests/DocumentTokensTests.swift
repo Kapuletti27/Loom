@@ -15,10 +15,7 @@ final class DocumentTokensTests: XCTestCase {
     """
 
     private func view(_ text: String, theme: LoomTheme) throws -> LoomView {
-        let doc = try LoomCompiler.compile(text)
-        let view = LoomView(document: try Document(data: doc.encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
-        return view
+        return try rendered(text, width: 100, height: 100, theme: theme, encoded: true)
     }
 
     func testDocumentTokensOverrideTheThemeForThisViewAndFollowThemeChanges() throws {

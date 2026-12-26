@@ -6,7 +6,7 @@ import XCTest
 
 final class NativeParagraphTapTests: OneWindowTestCase {
     private func makeView(selectable: Bool = false) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state taps = 0
         state links = 0
         VStack(spacing: 0, alignment: .leading) {
@@ -18,8 +18,7 @@ final class NativeParagraphTapTests: OneWindowTestCase {
             .id("box")
             Text("Outside").frame(width: 300, height: 30).id("outside")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 100))
+        """, width: 320, height: 100, encoded: true)
         let window = makeWindow(view)
         self.window = window
         view.nativeParagraphText = LoomCoreTextBackend.Label(input: NSAttributedString(string: "Plain words then a link"))

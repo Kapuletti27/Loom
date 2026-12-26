@@ -139,7 +139,7 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["A", "B"], selected: selected, glassSize: "regular").id("glass")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        let view = try loomView(source, width: 300, height: 120)
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
@@ -150,11 +150,10 @@ final class SegmentsWidthTests: XCTestCase {
 
     func testPickingTheTitleThatIsShownIsNoChange() throws {
         for (value, index, picks) in [(1, 1, ".."), (5, 2, ".."), (-3, 0, ".."), (-1, 0, "0.0.")] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = try rendered("""
             state picks = ""
             Segments(titles: ["All", "Missed", "Out"], selected: \(value)).onChange { picks = picks + "\\(newValue)" }.onTap { picks = picks + "." }.id("tabs")
-            """), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-            view.updateNow()
+            """, width: 300, height: 120)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
             XCTAssertTrue(view.segmentActions(for: segments)[index].handler())
             XCTAssertTrue(view.automationSelect(segments, index: index))
@@ -167,8 +166,7 @@ final class SegmentsWidthTests: XCTestCase {
         state tab = -1
         VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue }.id("tabs") }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 120)
         let segments = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
         XCTAssertNil(segments.selectedIndex)
         XCTAssertTrue(segments.selectionLayer.isHidden)

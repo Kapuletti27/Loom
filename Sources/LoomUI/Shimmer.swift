@@ -121,36 +121,36 @@ enum LoomShimmer {
     }
 
     static func cornerImage(_ key: LoomShimmerCornerKey) -> CGImage? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let hit = corners[key] { return hit }
-        let image = nineSlice(radius: key.radius, scale: key.scale, space: LoomRasterSpace.sRGB) { ctx, rect, r in
-            ctx.clear(rect)
-            ctx.setFillColor(LoomTheme.rgb(0))
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
-            ctx.fillPath()
+        kept(key, in: &corners) {
+            nineSlice(radius: key.radius, scale: key.scale, space: LoomRasterSpace.sRGB) { ctx, rect, r in
+                ctx.clear(rect)
+                ctx.setFillColor(LoomTheme.rgb(0))
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+                ctx.fillPath()
+            }
         }
-        guard let image else { return nil }
-        if corners.count >= limit { corners.removeAll() }
-        corners[key] = image
-        return image
     }
 
     static func outsideImage(_ key: LoomShimmerOutsideKey) -> CGImage? {
+        kept(key, in: &outsides) {
+            nineSlice(radius: key.corner.radius, scale: key.corner.scale, space: key.space) { ctx, rect, r in
+                ctx.setBlendMode(.copy)
+                ctx.setFillColor(key.color)
+                ctx.fill(rect)
+                ctx.setFillColor(LoomTheme.rgb(0, 0))
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private static func kept<Key: Hashable>(_ key: Key, in images: inout [Key: CGImage], _ make: () -> CGImage?) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
-        if let hit = outsides[key] { return hit }
-        let image = nineSlice(radius: key.corner.radius, scale: key.corner.scale, space: key.space) { ctx, rect, r in
-            ctx.setBlendMode(.copy)
-            ctx.setFillColor(key.color)
-            ctx.fill(rect)
-            ctx.setFillColor(LoomTheme.rgb(0, 0))
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
-            ctx.fillPath()
-        }
-        guard let image else { return nil }
-        if outsides.count >= limit { outsides.removeAll() }
-        outsides[key] = image
+        if let hit = images[key] { return hit }
+        guard let image = make() else { return nil }
+        if images.count >= limit { images.removeAll() }
+        images[key] = image
         return image
     }
 

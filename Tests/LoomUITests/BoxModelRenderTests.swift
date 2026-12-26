@@ -7,8 +7,7 @@ import XCTest
 
 final class BoxModelRenderTests: XCTestCase {
     func render(_ source: String, trust: LoomTrust = .untrusted) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: trust)
+        let view = try loomView(source, width: 300, height: 400, trust: trust, encoded: true)
         let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)

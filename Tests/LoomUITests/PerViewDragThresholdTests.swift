@@ -6,7 +6,7 @@ import XCTest
 
 final class PerViewDragThresholdTests: LoomUITestCase {
     private func makeView(slider: String = ".dragThreshold(0)", viewThreshold: CGFloat? = nil) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state downs = 0
         state ups = 0
         state drags = 0
@@ -27,8 +27,7 @@ final class PerViewDragThresholdTests: LoomUITestCase {
                 .onDrag { if !ended { otherDrags += 1 } }
                 .id("pad")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        """, width: 400, height: 300, encoded: true)
         if let viewThreshold { view.dragThreshold = viewThreshold }
         return shown(view)
     }

@@ -20,7 +20,7 @@ final class WheelGuardTests: VisibleWindowTestCase {
 
     private func make(_ source: String) throws -> LoomView {
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         self.window = window

@@ -14,8 +14,7 @@ private final class HostedRow: LoomNativeControl {
 
 final class HostedMediaRowTests: LoomUITestCase {
     private func makeView(_ source: String, state: [String: Value] = [:], heights: @escaping (String, CGFloat) -> CGFloat, made: @escaping (HostedRow) -> Void = { _ in }) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), initialState: state, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, state: state, encoded: true)
         view.media = { e, _ in
             let row = HostedRow(e.style.image)
             made(row)

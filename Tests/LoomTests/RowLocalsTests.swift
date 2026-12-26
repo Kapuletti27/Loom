@@ -4,14 +4,13 @@ import XCTest
 
 final class RowLocalsTests: XCTestCase {
     func testEagerInsertionWithSharedStateOnlyRefreshesExistingRows() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state items = []
         state suffix = ""
         VStack {
             for item in items key item.id { Text(item.name + suffix) }
         }
-        """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """, trust: .app)
         runtime.set("items", .list([record(1, "First")]))
         _ = runtime.flush()
         let before = runtime.stats.rowUpdates
@@ -23,13 +22,12 @@ final class RowLocalsTests: XCTestCase {
     }
 
     func testEagerRowInsertedAndPatchedInOneBatch() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state items = []
         VStack {
             for item in items key item.id { Text(item.name) }
         }
-        """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """, trust: .app)
         runtime.set("items", .list([record(1, "First")]))
         _ = runtime.flush()
         XCTAssertTrue(runtime.applyListOps("items", [

@@ -132,7 +132,7 @@ final class MenuPointerRowsTests: XCTestCase {
     }
 
     func testPointerRowsKeepEntryOrderAndFirstDuplicate() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 26, height: 24).background(.surface).offset(x: 55, y: 30).id("menu.2")
             Rect().frame(width: 56, height: 30).background(.surface).offset(x: 0, y: 30).id("menu.2")
@@ -141,9 +141,7 @@ final class MenuPointerRowsTests: XCTestCase {
             Rect().frame(width: 32, height: 21).background(.surface).id("menu.0")
             Rect().frame(width: 32, height: 8).background(.surface).offset(x: 55, y: 65).id("menu.4")
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 120, height: 100), trust: .app)
-        view.updateNow()
+        """, width: 120, height: 100, trust: .app)
         var inert = LoomMenuEntry(title: "Inert")
         inert.inert = true
         let entries = [LoomMenuEntry(title: "First"), LoomMenuEntry(title: "Disabled", enabled: false), LoomMenuEntry(title: "Duplicate"), inert, LoomMenuEntry(title: "", separator: true)]

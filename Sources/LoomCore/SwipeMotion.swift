@@ -135,8 +135,6 @@ public struct LoomSwipeMotion {
     private var continuingSpring = false
     private var lastFingerTarget: Double?
 
-    public init() {}
-
     public var isAtRest: Bool {
         body.isAtRest && surface.isAtRest && surfaceOpacity.isAtRest && expansion.isAtRest && scales.allSatisfy(\.isAtRest) && opacities.allSatisfy(\.isAtRest)
     }

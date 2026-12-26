@@ -6,7 +6,7 @@ import XCTest
 
 final class PressGestureTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state downs = 0
         state ups = 0
         state lastX = -1.0
@@ -27,8 +27,7 @@ final class PressGestureTests: LoomUITestCase {
                 .id("target")
             Rect().frame(width: 80, height: 60).margin(leading: 250, top: 50).onTap { taps += 10 }.id("plain")
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func value(_ view: LoomView, _ name: String) -> Double {
@@ -56,12 +55,12 @@ final class PressGestureTests: LoomUITestCase {
             Rect().fill("#336699").frame(width: 200, height: 100).onTap { taps += 1 }\(cover)
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state text = ""
         state taps = 0
         state changes = 0
         \(inScroll ? "ScrollView { \(stack) }" : stack)
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        """, width: 200, height: 100)
         let window = makeWindow(frame: view.frame, style: [.titled])
         let content = NSView(frame: view.frame)
         window.contentView = content
@@ -128,8 +127,7 @@ final class PressGestureTests: LoomUITestCase {
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: view.convert(CGPoint(x: 130, y: 70), to: nil), modifierFlags: [.control], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         view.mouseDown(with: down)
         XCTAssertEqual(value(view, "downs"), 0)
-        let plain = LoomView(document: try Document(data: LoomCompiler.compile("Rect().frame(width: 10, height: 10).onTap { }").encoded()), frame: NSRect(x: 0, y: 0, width: 40, height: 40))
-        plain.updateNow()
+        let plain = try rendered("Rect().frame(width: 10, height: 10).onTap { }", width: 40, height: 40, encoded: true)
         XCTAssertFalse(plain.runtime.pressHandlers)
         plain.pressBegin(at: CGPoint(x: 5, y: 5))
         XCTAssertNil(plain.gestures.press)

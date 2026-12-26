@@ -6,8 +6,7 @@ import XCTest
 
 final class LazyHitTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let view = try loomView(source, width: 400, height: 300, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 400, height: 300), deferred: true)
         view.updateNow()
         return view

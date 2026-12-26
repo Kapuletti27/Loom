@@ -165,11 +165,18 @@ func bytes(_ image: CGImage) -> [UInt8] {
     return out
 }
 
-func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView {
-    let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height))
+func loomView(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomView {
+    let document = try LoomCompiler.compile(source)
+    return LoomView(document: encoded ? try Document(data: document.encoded()) : document, theme: theme, initialState: state, frame: NSRect(x: 0, y: 0, width: width, height: height), images: images, trust: trust)
+}
+
+func rendered(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomView {
+    let view = try loomView(source, width: width, height: height, theme: theme, state: state, images: images, trust: trust, encoded: encoded)
     view.updateNow()
     return view
 }
+
+func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView { try rendered(source, width: width, height: height) }
 
 class Counter {
     private let lock = NSLock()

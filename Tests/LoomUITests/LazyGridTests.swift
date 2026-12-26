@@ -10,8 +10,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     private func make(_ source: String, keys: [Int], width: CGFloat = 347, height: CGFloat = 400, window windowed: Bool = true) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height, encoded: true)
         if windowed {
             keepWindow(view, deferred: true)
         }
@@ -411,15 +410,13 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testEagerGridWithoutLazyRows() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         LazyGrid(columns: 2, spacing: 6) {
             Rect().frame(height: 30).id("a")
             Rect().frame(height: 30).id("b")
             Rect().frame(height: 30).id("c")
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 206, height: 200))
-        view.updateNow()
+        """, width: 206, height: 200)
         XCTAssertEqual(view.element(id: "b")?.frame, CGRect(x: 106, y: 0, width: 100, height: 30))
         XCTAssertEqual(view.element(id: "c")?.frame, CGRect(x: 0, y: 36, width: 100, height: 30))
     }
@@ -670,7 +667,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testHorizontalRevealRealisesAnUnrealisedColumn() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state items = []
         state selected = "c250"
         ScrollView(.horizontal, reveal: selected) {
@@ -678,8 +675,7 @@ final class LazyGridTests: LoomUITestCase {
                 for item in items key item.id { Rect().fill("#3366cc").frame(width: 50, height: 30).id("c\\(item.id)") }
             }
         }.frame(height: 30)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 30))
+        """, width: 300, height: 30)
         view.runtime.set("items", items(Array(0..<300)))
         view.updateNow()
         let cell = try XCTUnwrap(view.element(id: "c250"))

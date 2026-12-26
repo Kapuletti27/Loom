@@ -23,7 +23,7 @@ final class PresentationHostTests: LoomUITestCase {
     """
 
     private func makeView() throws -> (LoomView, LoomPresentationHost, HostedBox) {
-        let view = LoomView(document: try LoomCompiler.compile(scene), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(scene, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         let box = HostedBox()
         view.media = { _, _ in box }
@@ -39,14 +39,13 @@ final class PresentationHostTests: LoomUITestCase {
     }
 
     func testAHostThatFollowsItsElementMovesWithTheLayoutAndAnimatesOnlyAnAnimatedFlush() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         state left = 50
         state wide = 200
         ZStack(alignment: .topLeading) {
             Rect().frame(width: wide, height: 120).background("#ffffff").margin(leading: left, top: 40).id("container")
         }
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
+        """, width: 400, height: 200, trust: .app)
         keepWindow(view, deferred: true)
         view.updateNow()
         let host = LoomPresentationHost(frame: .zero)
@@ -92,14 +91,14 @@ final class PresentationHostTests: LoomUITestCase {
     }
 
     func testAPresentedTextFieldMovesIntoItsHostAndBackWithItsSelection() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state name = "Ada"
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 TextField("Name", text: $name).frame(width: 160, height: 20).id("name")
             }.frame(width: 200, height: 120).background("#ffffff").margin(leading: 50, top: 40).id("container")
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        """, width: 300, height: 200, trust: .app)
         let window = keepWindow(view)
         view.updateNow()
         let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "name"))))
@@ -124,13 +123,13 @@ final class PresentationHostTests: LoomUITestCase {
     }
 
     func testAPresentedSubtreeWithoutAboveNativesPartsAddsNoForegroundLayer() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 Media("content").frame(width: 200, height: 120).id("content")
             }.frame(width: 200, height: 120).background("#ffffff").margin(leading: 50, top: 40).id("container")
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        """, width: 300, height: 200, trust: .app)
         let box = HostedBox()
         view.media = { _, _ in box }
         view.updateNow()
@@ -166,8 +165,7 @@ final class PresentationHostTests: LoomUITestCase {
             }.frame(width: 100, height: 100).clip().id("clipped")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 200, trust: .app)
         let clipped = try XCTUnwrap(view.element(id: "clipped"))
         XCTAssertFalse(LoomView.foregroundHit(clipped, CGPoint(x: 190, y: 10)))
         XCTAssertFalse(LoomView.foregroundHit(clipped, CGPoint(x: 10, y: 10)))

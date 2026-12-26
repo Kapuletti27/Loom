@@ -54,28 +54,7 @@ public struct LoomDocEntry: Equatable {
         case string
         case value
 
-        public var badgeText: String {
-            switch self {
-            case .pure: return "pure"
-            case .action: return "action"
-            case .source: return "source"
-            case .async: return "async"
-            case .view: return "view"
-            case .component: return "component"
-            case .modifier: return "modifier"
-            case .stdlib: return "stdlib"
-            case .timer: return "timer"
-            case .library: return "library"
-            case .state: return "state"
-            case .field: return "field"
-            case .enumCase: return "enum"
-            case .type: return "type"
-            case .keyword: return "keyword"
-            case .token: return "token"
-            case .string: return "string"
-            case .value: return "value"
-            }
-        }
+        public var badgeText: String { self == .enumCase ? "enum" : rawValue }
     }
 
     public let name: String
@@ -168,15 +147,6 @@ public struct LoomSignatureHelp: Equatable {
     public let activeParameter: Int
     public let summary: String
     public let doc: LoomDocEntry?
-
-    public init(name: String, signature: String, parameters: [LoomParameterDoc], activeParameter: Int, summary: String, doc: LoomDocEntry?) {
-        self.name = name
-        self.signature = signature
-        self.parameters = parameters
-        self.activeParameter = activeParameter
-        self.summary = summary
-        self.doc = doc
-    }
 }
 
 enum LoomTokenScan {

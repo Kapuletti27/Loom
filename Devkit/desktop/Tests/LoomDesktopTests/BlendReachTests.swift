@@ -18,14 +18,9 @@ final class BlendReachTests: XCTestCase {
         }
         let screen = try open(source), hosted = try child.map(open)
         screen.embedded = { $0 == "screen:child" ? hosted : nil }
-        var time = 0.0
-        screen.clock.uptime = { time }
-        let picture = try captureData(Self.size, 2, frame: { screen.frame(Self.size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
-            time = Double(step + 1) / 60
+                let picture = try film(screen, Self.size, 2, steps: steps) { step in
             change(screen, step)
-            return true
-        })
+        }
         return (picture, screen.painter.listed + (hosted?.painter.listed ?? 0))
     }
 

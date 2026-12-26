@@ -2,30 +2,8 @@ import LoomCore
 
 extension ExprAST {
     var containsAwait: Bool {
-        switch self {
-        case .awaitCall:
-            return true
-        case .literal, .ident, .binding, .enumCase:
-            return false
-        case let .interpolation(parts), let .list(parts):
-            return parts.contains(where: \.containsAwait)
-        case let .record(fields):
-            return fields.contains { $0.1.containsAwait }
-        case let .unary(_, x):
-            return x.containsAwait
-        case let .binary(_, a, b):
-            return a.containsAwait || b.containsAwait
-        case let .ternary(c, a, b):
-            return c.containsAwait || a.containsAwait || b.containsAwait
-        case let .field(b, _, _):
-            return b.containsAwait
-        case let .index(b, i):
-            return b.containsAwait || i.containsAwait
-        case let .call(_, args, _):
-            return args.contains(where: \.containsAwait)
-        case let .lambda(_, b, _):
-            return b.containsAwait
-        }
+        if case .awaitCall = self { return true }
+        return hasPart(where: \.containsAwait)
     }
 }
 
@@ -42,33 +20,12 @@ extension Codegen {
         var mutationChecked = false
     }
 
-    func needsCPS(_ stmts: [StmtAST]) -> Bool {
-        for s in stmts {
-            if stmtNeedsCPS(s) { return true }
-        }
-        return false
-    }
+    func needsCPS(_ stmts: [StmtAST]) -> Bool { stmts.contains(where: stmtNeedsCPS) }
 
     func stmtNeedsCPS(_ s: StmtAST) -> Bool {
         switch s {
-        case .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt:
-            return true
-        case let .local(_, e, _, _, _), let .assign(_, e, _), let .compound(_, _, e, _), let .append(_, e, _), let .remove(_, e, _):
-            return containsAwait(e)
-        case let .setIndex(_, i, e, _):
-            return containsAwait(i) || containsAwait(e)
-        case let .setField(_, i, _, e, _):
-            return i.map(\.containsAwait) == true || containsAwait(e)
-        case let .emit(_, args), let .host(_, args, _):
-            return args.contains(where: \.containsAwait)
-        case let .animate(_, inner):
-            return needsCPS(inner)
-        case let .ifElse(c, t, o):
-            return containsAwait(c) || needsCPS(t) || needsCPS(o)
-        case let .timer(_, key, delay, _, body, _):
-            return containsAwait(delay) || key.map(\.containsAwait) == true || needsCPS(body)
-        case .toggle, .cancelTimer:
-            return false
+        case .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt: return true
+        default: return s.expressions.contains(where: \.containsAwait) || s.bodies.contains(where: needsCPS)
         }
     }
 

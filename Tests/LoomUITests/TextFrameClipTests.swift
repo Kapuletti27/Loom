@@ -11,8 +11,7 @@ final class TextFrameClipTests: LoomUITestCase {
     ]
 
     private func render(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
         keepWindow(view, deferred: true)
         view.updateNow()
         return view

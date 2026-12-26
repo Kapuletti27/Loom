@@ -45,7 +45,7 @@ private final class ShieldDraggingInfo: NSObject, NSDraggingInfo {
 
 final class DropShieldTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
         view.media = { _, _ in DroppableField() }
         keepWindow(view, deferred: true)

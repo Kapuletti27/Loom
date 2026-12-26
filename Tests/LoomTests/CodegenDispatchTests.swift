@@ -191,7 +191,7 @@ final class CodegenDispatchTests: XCTestCase {
     }
 
     func testBoldFollowsItsCondition() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state tab = 0
         VStack {
             Text("Media").bold(tab == 0)
@@ -200,7 +200,6 @@ final class CodegenDispatchTests: XCTestCase {
             Text("Total").bold()
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let texts = runtime.root.children
         XCTAssertEqual(texts.map(\.style.font.weight), ["bold", nil, nil, "bold"])
         XCTAssertNil(LoomSpans.parse(texts[1].style.spans).runs.first?.weight)

@@ -1179,10 +1179,7 @@ final class GPUIMirrorTests: GPUIMirrorTestCase {
         let layer = box(0, 0, 10, 10, red)
         layer.speed = 0
         layer.timeOffset = 1
-        let move = CABasicAnimation(keyPath: "position.x")
-        move.fromValue = 5
-        move.toValue = 105
-        move.duration = 1
+        let move = CABasicAnimation("position.x", from: 5, to: 105, seconds: 1)
         move.timeOffset = 0.5
         layer.add(move, forKey: "move")
         CATransaction.flush()
@@ -1230,9 +1227,7 @@ final class GPUIMirrorTests: GPUIMirrorTestCase {
     }
 
     private func basic(_ path: String, _ from: Any?, _ to: Any?) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: path)
-        animation.fromValue = from
-        animation.toValue = to
+        let animation = CABasicAnimation(path, from: from, to: to)
         return animation
     }
 

@@ -20,8 +20,7 @@ final class StripWheelTests: XCTestCase {
     private let onStrip = CGPoint(x: 150, y: 330)
 
     private func make() throws -> (LoomView, Element, Element) {
-        let view = LoomView(document: try LoomCompiler.compile(StripWheelTests.source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        let view = try rendered(StripWheelTests.source, width: 300, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
         return (view, page, try XCTUnwrap(view.element(id: "strip")))
     }
@@ -103,8 +102,7 @@ final class StripWheelTests: XCTestCase {
 
     func testAnElasticStripStretchesUnderTheFingersAndComesBack() throws {
         let elastic = StripWheelTests.source.replacingOccurrences(of: "}.id(\"strip\")", with: "}.id(\"strip\").elastic(\"leading\")")
-        let view = LoomView(document: try LoomCompiler.compile(elastic), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        let view = try rendered(elastic, width: 300, height: 400)
         let strip = try XCTUnwrap(view.element(id: "strip")), last = strip.contentSize.width - strip.frame.width
         view.scrollWheel(with: wheel(dx: -30, phase: 1), at: onStrip)
         XCTAssertEqual(strip.scrollOffset.x, 30)

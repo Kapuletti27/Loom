@@ -118,8 +118,7 @@ final class ShaderBlockTests: XCTestCase {
     }
 
     func view(_ source: String, trust: LoomTrust) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        let view = try loomView(source, width: 100, height: 100, encoded: true)
         view.trust = trust
         let window = makeWindow(view)
         view.updateNow()

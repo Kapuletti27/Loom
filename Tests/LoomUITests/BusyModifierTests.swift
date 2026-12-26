@@ -11,14 +11,13 @@ final class BusyModifierTests: LoomUITestCase {
     }
 
     private func makeView(_ body: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state taps = 0
         state rowTaps = 0
         state on = false
         state pending = false
         \(body)
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func key(_ view: LoomView, _ characters: String, _ code: UInt16) {

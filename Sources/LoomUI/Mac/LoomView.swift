@@ -13,7 +13,6 @@ public struct LoomRenderCounters: Equatable {
     public var textRasterized = 0
     public var liveTextDrawn = 0
     public var skippedRevisits = 0
-    public init() {}
 }
 
 extension LoomView: LoomHitWalkHost {}
@@ -606,12 +605,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             refresh()
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         applyPendingTheme()
         if scheduled, committed, !updating { update(force: false) }
         refresh()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func applyTheme(_ request: LoomThemeRequest<LoomTheme>) {
@@ -676,8 +674,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func recolor() -> Bool {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         let result = pipeline.recolor(appliedTheme, root: runtime.root)
         let press = renderer.pressTarget
@@ -688,7 +685,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             applyStateBackground(press, pressed: true, animated: false)
         }
         recolorNatives()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         themeStats.boundLayers += result.layers
         themeStats.boundProperties += result.properties
         themeStats.reshaped += result.reshaped
@@ -1867,7 +1864,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let liftsMoves = animation > 0 && !crossfadesListMoves && listMoveBackdrop != nil && !result.lazyRowMoves.isEmpty
         let groupsControls = liftsMoves || !natives.isEmpty
         if !natives.isEmpty { LoomLayerTransaction.joinRunLoopCommit() }
-        if groupsControls { CATransaction.begin() }
+        if groupsControls { LoomLayerTransaction.begin() }
         renderer.slideCurve = renderer.suppressesLayoutAnimations ? nil : curve
         for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), r.paused.destination) }
         let textsPlaced = moved != nil && !insetsChanged && !contentResized && !layoutEngine.hasDeferredResize
@@ -1921,7 +1918,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         if inactivePaused { syncInactivePause() }
-        if groupsControls { CATransaction.commit() }
+        if groupsControls { LoomLayerTransaction.commit() }
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         schedulePrefetch()
@@ -2508,8 +2505,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         view.wantsLayer = true
         guard let layer = host ?? view.layer, layer.mask == nil || layer.mask?.name == maskName else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         var parent = layer
         for path in paths {
             let mask = (parent.mask as? CAShapeLayer) ?? CAShapeLayer()
@@ -2527,7 +2523,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             parent = mask
         }
         if parent.mask?.name == maskName { parent.mask = nil }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     @discardableResult
@@ -2670,17 +2666,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if layer.previewKey == key { return true }
         guard let p = preview(e, layer.bounds.size, renderer.scale) else {
             if layer.previewKey != nil {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 layer.clearPreview()
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
             return false
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.show(p, key: key)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return true
     }
 
@@ -2697,10 +2691,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         } else {
             n.view.frame = n.frame(for: rect)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         (e.renderObject as? FieldLayer)?.clearPreview()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return n
     }
 
@@ -2863,13 +2856,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     static func addShake(to layer: CALayer) {
         let a = CGFloat(LoomShakeMotion.distance)
-        let animation = CABasicAnimation(keyPath: "position")
-        animation.duration = LoomShakeMotion.step
+        let animation = CABasicAnimation("position", from: NSValue(point: NSPoint(x: layer.position.x - a, y: layer.position.y)), to: NSValue(point: NSPoint(x: layer.position.x + a, y: layer.position.y)), seconds: LoomShakeMotion.step)
         animation.repeatCount = Float(LoomShakeMotion.repeats)
         animation.autoreverses = true
-        animation.isRemovedOnCompletion = true
-        animation.fromValue = NSValue(point: NSPoint(x: layer.position.x - a, y: layer.position.y))
-        animation.toValue = NSValue(point: NSPoint(x: layer.position.x + a, y: layer.position.y))
         layer.add(animation, forKey: "position")
     }
 
@@ -2909,12 +2898,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         releasedNatives.add(e)
         let view = control.view
         if let layer = view.layer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             followedTargets.release(layer, ownsFilters: layer is LoomLayer)
             layer.removeAnimation(forKey: LoomView.pressFollowKey)
             if layer.mask?.name == LoomNativeFollow.clipMaskName { layer.mask = nil }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         followedOpacity.forget(view)
         for pressed in pressedGlass.values { pressed.views.remove(view) }
@@ -3285,10 +3273,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if !renderer.liveGlassGroups.isEmpty { renderer.pressGlassGroups(l, scale: e.style.pressScale, on: on) }
         case .dim:
             LoomPressFeedback.dim(e, pressed: on) { (l: CALayer, opacity: Float, duration: Double) in
-                CATransaction.begin()
+                LoomLayerTransaction.begin()
                 CATransaction.setAnimationDuration(duration)
                 l.opacity = opacity
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
     }
@@ -4812,14 +4800,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let target = move.snapshotTarget(isAttached: { (layer: CALayer) in layer.superlayer != nil }),
                let layer = native.view.layer, let host = layer.superlayer,
                let pixels = LoomCardFlip.snapshot(layer) {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 let snapshot = CALayer()
                 snapshot.frame = host.convert(layer.presentation()?.frame ?? layer.frame, to: target)
                 snapshot.contents = pixels
                 snapshot.contentsScale = layer.contentsScale
                 target.addSublayer(snapshot)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
             native.view.removeFromSuperview()
         }
@@ -4865,18 +4852,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let motion = slide(of: layer) else { return }
             let own = layer.backgroundColor?.alpha ?? 0
             if own < 1 {
-                let backdrop = CABasicAnimation(keyPath: "backgroundColor")
-                backdrop.fromValue = color
-                backdrop.toValue = color
+                let backdrop = CABasicAnimation("backgroundColor", from: color, to: color, seconds: motion.duration)
                 backdrop.beginTime = motion.beginTime
-                backdrop.duration = motion.duration
                 layer.add(backdrop, forKey: Self.listMoveBackdropKey)
             }
-            let raise = CABasicAnimation(keyPath: "zPosition")
-            raise.fromValue = layer.zPosition + 1
-            raise.toValue = layer.zPosition + 1
+            let raise = CABasicAnimation("zPosition", from: layer.zPosition + 1, to: layer.zPosition + 1, seconds: motion.duration)
             raise.beginTime = motion.beginTime
-            raise.duration = motion.duration
             layer.add(raise, forKey: Self.listMoveRaiseKey)
         }
         func liftTop(_ element: Element) {
@@ -4964,10 +4945,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             l.cancelReveal()
             l.dropResiduals()
             s.settleScroll(at: caught.offset)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             l.apply(offset: s.scrollOffset, contentSize: s.contentSize)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             if let overshoot = caught.overshoot { l.addResidual(y: overshoot, curve: Renderer.compensationCurve, offset: caught.offset) }
             var p: Element? = s
             while let x = p { x.touched = true; p = x.parent }
@@ -5329,10 +5309,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
               listWindowEligible,
               let layer = scroll.renderObject as? ScrollLayer, layer.revealFrom == nil,
               layer.trail == nil, !layer.hasResiduals, layer.glideReach == 0 else { return false }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.apply(offset: scroll.scrollOffset, contentSize: scroll.contentSize)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if !renderer.viewportImages.isEmpty { renderer.placeViewportImages() }
         return true
     }

@@ -7,7 +7,7 @@ import XCTest
 final class WindowFollowingBackdropTests: LoomUITestCase {
     private func makeView(_ modifier: String, material: String = "light") throws -> (view: LoomView, window: NSWindow) {
         let source = "VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"\(material)\"\(modifier)).id(\"m\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(source, width: 200, height: 100)
         view.trust = .app
         let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 200, height: 100), style: [.titled], deferred: true)
         view.updateNow()
@@ -102,10 +102,10 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
     }
 
     func testAMaterialCreatedWhileTheWindowIsInactiveStartsInactive() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         VStack { if on { ZStack {}.frame(width: 100, height: 40).backdrop(material: "light", followsWindow: true).id("m") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        """, width: 200, height: 100)
         view.trust = .app
         view.updateNow()
         view.renderer.setWindowInactive(true)
@@ -189,7 +189,7 @@ final class WindowFollowingBackdropTests: LoomUITestCase {
 
     func testViewsOfAWindowShareTheWindowObserversAndLeaveThemWhenRemoved() throws {
         let (view, window) = try makeView(", followsWindow: true")
-        let second = LoomView(document: try LoomCompiler.compile("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }"), frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        let second = try loomView("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }", width: 200, height: 50)
         second.trust = .app
         view.addSubview(second)
         second.updateNow()

@@ -14,15 +14,14 @@ final class RowHeightHintTests: LoomUITestCase {
     }
 
     private func make(hint: Bool, keys: ClosedRange<Int>) throws -> LoomView {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView(anchor: .bottom) {
             List(spacing: 0) {
                 for row in rows key row.k { Rect().fill("#3366cc").frame(height: row.h).fillWidth() }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         if hint {
             view.runtime.rowHeightHint = { _, item in
                 guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }

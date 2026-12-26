@@ -404,9 +404,7 @@ final class GPUIHostTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(surface.submissions, still)
         XCTAssertFalse(surface.keepsClock)
-        let slide = CABasicAnimation(keyPath: "position.x")
-        slide.fromValue = 90
-        slide.duration = 0.3
+        let slide = CABasicAnimation("position.x", from: 90, seconds: 0.3)
         box.add(slide, forKey: "slide")
         CATransaction.flush()
         surface.pass()

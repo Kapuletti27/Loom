@@ -1,6 +1,6 @@
 #if DEBUG && os(macOS)
 import AppKit
-import LoomCore
+@testable import LoomCore
 import XCTest
 @testable import LoomUI
 
@@ -186,10 +186,7 @@ final class GPUIMirrorParticlesTests: XCTestCase {
         }
         for _ in 0 ..< 2 {
             XCTAssertTrue(reaches { !$0.animates && $0.isUnchanged })
-            let burst = CABasicAnimation(keyPath: "birthRate")
-            burst.fromValue = 1
-            burst.toValue = 1
-            burst.duration = 60
+            let burst = CABasicAnimation("birthRate", from: 1, to: 1, seconds: 60)
             emitter.add(burst, forKey: "burst")
             XCTAssertTrue(frame().animates)
             XCTAssertTrue(reaches { !$0.isUnchanged })

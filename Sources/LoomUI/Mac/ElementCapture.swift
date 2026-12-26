@@ -7,8 +7,8 @@ import QuartzCore
 extension CALayer: LoomCaptureLayer {}
 
 extension CARenderer: LoomCaptureRenderer {
-    func commitCaptureTransaction() { CATransaction.commit() }
-    func flushCaptureTransaction() { CATransaction.flush() }
+    func commitCaptureTransaction() { LoomLayerTransaction.commit() }
+    func flushCaptureTransaction() { LoomLayerTransaction.flush() }
     func beginCaptureFrame() { beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil) }
 }
 
@@ -106,13 +106,9 @@ struct LoomCapturedProperties {
     }
 }
 
-private final class LoomCapturedShape: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+private final class LoomCapturedShape: LoomActionlessShape {}
 
-private final class LoomCapturedGradient: CAGradientLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+private final class LoomCapturedGradient: LoomActionlessGradient {}
 
 enum LoomElementCapture {
     static func contains(_ layer: LoomHostLayer, in view: LoomView) -> Bool {
@@ -201,8 +197,7 @@ enum LoomElementCapture {
     static func texture(_ copy: LoomLayerCopy, width: Int, height: Int, scale: CGFloat, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
         guard let texture = clearedTexture(width: width, height: height, mipmapped: mipmapped, device: device, queue: queue) else { return nil }
         let renderer = renderer(texture, device: device, queue: queue)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         renderer.submitCapture(canvas(copy.make(), layout: LoomCaptureCanvas(width: width, height: height, scale: scale)), flushAfterDetach: true)
         if LoomElementCapturePlan.shouldGenerateMipmaps(mipmapped: mipmapped, mipmapLevelCount: texture.mipmapLevelCount) {
             guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }

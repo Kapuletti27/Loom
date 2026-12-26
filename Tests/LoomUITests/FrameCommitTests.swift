@@ -432,10 +432,7 @@ final class FrameCommitTests: XCTestCase {
     }
 
     private func fade(_ layer: CALayer, duration: CFTimeInterval) {
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = 1
-        animation.toValue = 0
-        animation.duration = duration
+        let animation = CABasicAnimation("opacity", from: 1, to: 0, seconds: duration)
         animation.beginTime = CACurrentMediaTime()
         layer.add(animation, forKey: "fade")
     }

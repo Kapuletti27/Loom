@@ -6,7 +6,7 @@ import XCTest
 
 final class LazyRevealTests: XCTestCase {
     func testRevealUsesCurrentOrderAndIDWhenKeysRemainStable() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView {
             List(spacing: 0) {
@@ -19,8 +19,7 @@ final class LazyRevealTests: XCTestCase {
                 }
             }
         }
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 347, height: 400), trust: .app)
+        """, width: 347, height: 400, trust: .app)
         let window = makeWindow(view, deferred: true)
         defer { window.close() }
 

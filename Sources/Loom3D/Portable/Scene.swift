@@ -160,6 +160,13 @@ public final class Node3D {
     public internal(set) var modelName = ""
     public internal(set) var modelAsset: Model3DAsset?
     public internal(set) var animPlayer: AnimationPlayer3D?
+    func become(_ kind: Kind, _ mesh: MeshEntry? = nil) {
+        self.kind = kind
+        self.mesh = mesh
+        modelAsset = nil
+        animPlayer = nil
+        modelName = ""
+    }
     var playSpec: Value = .null
     var clipSpeed: Float? {
         guard case let .record(r) = playSpec, let speed = r["speed"] else { return speedSpec }
@@ -583,8 +590,6 @@ public final class Scene3DModel {
     var bodiesChanged = false
     var hasBodies = false
 
-    public init() {}
-
     static func float(_ v: Value?, _ fallback: Float) -> Float {
         guard let d = v?.asDouble, d.isFinite else { return fallback }
         return Float(max(-1e6, min(1e6, d)))
@@ -754,29 +759,14 @@ public final class Scene3DModel {
         }
         switch r["kind"]?.asString ?? "group" {
         case "terrain":
-            n.kind = .terrain
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.terrain)
             applyTerrain(n, r["terrain"] ?? .record(LoomRecord([:])))
             structureDirty = true
         case "mesh":
-            n.kind = .mesh
-            if let geometry = r["geometry"], geometry != .null {
-                n.mesh = MeshLibrary.custom(geometry)
-            } else {
-                n.mesh = MeshLibrary.primitive(r["shape"]?.asString ?? "box")
-            }
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            let geometry = r["geometry"] ?? .null
+            n.become(.mesh, geometry == .null ? MeshLibrary.primitive(r["shape"]?.asString ?? "box") : MeshLibrary.custom(geometry))
         case "voxels":
-            n.kind = .voxels
-            n.mesh = r["model"].flatMap { MeshLibrary.voxel($0) }
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.voxels, r["model"].flatMap { MeshLibrary.voxel($0) })
         case "model":
             n.kind = .model
             n.mesh = nil
@@ -832,19 +822,11 @@ public final class Scene3DModel {
                 resolvePart(n)
             }
         case "particles":
-            n.kind = .particles
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.particles)
             let spec = ParticlesSpec3D(r["particles"], codes: glyphCodes)
             if n.particles != spec { n.particles = spec; batchesDirty = true }
         case "sprites":
-            n.kind = .sprites
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.sprites)
             if let spec = Sprites3D(r["sprites"], trust: trust) {
                 usesMaterialShaders = true
                 if !initial, var shown = n.sprites, shown.draws(like: spec) {
@@ -860,38 +842,22 @@ public final class Scene3DModel {
                 batchesDirty = true
             }
         case "emitter":
-            n.kind = .emitter
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.emitter)
             let spec = EmitterSpec3D(r["emitter"])
             if let emitter = n.emitter { emitter.update(spec) } else { n.emitter = Emitter3D(spec); emittersDirty = true }
             n.emitterTexture = spec.texture
             if n.emitterTexture != nil { usesMaterialShaders = true }
         case "grass":
-            n.kind = .grass
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.grass)
             let grassSpec = r["grass"] ?? .null
             if n.grass?.spec != grassSpec {
                 n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust), codes: glyphCodes)
                 batchesDirty = true
             }
         case "light":
-            n.kind = .light
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.light)
         case "panel":
-            n.kind = .panel
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.panel)
             if case let .record(pr) = e.style.panel3d {
                 n.panelMode = pr["mode"]?.asString == "texture" ? 1 : 0
                 n.panelWidth = max(0, min(1000, Scene3DModel.float(pr["width"], 0)))
@@ -904,11 +870,7 @@ public final class Scene3DModel {
                 }
             }
         default:
-            n.kind = .group
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.group)
         }
         if let att = r["attach"] {
             if case let .string(j) = att {

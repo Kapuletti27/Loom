@@ -15,7 +15,7 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
         }\(modifier)
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         window.contentView = view
         view.updateNow()
         return (view, window)
@@ -85,7 +85,7 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         window.contentView = view
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())

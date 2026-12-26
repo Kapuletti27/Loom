@@ -119,8 +119,7 @@ final class ElementCaptureTests: XCTestCase {
         guard #available(macOS 10.14, *), let device = LoomShaders.shared.device, let queue = LoomShaders.shared.queue else { throw XCTSkip("Metal capture requires macOS 10.14") }
         let texture = try XCTUnwrap(LoomElementCapture.clearedTexture(width: 64, height: 8, mipmapped: false, device: device, queue: queue))
         let red = try XCTUnwrap(CGColor(colorSpace: LoomRasterSpace.sRGB, components: [1, 0, 0, 1]))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let canvas = CALayer(), patch = CALayer()
         canvas.anchorPoint = .zero
         canvas.bounds = CGRect(x: 0, y: 0, width: 64, height: 8)
@@ -144,7 +143,7 @@ final class ElementCaptureTests: XCTestCase {
             dot.frame = root.bounds.insetBy(dx: inset, dy: inset)
             dot.backgroundColor = color
             root.addSublayer(dot)
-            CATransaction.flush()
+            LoomLayerTransaction.flush()
             let copy = try XCTUnwrap(LoomLayerCopy(root, presentation: false))
             let texture = worker.sync { LoomElementCapture.texture(copy, width: side, height: side, scale: 1, mipmapped: true, device: device, queue: queue) }
             return try pixels(try XCTUnwrap(texture))

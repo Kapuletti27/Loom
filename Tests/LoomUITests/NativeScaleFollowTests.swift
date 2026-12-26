@@ -20,7 +20,7 @@ final class NativeScaleFollowTests: LoomUITestCase {
     ]
 
     private func makeView(_ source: String, follows: Bool, scrolls: Bool) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
         view.structuralAnimation = 0
         view.hostedViewsFollowScroll = scrolls
         view.mediaFollowsScroll = scrolls

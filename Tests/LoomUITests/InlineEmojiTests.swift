@@ -481,12 +481,10 @@ final class InlineEmojiTests: XCTestCase {
 
     func testEmojiKeepsItsImageUntilTheNewSizeArrives() throws {
         let source = DeferredImages()
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state size = 13
         VStack { Text { Span("Status "); Span("⭐").emoji("1") }.font(size: size) }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 60), images: source)
-        view.updateNow()
+        """, width: 200, height: 60, images: source)
         let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
         let old = FakeImageSource.image("old size")
         try XCTUnwrap(source.updates.first)(old, false)

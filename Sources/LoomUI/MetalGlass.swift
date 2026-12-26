@@ -3,9 +3,7 @@ import LoomCore
 
 typealias LoomGlassSurface = IOSurface
 
-final class LoomMetalGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-
+final class LoomMetalGlassLayer: LoomActionlessCALayer {
     static func captureRoot(for host: CALayer, still: Bool = false) -> CALayer {
         var root = host
         while let up = root.superlayer, !(up.delegate is LoomHost) { root = up }
@@ -322,21 +320,25 @@ final class LoomMetalGlassGroup {
         return plan
     }
 
+    private static func hash(_ c: CALayer, into h: inout Hasher) -> Bool {
+        h.combine(ObjectIdentifier(c))
+        h.combine(c.position.x)
+        h.combine(c.position.y)
+        h.combine(c.bounds.width)
+        h.combine(c.bounds.height)
+        h.combine(c.opacity)
+        h.combine(c.shownContents.map(ObjectIdentifier.init))
+        h.combine(c.backgroundColor)
+        if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
+        if let live = c as? LiveTextLayer { h.combine(live.version) }
+        return c.animationKeys()?.isEmpty == false
+    }
+
     static func hashContent(_ layer: CALayer, skipping output: CALayer, into h: inout Hasher) -> Bool {
         var active = false
         func visit(_ l: CALayer) {
             for c in l.sublayers ?? [] where c !== output && !c.isHidden {
-                h.combine(ObjectIdentifier(c))
-                h.combine(c.position.x)
-                h.combine(c.position.y)
-                h.combine(c.bounds.width)
-                h.combine(c.bounds.height)
-                h.combine(c.opacity)
-                h.combine(c.shownContents.map(ObjectIdentifier.init))
-                h.combine(c.backgroundColor)
-                if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
-                if let live = c as? LiveTextLayer { h.combine(live.version) }
-                if c.animationKeys()?.isEmpty == false { active = true }
+                if hash(c, into: &h) { active = true }
                 visit(c)
             }
         }
@@ -413,20 +415,10 @@ final class LoomMetalGlassGroup {
                 }
                 let check = limit.excludes(c, in: l, clip: clip)
                 if check.skip { continue }
-                h.combine(ObjectIdentifier(c))
-                h.combine(c.position.x)
-                h.combine(c.position.y)
-                h.combine(c.bounds.width)
-                h.combine(c.bounds.height)
+                if hash(c, into: &h) { active = true }
                 h.combine(c.bounds.minX)
                 h.combine(c.bounds.minY)
-                h.combine(c.opacity)
-                h.combine(c.shownContents.map(ObjectIdentifier.init))
-                h.combine(c.backgroundColor)
-                if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
-                if let live = c as? LiveTextLayer { h.combine(live.version) }
                 if let shape = c as? CAShapeLayer { h.combine(shape.path.map(ObjectIdentifier.init)); h.combine(shape.fillColor) }
-                if c.animationKeys()?.isEmpty == false { active = true }
                 visit(c, check.clip)
             }
         }
@@ -597,12 +589,11 @@ final class LoomMetalGlassGroup {
             self.lastGPUSeconds = seconds
             guard ok, let owner, let root, self.owner === owner else { return }
             for (glass, highlight) in zip(self.current, highlights) { glass.shownHighlight = highlight }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             frame.present(on: self.output)
             self.place(plan, owner: owner, root: root, scale: scale, live: true)
             showIcons()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }) != nil else {
             drawState.rejectSubmission()
             (latest, targets.next) = before
@@ -663,9 +654,7 @@ extension LoomMetalGlassGroup.Plan {
 
 extension CALayer: TabInkLayer {}
 
-final class LoomInkedIconMask: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomInkedIconMask: LoomActionlessCALayer {}
 
 extension LoomTabIconInk where Layer == CALayer {
     convenience init() {
@@ -875,9 +864,9 @@ final class LoomMetalGlassBatch {
             let ok = cb.error == nil
             let seconds = cb.loomGPUSeconds / Double(max(1, done.count))
             DispatchQueue.main.async {
-                CATransaction.begin()
+                LoomLayerTransaction.begin()
                 for completion in done { completion(ok, seconds) }
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
         pipelines.submit(cb, holding: held)
@@ -1078,15 +1067,7 @@ final class LoomMetalGlassPipelines {
             d.colorAttachments[1].pixelFormat = overlay
             if writesOverlay { a.writeMask = [] } else { d.colorAttachments[1].writeMask = [] }
         }
-        if blend {
-            a.isBlendingEnabled = true
-            a.rgbBlendOperation = .add
-            a.alphaBlendOperation = .add
-            a.sourceRGBBlendFactor = .one
-            a.sourceAlphaBlendFactor = .one
-            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        }
+        if blend { a.blendOver() }
         guard let p = try? device.makeRenderPipelineState(descriptor: d) else { return nil }
         pipelines[key] = p
         return p
@@ -1380,21 +1361,20 @@ final class LoomMetalGlassPipelines {
             renderer = r
             rendererSpace = space
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let root = make()
         root.isGeometryFlipped = false
         let canvas = LoomElementCapture.canvas(root, layout: LoomCaptureCanvas(width: width, height: height, scale: scale), origin: origin)
         r.layer = canvas
         r.bounds = canvas.bounds
-        CATransaction.commit()
-        CATransaction.flush()
+        LoomLayerTransaction.commit()
+        LoomLayerTransaction.flush()
         r.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
         r.addUpdate(r.bounds)
         r.render()
         r.endFrame()
         r.layer = nil
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         return texture
     }
 
@@ -1900,10 +1880,9 @@ extension Renderer {
         if m.glowsOnly, st != nil, st == m.pressState { return }
         if !m.glowsOnly {
             let base = m.restTransform ?? l.transform
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             l.transform = st.map { CATransform3D($0.transform(size: l.bounds.size, anchor: l.anchorPoint, rest: LoomTransform3D(base))) } ?? base
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         m.pressState = st
         m.group?.dirty = true

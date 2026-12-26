@@ -1221,8 +1221,7 @@ final class HostTextTests: HostTextTestCase {
     }
 
     func testHostCanProtectTextFromSelectionWhileKeepingDefaultExplicitSelection() throws {
-        let document = try LoomCompiler.compile(#"Text("Mock protected preview").selectable(false).id("body")"#)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 220, height: 60), trust: .app)
+        let view = try loomView(#"Text("Mock protected preview").selectable(false).id("body")"#, width: 220, height: 60, trust: .app)
         let element = try XCTUnwrap(view.element(id: "body"))
         let range = NSRange(location: 0, length: 4)
         view.setTextSelection(element, range)

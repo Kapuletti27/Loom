@@ -11,8 +11,7 @@ final class LayoutDirectionTests: LoomUITestCase {
     }
 
     private func view(_ source: String, width: CGFloat = 100, height: CGFloat = 60, rtl: Bool) throws -> LoomView {
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height, encoded: true)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         keepWindow(view, deferred: true)
         view.updateNow()
@@ -323,8 +322,7 @@ final class LayoutDirectionTests: LoomUITestCase {
             }
         }.frame(width: 400, height: 80).id("strip")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 80))
+        let view = try loomView(source, width: 400, height: 80, encoded: true)
         view.userInterfaceLayoutDirection = .rightToLeft
         keepWindow(view, deferred: true)
         view.runtime.set("items", .list((0..<10_000).map { .record(["id": .int($0)]) }))

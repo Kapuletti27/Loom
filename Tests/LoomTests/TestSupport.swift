@@ -111,10 +111,12 @@ func frames(_ e: Element, _ out: inout [CGRect]) {
     }
 }
 
-func runtime(_ source: String) throws -> LoomRuntime {
-    let doc = try Document(data: LoomCompiler.compile(source).encoded())
-    return LoomRuntime(document: doc, trust: .app)
+func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, encoded: Bool = false) throws -> LoomRuntime {
+    let document = try LoomCompiler.compile(source, libraries: libraries)
+    return LoomRuntime(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust, maximumElements: maximumElements)
 }
+
+func runtime(_ source: String) throws -> LoomRuntime { try loomRuntime(source, trust: .app, encoded: true) }
 
 func scans(_ kernel: Kernel) -> Int {
     kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count

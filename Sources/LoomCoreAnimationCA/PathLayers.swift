@@ -54,10 +54,9 @@ public struct LoomPathOutline: Equatable {
     }
 }
 
-public final class LoomPathMask: CAShapeLayer {
+public final class LoomPathMask: LoomActionlessShape {
     public var data = ""
     public var outline: LoomPathOutline?
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
 extension LoomCornerRadii {

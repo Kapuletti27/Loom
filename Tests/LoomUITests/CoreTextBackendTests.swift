@@ -782,14 +782,12 @@ final class PreparedTextSharingTests: XCTestCase {
     }
 
     func testPrepareDeferredLearnsWrappedWidthsExceptDuringLiveResize() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         VStack(alignment: .leading) {
             Text("A sufficiently long sentence that definitely wraps when constrained to a narrow column").id("long")
             Text("Hi").id("short")
         }.frame(width: 120)
-        """).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 120, height: 200))
-        view.updateNow()
+        """, width: 120, height: 200, encoded: true)
         let long = try XCTUnwrap(view.element(id: "long"))
         let short = try XCTUnwrap(view.element(id: "short"))
         let system = TextSystem(theme: .light)

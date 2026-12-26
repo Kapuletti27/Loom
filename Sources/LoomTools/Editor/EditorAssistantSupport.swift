@@ -8,13 +8,6 @@ public struct LoomEditorDiagnostic: Equatable {
     public let column: Int
     public let message: String
     public let isError: Bool
-
-    public init(line: Int, column: Int, message: String, isError: Bool) {
-        self.line = line
-        self.column = column
-        self.message = message
-        self.isError = isError
-    }
 }
 
 extension LoomEditorView {

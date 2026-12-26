@@ -25,7 +25,7 @@ final class TabGroupTests: LoomUITestCase {
     }
 
     func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         \(meta ? "meta tabGroup = \"tabs\"" : "")
         meta tabGroupState = "group"
         state locked = \(locked)
@@ -51,8 +51,7 @@ final class TabGroupTests: LoomUITestCase {
             }.id("tabs").frame(width: 400, height: 48).margin(leading: 0, top: 100)
                 .accessibility("Tabs", role: "tabGroup").disabled(locked).busy(waiting)
         }
-        """).encoded())
-        return shown(LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200)))
+        """, width: 400, height: 200, encoded: true))
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, at time: TimeInterval) -> NSEvent {

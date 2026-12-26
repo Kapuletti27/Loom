@@ -348,7 +348,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLetsInsideRowsFollowReorderedItems() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [["id": 1, "n": 10], ["id": 2, "n": 20]]
         VStack {
             for it in items key it.id {
@@ -357,7 +357,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["1:20", "2:40"])
         rt.set("items", .list([.record(["id": 2, "n": 21]), .record(["id": 1, "n": 10]), .record(["id": 3, "n": 5])]))
         _ = rt.flush()
@@ -365,7 +364,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testNestedRowsSeeTheirOuterItemChange() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [["id": 1, "x": "a"]]
         VStack {
             for it in items key it.id {
@@ -373,7 +372,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["a0", "a1"])
         rt.set("items", .list([.record(["id": 1, "x": "z"])]))
         _ = rt.flush()
@@ -381,7 +379,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLetInsideConditionalBranch() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state on = false
         state v = 4
         VStack {
@@ -393,7 +391,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["off"])
         rt.set("on", .bool(true))
         _ = rt.flush()
