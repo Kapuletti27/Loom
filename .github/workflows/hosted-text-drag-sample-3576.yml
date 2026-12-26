@@ -1,11 +1,14 @@
-name: Inspect live share form bindings in full Telegram sample (#3576)
+name: Compare selection transfer and idle CPU in full Telegram (#3576)
 on:
   push:
     branches: [experiment/hosted-text-drag-sample-3576]
 permissions:
   contents: read
 env:
-  SOURCE: 0fcedc252eceaaa20c7586ba0ec3d172f3d1b42c
+  SOURCE: 948dd906b794484368c747362efb4a7b0bd89b01
+  GITLINK: 83b4eb2e4452aebb6d22d0c10c5a703e28bef7ca
+  BASE: 42d749f28b558207edcc4614c83af290be764733
+  CANDIDATE: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
   CARGO_NET_RETRY: '4'
@@ -15,10 +18,10 @@ env:
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
   GIT_CONFIG_VALUE_0: 'git@github.com:'
 jobs:
-  discover:
+  compare:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 325
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,7 +33,7 @@ jobs:
           path: client
           ref: ${{ env.SOURCE }}
           persist-credentials: false
-      - name: Pin the stock source and verify the runner
+      - name: Pin the client source and verify the runner
         working-directory: client
         env:
           MACHINE: ${{ runner.environment }}
@@ -70,14 +73,14 @@ jobs:
           sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
             libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
             libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
-            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+            xvfb xauth procps x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
       - name: Stage public engine and all required Linux dependencies
         working-directory: client
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox third-party/twidget submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
           pin=$(git ls-tree HEAD packages/Loom | awk '{print $3}')
-          test -n "$pin"
+          test "$pin" = "$GITLINK"
           test "$(git -C packages/Loom rev-parse HEAD)" = "$pin"
           test -f submodules/tinyasr/Cargo.toml
           test -f submodules/libprisma/libprisma/grammars.dat
@@ -88,37 +91,25 @@ jobs:
           git submodule status
           python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
           df -h .
-      - name: Identify the exact built-in share form and text responder in a disposable checkout
+      - name: Check the two exact revisions and the scope of the fix
         run: |
           set -euo pipefail
-          python3 -B experiments/hosted-text-drag-sample/prepare_share_probe.py prepare client
-      - name: Build the complete app with read-only form observations
-        working-directory: client
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/build-share-3576.log"
-          if ! python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 > "$log" 2>&1; then
-            grep -Ei 'error:|fatal|no space left|missing:|not installed|not found' "$log" | head -30 || true
-            tail -40 "$log"
-            df -h .
-            exit 1
-          fi
-          tail -4 "$log"
-          app=$(tail -1 "$log")
-          test "$(basename "$app")" = Telegram
-          test -x "$app"
-          echo "SAMPLE_APP=$app" >> "$GITHUB_ENV"
-          git diff --exit-code -- packages/TelegramHost/build.py
-      - name: Observe share.modal in an isolated offline Telegram sample
+          cd client/packages/Loom
+          git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/Loom.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^1^2")" = "$BASE"
+          git diff --check "$BASE" "$CANDIDATE"
+          git diff --stat "$BASE" "$CANDIDATE"
+          diff -u <(printf '%s\n' Devkit/desktop/Tests/LoomDesktopTests/HostedPrimarySelectionTests.swift Devkit/desktop/Tests/LoomDesktopTests/NativeControlStageTests.swift Sources/LoomUI/Portable/PortableLoomView.swift Sources/LoomUI/Portable/PortableTextEditor.swift Sources/LoomUI/Renderer/DesktopStage.swift Sources/LoomUI/Renderer/FileDrops.swift Sources/LoomUI/Renderer/Screen.swift Sources/LoomUI/Renderer/TextDrag.swift) <(git diff --name-only "$BASE" "$CANDIDATE")
+      - name: Reproduce with the original engine and measure the unmodified process
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GDK_BACKEND: x11
           XDG_SESSION_TYPE: x11
-        run: |
-          set -euo pipefail
-          export PROBE="$PWD/experiments/hosted-text-drag-sample/prepare_share_probe.py"
-          xvfb-run -a -s '-screen 0 1600x1000x24' bash -euc 'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; python3 -u -B "$PROBE" run client "$SAMPLE_APP"'
-          python3 -B "$PROBE" restore client
-          git -C client diff --exit-code -- packages/TelegramHost/Sources/TelegramStart/StartPages.swift
-          git -C client/packages/Loom diff --exit-code -- Sources/LoomUI/Portable/PortableNativeControls.swift
-          echo "Observation only. No mouse events, no send action and no performance claim."
+        run: bash experiments/hosted-text-drag-sample/compare-share.sh baseline
+      - name: Verify the same gesture with the fix on the same runner
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: bash experiments/hosted-text-drag-sample/compare-share.sh candidate
