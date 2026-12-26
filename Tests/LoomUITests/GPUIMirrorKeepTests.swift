@@ -4,14 +4,6 @@ import XCTest
 @testable import LoomUI
 
 final class GPUIMirrorKeepTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-    }
-
     private let size = CGSize(width: 200, height: 160)
     private var sequence = 0
     private var shown: [[UInt8]] = []
@@ -70,7 +62,7 @@ final class GPUIMirrorKeepTests: XCTestCase {
 
     func testKeptRecordsRebuildEveryFrame() {
         for seed in 1 ... 12 {
-            var generator = Seeded(state: UInt64(seed) &* 104_729)
+            var generator = SeededRandom(state: UInt64(seed) &* 104_729)
             func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator).rounded() }
             func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
             func frame() -> CGRect { CGRect(x: number(-20 ... 160), y: number(-20 ... 120), width: number(4 ... 90), height: number(4 ... 70)) }

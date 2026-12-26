@@ -13,7 +13,7 @@ private final class SlideMedia: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class SlideTransitionTests: XCTestCase {
+final class SlideTransitionTests: LoomUITestCase {
     static let behaviors = [
         "1. slideRight enters a hosted view from its own width on the right, additively, with no fade",
         "2. The /duration/spring suffix plays the TGUIKit spring (mass 3, stiffness 1000, damping 500, 0.5 s stretched to the duration)",
@@ -25,13 +25,6 @@ final class SlideTransitionTests: XCTestCase {
     ]
 
     private var made: [String: SlideMedia] = [:]
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
 
     private func view(_ transition: String, drawn: Bool = false) throws -> LoomView {
         let body = drawn
@@ -50,22 +43,9 @@ final class SlideTransitionTests: XCTestCase {
             self.made[e.style.image] = m
             return m
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
-    }
-
-    private func open(_ view: LoomView) {
-        view.runtime.set("open", .bool(true))
-        view.updateNow()
-    }
-
-    private func close(_ view: LoomView) {
-        view.runtime.set("open", .bool(false))
-        view.updateNow()
     }
 
     private func point(_ value: Any?) throws -> CGPoint {
@@ -181,10 +161,7 @@ final class SlideTransitionTests: XCTestCase {
             self.made[e.style.image] = m
             return m
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         open(view)
         let page = try XCTUnwrap(made["page"])

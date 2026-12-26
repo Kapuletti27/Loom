@@ -26,13 +26,6 @@ final class SegmentsWheelTests: XCTestCase {
         return (view, page, layer, CGPoint(x: frame.midX, y: frame.midY))
     }
 
-    private func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return NSEvent(cgEvent: cg)!
-    }
-
     func testAGestureWaitsForFourPointsThenKeepsTheAxisItChose() throws {
         let (view, page, layer, p) = try make()
         view.scrollWheel(with: wheel(dx: -2, phase: 1), at: p)

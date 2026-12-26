@@ -1117,8 +1117,7 @@ final class GPUIMirrorTests: XCTestCase {
 
     func testGlassPaintsOneRoundedFillAndContainersPaintNothing() throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("needs Liquid Glass") }
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let host = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         host.wantsLayer = true
         window.contentView = host
@@ -1169,8 +1168,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testTextViewsAreNative() {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let host = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         host.wantsLayer = true
         window.contentView = host
@@ -1692,7 +1690,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testSkippedGroupsMatchAFullWalk() throws {
-        var generator = Seeded(state: 11)
+        var generator = SeededRandom(state: 11)
         func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
         func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
         let wide = try image(160, 20), tall = try image(20, 300)
@@ -1797,7 +1795,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testRandomTreesMatchCoreAnimationGeometry() throws {
-        var generator = Seeded(state: 7)
+        var generator = SeededRandom(state: 7)
         func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
         for _ in 0 ..< 200 {
             root.sublayers = nil
@@ -1971,14 +1969,6 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(loom.compactMap { if case let .quad(q) = $0 { return q } else { return nil } },
                        plain.compactMap { if case let .quad(q) = $0 { return q } else { return nil } })
         LoomCaches.purge()
-    }
-
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
     }
 }
 #endif

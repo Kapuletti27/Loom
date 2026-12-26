@@ -28,9 +28,7 @@ final class StickyHeaderTests: XCTestCase {
     func make(_ items: Value, source: String = StickyHeaderTests.source) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", items)
         view.updateNow()
         return (view, window)

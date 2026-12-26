@@ -3,17 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class CodegenDispatchTests: XCTestCase {
-    private func compileErrorMessage(_ source: String) -> String? {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return nil
-        } catch let error as CompileError {
-            return error.message
-        } catch {
-            return String(describing: error)
-        }
-    }
-
     private func firstChild(_ source: String, of kind: NodeKind? = nil) throws -> Node {
         let doc = try LoomCompiler.compile(source)
         if let kind = kind {

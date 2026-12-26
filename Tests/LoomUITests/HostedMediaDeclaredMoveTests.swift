@@ -35,15 +35,7 @@ private final class FramedMedia: LoomHostFramedControl {
 }
 
 @MainActor
-final class HostedMediaDeclaredMoveTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class HostedMediaDeclaredMoveTests: LoomUITestCase {
     private static let chips = """
     state video = 180.0
     state widths = ["heart": 64, "fire": 64]
@@ -96,8 +88,7 @@ final class HostedMediaDeclaredMoveTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 360, height: 520), media: { _, _ in media() }, rendersInitially: false)
         view.hostedViewsFollowScroll = true
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)

@@ -46,12 +46,6 @@ final class TextDragTests: XCTestCase {
         return (screen, field)
     }
 
-    private func element(_ screen: Screen, _ id: String) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
-
     private func text(_ screen: Screen, _ id: String) throws -> String {
         screen.frame(size, scale: 1, time: 0)
         return screen.painter.texts.text(try element(screen, id))

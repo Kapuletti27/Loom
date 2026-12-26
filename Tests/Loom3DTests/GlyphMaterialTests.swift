@@ -8,12 +8,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class GlyphMaterialTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class GlyphMaterialTests: Loom3DTestCase {
     func testCompilerChecksGlyphMaterialsAndGrass() throws {
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: \"stone\", scale: 2, fill: 0.1, grain: 0.4)) }.frame(height: 100)"))
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: .foliage)) }.frame(height: 100)"))

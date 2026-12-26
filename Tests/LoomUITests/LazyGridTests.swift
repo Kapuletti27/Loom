@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyGridTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LazyGridTests: LoomUITestCase {
     private func items(_ keys: [Int]) -> Value {
         .list(keys.map { .record(["id": .int($0)]) })
     }
@@ -21,10 +13,7 @@ final class LazyGridTests: XCTestCase {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
         if windowed {
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, deferred: true)
         }
         view.runtime.set("items", items(keys))
         view.updateNow()

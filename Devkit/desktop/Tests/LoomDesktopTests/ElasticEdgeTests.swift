@@ -36,13 +36,6 @@ final class ElasticEdgeTests: XCTestCase {
         frame(screen, after: 0.01)
     }
 
-    private func find(_ screen: Screen, _ id: String) -> Element? {
-        if screen.runtime.root.style.id == id { return screen.runtime.root }
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return found
-    }
-
     private func list(_ screen: Screen) throws -> Element { try XCTUnwrap(find(screen, "list")) }
 
     private func offset(_ screen: Screen) throws -> CGFloat { try list(screen).scrollOffset.y }

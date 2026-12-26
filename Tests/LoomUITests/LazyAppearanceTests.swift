@@ -4,14 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyAppearanceTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class LazyAppearanceTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         state items = range(0, 300)
@@ -30,10 +23,7 @@ final class LazyAppearanceTests: XCTestCase {
         }.frame(width: 300, height: 300)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
     }
@@ -106,10 +96,7 @@ final class LazyAppearanceTests: XCTestCase {
         }.frame(width: 300, height: 300)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         XCTAssertEqual(ints(view, "appeared"), [0, 1, 2])
         view.runtime.set("items", .list([0, 0, 1].map { .int($0) }))
@@ -134,10 +121,7 @@ final class LazyAppearanceTests: XCTestCase {
         }.frame(width: 300, height: 300)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
         XCTAssertEqual(log(), [])
@@ -184,9 +168,7 @@ final class ViewAppearanceTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }

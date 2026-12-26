@@ -352,6 +352,22 @@ public final class Node3D {
         return true
     }
 
+    @discardableResult
+    fileprivate func placeShape() -> Bool {
+        guard shown, let (low, high) = mesh.map({ ($0.lo, $0.hi) }) ?? (kind == .model ? modelBounds : nil) else { return false }
+        var placed = world
+        if size != F3(1, 1, 1) {
+            placed.columns.0 *= size.x
+            placed.columns.1 *= size.y
+            placed.columns.2 *= size.z
+        }
+        instance = placed
+        (lo, hi) = M3D.transformBounds(placed, low, high)
+        hasBounds = true
+        if mesh == nil, needsJointWorld { ensurePoseEvaluated() }
+        return true
+    }
+
     fileprivate func rememberRest(in nodes: [Node3D], structure: UInt64) {
         guard !moving, tweenStart < 0, !driven, swaySpec == nil,
               attachJoint.isEmpty, attachTargetId.isEmpty,
@@ -1396,27 +1412,7 @@ public final class Scene3DModel {
                     n.setUpdatedLocalMatrix(local)
                     n.setUpdatedWorld(local)
                     n.hasBounds = false
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = local
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = local
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                        if n.needsJointWorld { n.ensurePoseEvaluated() }
-                    }
+                    n.placeShape()
                     continue
                 }
                 var p = n.shownPos
@@ -1452,29 +1448,10 @@ public final class Scene3DModel {
                     n.setUpdatedWorld(local)
                 }
                 n.hasBounds = false
-                if let m = n.mesh, n.shown {
-                    let s = n.size
-                    var inst = n.world
-                    inst.columns.0 *= s.x
-                    inst.columns.1 *= s.y
-                    inst.columns.2 *= s.z
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                    n.hasBounds = true
-                } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                    var inst = n.world
-                    if n.size != F3(1, 1, 1) {
-                        inst.columns.0 *= n.size.x
-                        inst.columns.1 *= n.size.y
-                        inst.columns.2 *= n.size.z
-                    }
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                    n.hasBounds = true
-                    if n.needsJointWorld { n.ensurePoseEvaluated() }
-                } else if n.kind == .terrain, !hasCrossAttachments {
+                let placed = n.placeShape()
+                if n.kind == .terrain, !placed, !hasCrossAttachments {
                     n.terrain?.updateBounds(of: n)
-                } else if n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
+                } else if n.kind == .grass, !placed, let grass = n.grass, n.shown, !grass.cards.isEmpty {
                     n.instance = n.world
                     (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
                     n.hasBounds = true
@@ -1499,26 +1476,7 @@ public final class Scene3DModel {
                     } else {
                         continue
                     }
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = n.world
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = n.world
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                    }
+                    n.placeShape()
                 }
             }
             var i = count - 1

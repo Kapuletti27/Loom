@@ -202,9 +202,7 @@ final class ElementCaptureTests: XCTestCase {
         var document = try LoomCompiler.compile(source.replacingOccurrences(of: "FILTER", with: "trilinear"), trust: .app)
         try LoomShaderBuild.embedLibrary(&document, file: "cut.loom")
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 120, height: 60), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         let end = Date().addingTimeInterval(5)

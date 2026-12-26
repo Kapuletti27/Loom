@@ -903,12 +903,7 @@ extension LoomTokenizedView: NSTextViewDelegate {
             return TitleRaster(image: nil, size: size, fittingWidth: nil)
         }
         ctx.scaleBy(x: scale, y: scale)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(scale == 1)
-        ctx.setShouldSmoothFonts(scale == 1)
+        ctx.configureGlyphs(smooth: scale == 1)
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: pad.left, y: pad.bottom + size.height - baseline)
         CTLineDraw(line, ctx)

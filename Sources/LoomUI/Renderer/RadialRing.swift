@@ -17,9 +17,7 @@ final class RadialRing {
     private var spin: RadialSpin?
 
     static func of(_ e: Element) -> RadialRing {
-        let ring = e.renderObject as? RadialRing ?? RadialRing()
-        e.renderObject = ring
-        return ring
+        e.drawn(by: RadialRing())
     }
 
     func update(_ e: Element, scale: CGFloat, at time: Double, reducesMotion: Bool) {
@@ -52,9 +50,7 @@ final class InfiniteRing {
     private(set) var motion = InfiniteProgressMotion()
 
     static func of(_ e: Element) -> InfiniteRing {
-        let ring = e.renderObject as? InfiniteRing ?? InfiniteRing()
-        e.renderObject = ring
-        return ring
+        e.drawn(by: InfiniteRing())
     }
 
     func update(_ e: Element, at time: Double) {

@@ -117,9 +117,7 @@ final class Particles {
     private var form = Form.point, mode = "volume"
 
     static func of(_ e: Element) -> Particles {
-        let particles = e.renderObject as? Particles ?? Particles()
-        e.renderObject = particles
-        return particles
+        e.drawn(by: Particles())
     }
 
     private static func image(_ e: Element) -> String {

@@ -10,10 +10,6 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         override var backingScaleFactor: CGFloat { scale }
     }
 
-    private final class FlippedHost: NSView {
-        override var isFlipped: Bool { true }
-    }
-
     private let size = CGSize(width: 143, height: 57)
     private let authoredSize = CGSize(width: 38, height: 32)
     private let slice = "slice 16 21 15 16"
@@ -99,7 +95,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.scale = windowScale
         window.colorSpace = .sRGB
-        let host = FlippedHost(frame: view.frame)
+        let host = FlippedContainer(frame: view.frame)
         host.wantsLayer = true
         window.contentView = host
         if attachToWindow {

@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class TabGroupTests: XCTestCase {
-    var windows: [NSWindow] = []
+final class TabGroupTests: LoomUITestCase {
     private var clock: TimeInterval = 100
 
     override func setUp() {
@@ -18,12 +17,11 @@ final class TabGroupTests: XCTestCase {
     }
 
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomTabGroup.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         LoomTabGroup.lensEnabled = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
         LoomTabGroup.now = { ProcessInfo.processInfo.systemUptime }
         LoomTabGroup.eventTime = { NSApp.currentEvent?.timestamp ?? LoomTabGroup.now() }
+        super.tearDown()
     }
 
     func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
@@ -55,10 +53,7 @@ final class TabGroupTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
     }

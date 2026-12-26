@@ -240,12 +240,7 @@ extension LoomContextText {
         guard calibrated else { return drawText(in: context, dirtyRect: dirtyRect) }
         let smooths = context.smoothsFontsAtItsScale
         context.saveGState()
-        context.setAllowsFontSubpixelPositioning(true)
-        context.setShouldSubpixelPositionFonts(true)
-        context.setAllowsAntialiasing(true)
-        context.setShouldAntialias(true)
-        context.setAllowsFontSmoothing(smooths)
-        context.setShouldSmoothFonts(smooths)
+        context.configureGlyphs(smooth: smooths)
         drawText(in: context, dirtyRect: dirtyRect)
         context.restoreGState()
     }

@@ -7,12 +7,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class GradientSpaceStageTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
+final class GradientSpaceStageTests: DesktopStageTestCase {
     override func tearDown() {
         Desktop.endDocuments()
         LoomView.makeSurface = nil

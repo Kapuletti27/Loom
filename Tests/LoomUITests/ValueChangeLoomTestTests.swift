@@ -60,9 +60,7 @@ test "restarts the alternation when the set changes" {
             Text("over").frame(width: 100, height: 100).onChange(of: a) { a = 0 }
         }
         """), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: 50, y: 50), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

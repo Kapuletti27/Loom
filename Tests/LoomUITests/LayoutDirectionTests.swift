@@ -4,13 +4,9 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class LayoutDirectionTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class LayoutDirectionTests: LoomUITestCase {
     override func tearDown() {
         LoomView.setInterfaceRightToLeft(false)
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -18,10 +14,7 @@ final class LayoutDirectionTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: width, height: height))
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }
@@ -333,10 +326,7 @@ final class LayoutDirectionTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 80))
         view.userInterfaceLayoutDirection = .rightToLeft
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.runtime.set("items", .list((0..<10_000).map { .record(["id": .int($0)]) }))
         view.updateNow()
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)

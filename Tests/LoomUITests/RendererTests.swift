@@ -30,10 +30,6 @@ final class RendererTests: XCTestCase {
         return view
     }
 
-    func pumpIdle(_ view: LoomView) {
-        for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
-    }
-
     func assertVisibleRowsComplete(_ view: LoomView, file: StaticString = #filePath, line: UInt = #line) {
         guard let scroll = view.firstScroll() else { return XCTFail("no scroll") }
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
@@ -208,12 +204,7 @@ final class FocusTests: XCTestCase {
     }
 }
 
-final class ResolverTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class ResolverTests: LoomUITestCase {
     let bundled = """
     state on = false
     VStack { Text("bundled"); Toggle(value: on) }
@@ -856,8 +847,7 @@ final class ExtremeNumberTests: XCTestCase {
     ]
 
     func testNoNumberInAnyPropertyStopsTheRenderer() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let handled: Set<PropKey> = [.onTap, .onChange, .binding, .condition, .items, .key, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onAccessibilityAction, .onReveal, .onSwipe, .onHover, .onRemove, .onScrub, .onDrop, .onDropHover, .onPage]
         let numbers: [Double] = [.nan, .infinity, -1e300, 1e300]
         for key in PropKey.allCases where !handled.contains(key) {
@@ -888,8 +878,7 @@ final class ExtremeNumberTests: XCTestCase {
         let pattern = try XCTUnwrap(context.makeImage())
         var theme = LoomTheme.light
         theme.images = { $0 == "pattern" ? pattern : nil }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         for source in [
             #"Rect().frame(width: 80, height: 12).gradient(type: "shimmer", colors: ["black", "white"], band: 40, at: ["nan", 0])"#,
             #"ZStack { Slider(0.5, lineWidth: 4).linear(["ranges": [["-inf", "inf"]]]).padding(40).frame(width: 80, height: 20) }"#,

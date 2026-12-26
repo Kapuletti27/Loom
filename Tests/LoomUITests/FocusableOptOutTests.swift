@@ -4,14 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class FocusableOptOutTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class FocusableOptOutTests: LoomUITestCase {
     private func makeView(_ body: String) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         state taps = 0
@@ -21,16 +14,9 @@ final class FocusableOptOutTests: XCTestCase {
         \(body)
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
     private func press(_ view: LoomView, _ keyCode: UInt16, _ characters: String) {

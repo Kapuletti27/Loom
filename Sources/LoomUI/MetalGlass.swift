@@ -1172,6 +1172,20 @@ final class LoomMetalGlassPipelines {
         return serial
     }
 
+    private func finish(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ completion: ((Bool, Double) -> Void)?) -> MTLTexture? {
+        guard let completion else {
+            finish(cb)
+            return cb.error == nil ? out : nil
+        }
+        cb.addCompletedHandler { done in
+            let ok = done.error == nil
+            let seconds = done.loomGPUSeconds
+            DispatchQueue.main.async { completion(ok, seconds) }
+        }
+        submit(cb)
+        return out
+    }
+
     func finish(_ cb: MTLCommandBuffer) {
         let serial = submit(cb)
         cb.waitUntilCompleted()
@@ -1319,11 +1333,7 @@ final class LoomMetalGlassPipelines {
             guard let made else { return nil }
             fields.append(made)
         }
-        let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = a
-        rp.colorAttachments[0].loadAction = .clear
-        rp.colorAttachments[0].clearColor = MTLClearColor(red: clamp, green: 0, blue: 0, alpha: 0)
-        rp.colorAttachments[0].storeAction = .store
+        let rp = MTLRenderPassDescriptor(clearing: a, to: MTLClearColor(red: clamp, green: 0, blue: 0, alpha: 0))
         guard let clear = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         clear.endEncoding()
         let sides = [a, b]
@@ -1357,11 +1367,7 @@ final class LoomMetalGlassPipelines {
     func capture(origin: CGPoint, width: Int, height: Int, scale: CGFloat, background: CGColor, space: CGColorSpace, owner: AnyObject? = nil, make: () -> CALayer) -> MTLTexture? {
         guard let texture = cached("backdrop.\(owner.map { ObjectIdentifier($0).hashValue } ?? 0)", width, height, .bgra8Unorm), let clear = queue.makeCommandBuffer() else { return nil }
         let color = LoomCaptureClear(background.converted(to: space, intent: .defaultIntent, options: nil)?.components)
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(color.red, color.green, color.blue, color.alpha)
+        let pass = MTLRenderPassDescriptor(clearing: texture, to: MTLClearColorMake(color.red, color.green, color.blue, color.alpha))
         guard let encoder = clear.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.endEncoding()
         clear.commit()
@@ -1428,17 +1434,7 @@ final class LoomMetalGlassPipelines {
             batch.completions.append(completion)
             return out
         }
-        if let completion {
-            cb.addCompletedHandler { done in
-                let ok = done.error == nil
-                let seconds = done.loomGPUSeconds
-                DispatchQueue.main.async { completion(ok, seconds) }
-            }
-            submit(cb)
-            return out
-        }
-        finish(cb)
-        return cb.error == nil ? out : nil
+        return finish(cb, out, completion)
     }
 
     func crop(_ cb: MTLCommandBuffer, from src: MTLTexture, at o: [Int], width: Int, height: Int, owner: AnyObject) -> MTLTexture? {
@@ -2156,17 +2152,7 @@ extension LoomMetalGlassPipelines {
         guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite", w, h, .bgra8Unorm),
               copy(cb, from: backdrop, to: out), content(cb, out) else { return nil }
         if let overlay, !diff(cb, composite: out, backdrop: backdrop, into: overlay, keep: keep) { return nil }
-        if let completion {
-            cb.addCompletedHandler { done in
-                let ok = done.error == nil
-                let seconds = done.loomGPUSeconds
-                DispatchQueue.main.async { completion(ok, seconds) }
-            }
-            submit(cb)
-            return out
-        }
-        finish(cb)
-        return cb.error == nil ? out : nil
+        return finish(cb, out, completion)
     }
 }
 

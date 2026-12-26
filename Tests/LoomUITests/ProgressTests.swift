@@ -300,9 +300,7 @@ final class ProgressTests: XCTestCase {
         let v = try view("""
         ZStack { RadialProgress("fetching", progress: 0.3).frame(width: 40, height: 40).id("r") }
         """)
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v)
         v.updateNow()
         let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
         let applied = try XCTUnwrap(l.arc.animation(forKey: "rotation") as? CABasicAnimation)
@@ -374,9 +372,7 @@ final class ProgressTests: XCTestCase {
         let progress = try XCTUnwrap(bar.container.sublayers?.last)
         XCTAssertNotNil(progress.animation(forKey: LoomLinearBar.widthKey))
         progress.removeAllAnimations()
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v)
         let a = try XCTUnwrap(progress.animation(forKey: LoomLinearBar.widthKey) as? CABasicAnimation)
         XCTAssertEqual(a.timeOffset, 100)
         XCTAssertGreaterThan(a.beginTime, 0)
@@ -459,9 +455,7 @@ final class ProgressTests: XCTestCase {
             state s = "fetching"
             ZStack { RadialProgress(s, progress: 0.4).frame(width: 40, height: 40).id("r"); InfiniteProgress().frame(width: 20, height: 20) }
             """)
-            let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = v
+            let window = makeWindow(v)
             weakLayer = v.element(id: "r")?.renderObject as? RadialProgressLayer
             v.runtime.set("s", .string("remote"))
             v.updateNow()

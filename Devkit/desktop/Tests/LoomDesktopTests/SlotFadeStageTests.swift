@@ -8,15 +8,10 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class SlotFadeStageTests: XCTestCase {
+final class SlotFadeStageTests: DesktopStageTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private let size = CGSize(width: 200, height: 200)
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
 
     override func tearDown() {
         Desktop.endDocuments()

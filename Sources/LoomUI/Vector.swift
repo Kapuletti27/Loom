@@ -389,17 +389,7 @@ struct VectorLayerBuilder {
             let t = c.transform(n.transform).concatenating(m)
             if n.group {
                 var target = parent
-                if n.opacity < 1 || n.clip >= 0 {
-                    let g = plain()
-                    g.opacity = n.opacity
-                    if n.clip >= 0 {
-                        LoomVectorLayerTools.setMask(clipMask(n.clip, t), on: g)
-                        count += 1
-                    }
-                    LoomVectorLayerTools.addSublayer(g, to: parent)
-                    count += 1
-                    target = g
-                }
+                if n.opacity < 1 || n.clip >= 0 { target = group(n, t, in: parent) }
                 walk(i + 1, Int(n.end), parent: target, m: t)
                 i = Int(n.end)
                 continue
@@ -409,21 +399,25 @@ struct VectorLayerBuilder {
         }
     }
 
+    private mutating func group(_ n: VectorNode, _ t: CGAffineTransform, in parent: LoomHostLayer) -> LoomHostLayer {
+        let g = plain()
+        g.opacity = n.opacity
+        if n.clip >= 0 {
+            LoomVectorLayerTools.setMask(clipMask(n.clip, t), on: g)
+            count += 1
+        }
+        LoomVectorLayerTools.addSublayer(g, to: parent)
+        count += 1
+        return g
+    }
+
     mutating func shape(_ n: VectorNode, _ userPath: CGPath, _ t: CGAffineTransform, _ parent: LoomHostLayer) {
         var tt = t
         guard let path = userPath.copy(using: &tt) else { return }
         var target = parent
         var alpha = CGFloat(n.opacity)
         if n.clip >= 0 || (n.opacity < 1 && !n.fill.isNone && !n.stroke.isNone) {
-            let g = plain()
-            g.opacity = n.opacity
-            if n.clip >= 0 {
-                LoomVectorLayerTools.setMask(clipMask(n.clip, t), on: g)
-                count += 1
-            }
-            LoomVectorLayerTools.addSublayer(g, to: parent)
-            count += 1
-            target = g
+            target = group(n, t, in: parent)
             alpha = 1
         }
         let box = userPath.boundingBoxOfPath

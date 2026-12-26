@@ -27,7 +27,7 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
             """, trust: .app)
         let runtime = LoomRuntime(document: document, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 72)
         engine.layout(runtime.root, in: size)
         XCTAssertTrue(list.offsetsValid)
@@ -43,10 +43,5 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
         XCTAssertEqual(list.rowHeights, expectedHeights)
         XCTAssertEqual(list.rowOffsets, [0, expectedHeights[0], expectedHeights[0] + expectedHeights[1]])
         XCTAssertTrue(try XCTUnwrap(list.lazyRows).allSatisfy { $0 == nil })
-    }
-
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
     }
 }

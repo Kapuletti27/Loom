@@ -30,8 +30,7 @@ final class TextInputResponderTests: XCTestCase {
         VStack { TextField("Name", text: $name).disabled(locked).id("name") }
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view
@@ -68,8 +67,7 @@ final class TextInputResponderTests: XCTestCase {
         }.id("scroll")
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let container = NSView(frame: frame)
         window.contentView = container
@@ -122,8 +120,7 @@ final class TextInputResponderTests: XCTestCase {
         }
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view

@@ -10,9 +10,7 @@ private final class ClipRow: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class MediaContainerClipTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class MediaContainerClipTests: LoomUITestCase {
     func testPassiveSlotReceivesMediaUpdates() throws {
         let slot = LoomViewSlot(ClipRow().view)
         slot.hitPolicy = .none
@@ -46,12 +44,6 @@ final class MediaContainerClipTests: XCTestCase {
         XCTAssertNil(slot.view.layer?.mask)
     }
 
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func makeView() throws -> LoomView {
         let doc = try LoomCompiler.compile(#"""
         HStack(spacing: 0, alignment: .top) {
@@ -69,10 +61,7 @@ final class MediaContainerClipTests: XCTestCase {
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 800, height: 400))
         view.mediaFollowsScroll = true
         view.media = { _, _ in ClipRow() }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 800, height: 400), deferred: true)
         view.updateNow()
         CATransaction.flush()
         return view
@@ -108,9 +97,7 @@ final class MediaContainerClipTests: XCTestCase {
         """#)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: CGRect(x: 110, y: 66, width: 300, height: 260))
         view.media = { _, _ in ClipRow() }
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
+        let window = keepWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
         window.contentView?.wantsLayer = true
         window.contentView?.addSubview(view)
         view.updateNow()
@@ -137,10 +124,7 @@ final class MediaContainerClipTests: XCTestCase {
             view.mediaFollowsScroll = true
             let slot = LoomViewSlot(ClipRow().view)
             view.media = { _, _ in slot }
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, frame: frame, deferred: true)
             view.updateNow()
             XCTAssertEqual(slot.view.frame, frame)
             let mask = try XCTUnwrap(slot.view.layer?.mask as? CAShapeLayer)

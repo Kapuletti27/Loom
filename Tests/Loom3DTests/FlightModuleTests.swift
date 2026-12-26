@@ -8,16 +8,7 @@ import LoomCore
 import LoomTools
 import LoomGalleryDemos
 
-final class FlightModuleTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class FlightModuleTests: Headless3DTestCase {
     static func doc(preset: String, y: Double, speed: Double, input: String, pilot: String = "nil", windSpeed: Double = 0) -> String {
         """
         import g3d

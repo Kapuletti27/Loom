@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public enum LoomListOps {
     public static var enabled: Bool = ProcessInfo.processInfo.environment["TG_LOOM_LIST_OPS"] != "0"
@@ -460,9 +461,9 @@ private struct MovePlanner {
     mutating func place(oldIndex: Int?, newIndex: Int, alreadyPlaced: Int, removed: [Int]) -> (from: Int?, to: Int) {
         var from: Int?
         if let oldIndex {
-            let mover = oldIndices.indices.partitionPoint { oldIndices[$0] < oldIndex }
+            let mover = oldIndices.indices.prefixEnd { oldIndices[$0] < oldIndex }
             if mover < oldIndices.count, oldIndices[mover] == oldIndex {
-                let excluded = removed.indices.partitionPoint { removed[$0] < oldIndex }
+                let excluded = removed.indices.prefixEnd { removed[$0] < oldIndex }
                 from = oldIndex - excluded + mover + Self.prefix(shifts, mover + 1)
                 Self.add(-1, to: &pending, at: mover)
                 Self.add(-1, to: &shifts, at: mover + 1)
@@ -470,24 +471,12 @@ private struct MovePlanner {
         }
 
         let keptRank = newIndex - alreadyPlaced - 1
-        let deletedBefore = removed.indices.partitionPoint { index in removed[index] - index <= keptRank }
+        let deletedBefore = removed.indices.prefixEnd { index in removed[index] - index <= keptRank }
         let predecessor = keptRank + deletedBefore
-        let cutoff = oldIndices.indices.partitionPoint { oldIndices[$0] <= predecessor }
+        let cutoff = oldIndices.indices.prefixEnd { oldIndices[$0] <= predecessor }
         let target = newIndex + Self.prefix(pending, cutoff)
         Self.add(1, to: &shifts, at: cutoff)
         return (from, target)
-    }
-}
-
-private extension Range where Bound == Int {
-    func partitionPoint(where belongsBefore: (Int) -> Bool) -> Int {
-        var lower = lowerBound
-        var upper = upperBound
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if belongsBefore(middle) { lower = middle + 1 } else { upper = middle }
-        }
-        return lower
     }
 }
 

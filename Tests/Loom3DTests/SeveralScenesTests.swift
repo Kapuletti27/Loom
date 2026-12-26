@@ -7,12 +7,7 @@ import simd
 import LoomCompiler
 import LoomCore
 
-final class SeveralScenesTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class SeveralScenesTests: Loom3DTestCase {
     static let farmAndTool = """
     state taps = ""
     state seen = ""

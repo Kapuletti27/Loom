@@ -332,6 +332,17 @@ struct ModalMorphFlight<View: ModalSurface> {
     let live: View.Live?
 }
 
+extension LoomDocumentModal.MorphRequest {
+    init(_ flight: ModalMorphFlight<ModalViewSurface>, in host: LoomPlatformView, content: LoomPlatformView, border: (width: CGFloat, color: LoomColor?), style: LoomModalView.Style, modal: CGRect,
+         restore: @escaping (LoomPlatformView) -> Void, completion: @escaping () -> Void) {
+        var opening = true, startingFrame: CGRect?
+        if case let .closing(frame) = flight.direction { (opening, startingFrame) = (false, frame) }
+        self.init(opening: opening, host: host, liveContent: content, restore: restore, image: flight.image, background: style.background, borderWidth: border.width, borderColor: border.color,
+                  cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius, controlCorners: flight.control.corners, control: flight.control.rect, modal: modal,
+                  liveControl: opening ? nil : flight.live.map { ($0.layer, $0.host) }, startingFrame: startingFrame, completion: completion)
+    }
+}
+
 struct ModalPresentation<View: ModalSurface> {
     var traits: ModalTraits
     var appear: LoomModalAppear = .bottomToCenter

@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ThemeRefreshTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ThemeRefreshTests: LoomUITestCase {
     private final class Probe {
         var pending: [LoomCall] = []
         var subscriptions = 0
@@ -59,18 +51,9 @@ final class ThemeRefreshTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source, libraries: libraries(probe), trust: .app).encoded())
         let view = LoomView(document: doc, context: context(theme, libraries(probe)), frame: NSRect(x: 0, y: 0, width: 300, height: 320))
         view.trust = .app
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
-    }
-
-    private func texts(_ view: LoomView) -> [String] {
-        var out: [String] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-        return out
     }
 
     private func drain() {
@@ -210,10 +193,7 @@ final class ThemeRefreshTests: XCTestCase {
         }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
         let view = LoomView(document: doc, context: ctx(.light), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         XCTAssertEqual(made.count, 1)
         view.update(context: ctx(.dark))

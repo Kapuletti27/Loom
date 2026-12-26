@@ -7,16 +7,7 @@ import Loom3DPhysics
 import LoomCompiler
 import LoomCore
 
-final class Physics3DFlowTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class Physics3DFlowTests: Headless3DTestCase {
     func view(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, LoomScenePlugin) {
         let doc = try LoomCompiler.compile(source)
         let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)

@@ -5,13 +5,8 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class LinearScene3DTests: XCTestCase {
+final class LinearScene3DTests: Loom3DTestCase {
     private static let side = 80
-
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
 
     private static func picture(_ draw: (CGContext) -> Void) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

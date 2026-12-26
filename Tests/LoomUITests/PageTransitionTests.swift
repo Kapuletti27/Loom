@@ -185,9 +185,7 @@ final class LoomPageTransitionTests: XCTestCase {
 
     private func assertHeaderSurvivesItsDismissal(place: (NSView, NSRect) -> Void, file: StaticString = #filePath, line: UInt = #line) {
         let stage = LoomNavigationStage(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        let window = NSWindow(contentRect: stage.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = stage
+        let window = makeWindow(stage)
         window.orderFront(nil)
         defer { window.close() }
         let shown = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 40))

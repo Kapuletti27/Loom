@@ -8,7 +8,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class InlineEmojiTests: XCTestCase {
+final class InlineEmojiTests: DesktopStageTextTestCase {
     private final class Media: LoomHostedArtwork {
         let tint: LoomColor
         var playback: [Bool] = []
@@ -49,12 +49,6 @@ final class InlineEmojiTests: XCTestCase {
 
     private let size = CGSize(width: 200, height: 120), source = Source(), registry = LoomHostText(limit: 4, keepsTextForRegistration: true)
     private var window: LoomViewWindow!, stage: DesktopStage!
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
-    }
 
     override func tearDown() {
         Desktop.endDocuments()

@@ -412,7 +412,7 @@ final class BoxModelTests: XCTestCase {
             XCTAssertEqual(row.frame.width, CGFloat(width))
             XCTAssertEqual(find(root, "marker").frame.height, CGFloat(width) / 2)
             XCTAssertEqual(top + find(root, "inner").frame.minY, find(root, "outer").frame.minY)
-            RelayoutFuzzTests.settle(root)
+            settle(root)
         }
     }
 

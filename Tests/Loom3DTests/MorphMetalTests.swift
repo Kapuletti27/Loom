@@ -8,12 +8,7 @@ import simd
 import XCTest
 @testable import Loom3D
 
-final class MorphMetalTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class MorphMetalTests: Loom3DTestCase {
     private func face(skinned: Bool) -> ModelPreviewPayload {
         let side = 24
         var positions: [Float] = [], normals: [Float] = [], indices: [UInt32] = [], moves: [Float] = [], turns: [Float] = []

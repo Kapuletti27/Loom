@@ -21,12 +21,6 @@ final class SecretTextTests: XCTestCase {
         return screen
     }
 
-    private func element(_ screen: Screen, _ id: String) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
-
     private func drawn(_ screen: Screen, _ id: String) throws -> String {
         let e = try element(screen, id)
         return screen.painter.look(e).text(e, screen.type, width: e.frame.width).content.spans.map(\.text).joined().replacingOccurrences(of: "\u{200b}", with: "")

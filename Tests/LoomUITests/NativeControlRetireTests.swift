@@ -49,9 +49,7 @@ final class NativeControlRetireTests: XCTestCase {
         context.nativeControls = [.textField]
         context.makeNativeControl = { element, _ in element.kind == .textField ? ReentrantInput() : nil }
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
         XCTAssertEqual(view.natives.count, 1)
 
@@ -74,9 +72,7 @@ final class NativeControlRetireTests: XCTestCase {
         let context = LoomUIContext(theme: .light, localize: { $0 })
         let view = LoomView(document: first, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
         view.media = { _, _ in ReentrantMedia() }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
         XCTAssertEqual(view.natives.count, 1)
 
@@ -111,9 +107,7 @@ final class NativeControlRetireTests: XCTestCase {
         context.nativeControls = [.textField]
         context.makeNativeControl = { element, _ in element.kind == .textField ? ReentrantInput() : nil }
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
         XCTAssertEqual(view.natives.count, 1)
 

@@ -318,12 +318,6 @@ final class RelayoutFuzzTests: XCTestCase {
         for c in e.children { shot(c, &out, measurer) }
     }
 
-    static func settle(_ e: Element) {
-        e.dirty = []
-        e.touched = false
-        for c in e.children { settle(c) }
-    }
-
     static func fresh(_ document: Document, _ state: [String: Value], _ size: CGSize) -> Shot {
         let runtime = LoomRuntime(document: document, initialState: state)
         LayoutEngine(measurer: Measurer()).layout(runtime.root, in: size)
@@ -411,7 +405,7 @@ final class RelayoutFuzzTests: XCTestCase {
                 let width = CGFloat(gen.next(3200)) / 4
                 let size = CGSize(width: width, height: 800)
                 engine.layout(runtime.root, in: size)
-                Self.settle(runtime.root)
+                settle(runtime.root)
                 var result = Shot()
                 Self.shot(runtime.root, &result, measurer)
                 let expected = Self.fresh(document, [:], size)
@@ -473,7 +467,7 @@ final class RelayoutFuzzTests: XCTestCase {
         let engine = LayoutEngine(measurer: Measurer())
         let proposal = CGSize(width: 400, height: 500)
         engine.layout(runtime.root, in: proposal)
-        Self.settle(runtime.root)
+        settle(runtime.root)
         XCTAssertEqual(runtime.root.widthRange, .narrower)
 
         runtime.set("label", .string("much longer"))
@@ -511,7 +505,7 @@ final class RelayoutFuzzTests: XCTestCase {
         let engine = LayoutEngine(measurer: Measurer())
         let proposal = CGSize(width: 100, height: 500)
         engine.layout(runtime.root, in: proposal)
-        Self.settle(runtime.root)
+        settle(runtime.root)
         let original = runtime.root.measured
         XCTAssertEqual(runtime.root.widthRange, .narrower)
 
@@ -556,7 +550,7 @@ final class RelayoutFuzzTests: XCTestCase {
         let size = CGSize(width: 320, height: 800)
         for width in [size.width, 150, size.width] {
             engine.layout(runtime.root, in: CGSize(width: width, height: size.height))
-            Self.settle(runtime.root)
+            settle(runtime.root)
         }
         var afterResize = Shot()
         Self.shot(runtime.root, &afterResize)

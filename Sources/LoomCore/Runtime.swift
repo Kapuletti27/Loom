@@ -565,11 +565,7 @@ public final class Element {
     public func stickyHeader(top: CGFloat) -> (row: Int, y: CGFloat)? {
         guard let sticky = stickyRows, !sticky.isEmpty, offsetsValid, rowOffsets.count == rowCount, rowHeights.count == rowCount else { return nil }
         let offsets = rowOffsets
-        var a = 0, b = sticky.count
-        while a < b {
-            let m = (a + b) / 2
-            if sticky[m] < offsets.count && offsets[sticky[m]] <= top { a = m + 1 } else { b = m }
-        }
+        var a = sticky.prefixEnd { $0 < offsets.count && offsets[$0] <= top }
         guard a > 0, sticky[a - 1] < offsets.count else { return nil }
         var row = sticky[a - 1], span = headerSpan(at: row)
         if a > 1, offsets[row] + span.lead > top {
@@ -4299,16 +4295,19 @@ public final class LoomRuntime {
         return element.storedStyle.onChange != action && !element.storedStyle.tapPoint
     }
 
+    private func enterTurn() -> Bool {
+        guard !running else { return true }
+        callMemory?.clear()
+        running = true
+        actionSteps = 0
+        if trust < .app { beginRestrictedAction() }
+        return false
+    }
+
     private func runTurn(_ ops: [ActionOp], locals: [Value]) {
         meterEnter()
         defer { meterLeave() }
-        let outer = running
-        if !outer {
-            callMemory?.clear()
-            running = true
-            actionSteps = 0
-            if trust < .app { beginRestrictedAction() }
-        }
+        let outer = enterTurn()
         var locals = locals
         run(ops, locals: &locals)
         if !outer { running = false }
@@ -4771,13 +4770,7 @@ public final class LoomRuntime {
     private func runAsyncTrampoline(startAction: Int32, locals: inout [Value], exclusiveKey: LoomExclusiveKey?, debugEntry: Bool = false) {
         meterEnter()
         defer { meterLeave() }
-        let outer = running
-        if !outer {
-            callMemory?.clear()
-            running = true
-            actionSteps = 0
-            if trust < .app { beginRestrictedAction() }
-        }
+        let outer = enterTurn()
         defer { if !outer { running = false } }
         var current = startAction
         #if DEBUG || LOOM_DIAGNOSTICS
@@ -7115,6 +7108,20 @@ public final class LoomRuntime {
         }
     }
 
+    private func patchRows(of e: Element, _ updates: RowUpdates, itemSlot: Int, changed: SlotSet, others: Bool) {
+        for row in updates.rows where row.parent === e {
+            updateRowWithPatch(row, itemSlot: itemSlot, fields: updates.changedFields(row), changed: changed)
+        }
+        guard others else { return }
+        Element.withEach(e.children) { row in
+            if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
+                let before = stats.evaluations
+                updateElement(row, changed: changed, localsChanged: false, force: false)
+                if stats.evaluations != before { stats.rowUpdates += 1 }
+            }
+        }
+    }
+
     private func applyLazyOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard e.isLazy, e.offsetsValid, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node),
               !batch.rekeyedLists.contains(ObjectIdentifier(e)) else { return false }
@@ -7183,19 +7190,7 @@ public final class LoomRuntime {
                     updateUnrealizedRow(idx, item)
                 }
             }
-            for row in updates.rows {
-                let fields = updates.changedFields(row)
-                updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-            }
-            if otherChanged {
-                Element.withEach(e.children) { row in
-                    if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
-                        let before = stats.evaluations
-                        updateElement(row, changed: changed, localsChanged: false, force: false)
-                        if stats.evaluations != before { stats.rowUpdates += 1 }
-                    }
-                }
-            }
+            patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
             refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
             recomputeUp(e)
             return true
@@ -7428,20 +7423,7 @@ public final class LoomRuntime {
             }
         }
 
-        for row in updates.rows {
-            guard row.parent === e else { continue }
-            let fields = updates.changedFields(row)
-            updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-        }
-        if otherChanged {
-            Element.withEach(e.children) { row in
-                if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
-                    let before = stats.evaluations
-                    updateElement(row, changed: changed, localsChanged: false, force: false)
-                    if stats.evaluations != before { stats.rowUpdates += 1 }
-                }
-            }
-        }
+        patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
 
         if dirtyLo <= newCount {
             e.requestReflow(from: dirtyLo, through: dirtyHi, countChanged: newCount != oldCount)
@@ -7500,19 +7482,7 @@ public final class LoomRuntime {
                 row.key = rowKey(node, scope: row.scope, item: item)
                 updates.record(row, fields: fields)
             }
-            for row in updates.rows {
-                let fields = updates.changedFields(row)
-                updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-            }
-            if otherChanged {
-                Element.withEach(e.children) { c in
-                    if !updates.contains(c) && c.subtreeDeps.intersects(changed) {
-                        let before = stats.evaluations
-                        updateElement(c, changed: changed, localsChanged: false, force: false)
-                        if stats.evaluations != before { stats.rowUpdates += 1 }
-                    }
-                }
-            }
+            patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
             recomputeUp(e)
             return true
         }
@@ -8384,15 +8354,7 @@ public final class LoomRuntime {
     }
 
     private static func patched(_ s: [Int], start p: Int, oldEnd: Int, newEnd: Int, _ middle: [Int]) -> [Int] {
-        func lower(_ x: Int) -> Int {
-            var a = 0, b = s.count
-            while a < b {
-                let m = (a + b) / 2
-                if s[m] < x { a = m + 1 } else { b = m }
-            }
-            return a
-        }
-        let lo = lower(p), hi = lower(oldEnd)
+        let lo = s.prefixEnd { $0 < p }, hi = s.prefixEnd { $0 < oldEnd }
         let delta = newEnd - oldEnd
         if (delta == 0 || hi == s.count) && s[lo..<hi].elementsEqual(middle) { return s }
         var out = Array(s[..<lo])

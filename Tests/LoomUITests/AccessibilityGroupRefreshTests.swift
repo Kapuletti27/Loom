@@ -46,8 +46,7 @@ final class AccessibilityGroupRefreshTests: XCTestCase {
         }
         """)
         let frame = CGRect(x: 0, y: 0, width: 400, height: 280)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: document, frame: frame)
         window.contentView = view

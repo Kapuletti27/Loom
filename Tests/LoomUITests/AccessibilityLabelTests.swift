@@ -19,10 +19,8 @@ final class AccessibilityLabelTests: XCTestCase {
         """
         let frame = CGRect(x: 0, y: 0, width: 160, height: 180)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         func buttonLabels() -> [String] {
             (view.accessibilityChildren() ?? []).compactMap { item in
@@ -59,10 +57,8 @@ final class AccessibilityLabelTests: XCTestCase {
         """
         let frame = CGRect(x: 0, y: 0, width: 320, height: 100)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         let rows = try XCTUnwrap(view.accessibilityChildren() as? [LoomAccessibilityElement])
         XCTAssertEqual(rows.count, 2)
@@ -105,8 +101,7 @@ final class AccessibilityLabelTests: XCTestCase {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 320, height: 200)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         addTeardownBlock { window.close() }
         window.contentView = view
         view.updateNow()
@@ -224,10 +219,8 @@ final class AccessibilityLabelTests: XCTestCase {
         """
         let frame = CGRect(x: 0, y: 0, width: 320, height: 160)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         func labels() -> [String?] {
             (view.accessibilityChildren() ?? []).map { ($0 as? NSAccessibilityProtocol)?.accessibilityLabel() }
@@ -251,10 +244,8 @@ final class AccessibilityLabelTests: XCTestCase {
         """
         let frame = CGRect(x: 0, y: 0, width: 320, height: 100)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         let field = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
         XCTAssertEqual(field.accessibilityRole(), .textField)

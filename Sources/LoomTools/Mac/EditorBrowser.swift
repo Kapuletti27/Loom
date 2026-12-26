@@ -109,13 +109,13 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     private func applySidebarAppearance() {
         let dark = isDark
-        sidebarTintView.layer?.backgroundColor = EditorDesign.sidebarTint(dark: dark).cgColor
-        sidebarTitle.textColor = EditorDesign.text(dark: dark)
-        sidebarCount.textColor = EditorDesign.muted(dark: dark)
-        if #available(macOS 10.14, *) { sidebarToggleButton.contentTintColor = EditorDesign.secondary(dark: dark) }
+        sidebarTintView.layer?.backgroundColor = EditorDesignPalette.sidebarTint(dark: dark).color.cgColor
+        sidebarTitle.textColor = EditorDesignPalette.text(dark: dark).color
+        sidebarCount.textColor = EditorDesignPalette.muted(dark: dark).color
+        if #available(macOS 10.14, *) { sidebarToggleButton.contentTintColor = EditorDesignPalette.secondary(dark: dark).color }
         searchField.style = EditorDesign.searchStyle(dark: dark)
-        loading.backgroundColor = EditorDesign.chromeBackground(dark: dark)
-        loading.textColor = EditorDesign.text(dark: dark)
+        loading.backgroundColor = EditorDesignPalette.chromeBackground(dark: dark).color
+        loading.textColor = EditorDesignPalette.text(dark: dark).color
         refreshVisibleRowsAppearance()
     }
 
@@ -1008,7 +1008,7 @@ final class HairlineSeparatorView: NSView {
 
     private func applyColor() {
         let dark = effectiveAppearance.loomIsDark
-        layer?.backgroundColor = EditorDesign.separator(dark: dark).cgColor
+        layer?.backgroundColor = EditorDesignPalette.separator(dark: dark).color.cgColor
     }
 }
 
@@ -1057,7 +1057,7 @@ final class EmptyHintView: NSView {
 
     private func applyColor() {
         let dark = effectiveAppearance.loomIsDark
-        layer?.backgroundColor = EditorDesign.editorBackground(dark: dark).cgColor
+        layer?.backgroundColor = EditorDesignPalette.editorBackground(dark: dark).color.cgColor
     }
 }
 
@@ -1137,6 +1137,10 @@ extension LoomEditorWindowStyle {
     }
 }
 
+extension EditorDesignPalette.ColorValue {
+    var color: NSColor { EditorDesign.color(hex, alpha: alpha) }
+}
+
 struct EditorDesign {
     static let sRGBColorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -1146,35 +1150,6 @@ struct EditorDesign {
                 blue: CGFloat(hex & 0xff) / 255,
                 alpha: alpha)
     }
-
-    static func color(_ value: EditorDesignPalette.ColorValue) -> NSColor {
-        color(value.hex, alpha: CGFloat(value.alpha))
-    }
-
-    static func chromeBackground(dark: Bool) -> NSColor { color(EditorDesignPalette.chromeBackground(dark: dark)) }
-    static func sidebarBackground(dark: Bool) -> NSColor { color(EditorDesignPalette.sidebarBackground(dark: dark)) }
-    static func sidebarTint(dark: Bool) -> NSColor { color(EditorDesignPalette.sidebarTint(dark: dark)) }
-    static func editorBackground(dark: Bool) -> NSColor { color(EditorDesignPalette.editorBackground(dark: dark)) }
-    static func gutterBackground(dark: Bool) -> NSColor { color(EditorDesignPalette.gutterBackground(dark: dark)) }
-    static func canvasBackground(dark: Bool) -> NSColor { color(EditorDesignPalette.canvasBackground(dark: dark)) }
-    static func surface(dark: Bool) -> NSColor { color(EditorDesignPalette.surface(dark: dark)) }
-    static func surfaceStrong(dark: Bool) -> NSColor { color(EditorDesignPalette.surfaceStrong(dark: dark)) }
-    static func card(dark: Bool) -> NSColor { color(EditorDesignPalette.card(dark: dark)) }
-    static func separator(dark: Bool) -> NSColor { color(EditorDesignPalette.separator(dark: dark)) }
-    static func accent(dark: Bool) -> NSColor { color(EditorDesignPalette.accent(dark: dark)) }
-    static func listSelection(dark: Bool) -> NSColor { color(EditorDesignPalette.listSelection(dark: dark)) }
-    static func listSelectionText(dark: Bool) -> NSColor { color(EditorDesignPalette.listSelectionText(dark: dark)) }
-    static func listHover(dark: Bool) -> NSColor { color(EditorDesignPalette.listHover(dark: dark)) }
-    static func sectionHeader(dark: Bool) -> NSColor { color(EditorDesignPalette.sectionHeader(dark: dark)) }
-    static func text(dark: Bool) -> NSColor { color(EditorDesignPalette.text(dark: dark)) }
-    static func secondary(dark: Bool) -> NSColor { color(EditorDesignPalette.secondary(dark: dark)) }
-    static func muted(dark: Bool) -> NSColor { color(EditorDesignPalette.muted(dark: dark)) }
-    static func currentLine(dark: Bool) -> NSColor { color(EditorDesignPalette.currentLine(dark: dark)) }
-    static func bracketFill(dark: Bool) -> NSColor { color(EditorDesignPalette.bracketFill(dark: dark)) }
-    static func bracketBorder(dark: Bool) -> NSColor { color(EditorDesignPalette.bracketBorder(dark: dark)) }
-    static func error(dark: Bool) -> NSColor { color(EditorDesignPalette.error(dark: dark)) }
-    static func warning(dark: Bool) -> NSColor { color(EditorDesignPalette.warning(dark: dark)) }
-    static func success(dark: Bool) -> NSColor { color(EditorDesignPalette.success(dark: dark)) }
 
     static func symbolImage(_ name: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium) -> NSImage? {
         guard #available(macOS 11.0, *) else { return nil }
@@ -1222,14 +1197,14 @@ struct EditorDesign {
     }
 
     static func searchStyle(dark: Bool) -> LoomSearchField.Style {
-        let iconTint = muted(dark: dark)
+        let iconTint = EditorDesignPalette.muted(dark: dark).color
         return LoomSearchField.Style(
-            background: surface(dark: dark).cgColor,
+            background: EditorDesignPalette.surface(dark: dark).color.cgColor,
             searchImage: renderedSymbolCGImage("magnifyingglass", pointSize: 12.5, weight: .medium, color: iconTint, canvasSize: NSSize(width: 16, height: 16)),
             clearImage: renderedSymbolCGImage("xmark.circle.fill", pointSize: 13, weight: .medium, color: iconTint, canvasSize: NSSize(width: 16, height: 16)),
             placeholder: "Search",
-            textColor: text(dark: dark).cgColor,
-            placeholderColor: muted(dark: dark).cgColor,
+            textColor: EditorDesignPalette.text(dark: dark).color.cgColor,
+            placeholderColor: EditorDesignPalette.muted(dark: dark).color.cgColor,
             font: .systemFont(ofSize: 13, weight: .regular),
             cornerRadius: 15
         )
@@ -1240,7 +1215,7 @@ struct EditorDesign {
     }
 
     static func parseHexColor(_ string: String) -> NSColor? {
-        EditorDesignPalette.parseHex(string).map(color)
+        EditorDesignPalette.parseHex(string)?.color
     }
 
     static func hexString(_ color: CGColor) -> String {

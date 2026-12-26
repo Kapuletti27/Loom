@@ -6,12 +6,7 @@ import LoomGLTF
 import LoomUI
 @testable import Loom3D
 
-final class SceneAndDemoGLTFHelpersTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class SceneAndDemoGLTFHelpersTests: Loom3DTestCase {
     func testDemoGLTFOutputIsDeterministicAcrossBuilds() throws {
         let first = DemoGLTF3D.glb()
         let second = DemoGLTF3D.glb()

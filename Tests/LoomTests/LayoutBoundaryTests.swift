@@ -348,13 +348,6 @@ final class LayoutBoundaryTests: XCTestCase {
     }
     """
 
-    func frames(_ e: Element, _ out: inout [CGRect]) {
-        for c in e.layoutChildren {
-            out.append(c.frame)
-            frames(c, &out)
-        }
-    }
-
     func clear(_ e: Element) {
         e.touched = false
         e.dirty = []

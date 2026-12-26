@@ -347,28 +347,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func build() {
         wantsLayer = true
-        let font = LoomCodeTextView.codeFont()
-        let para = LoomCodeTextView.codeParagraphStyle()
-        codeView.configure()
-        codeView.font = font
-        codeView.defaultParagraphStyle = para
-        codeView.typingAttributes = [.font: font, .foregroundColor: EditorDesign.text(dark: isDark), .paragraphStyle: para]
-        codeView.isAutomaticQuoteSubstitutionEnabled = false
-        codeView.isAutomaticDashSubstitutionEnabled = false
-        codeView.isAutomaticTextReplacementEnabled = false
-        codeView.isAutomaticSpellingCorrectionEnabled = false
-        codeView.isContinuousSpellCheckingEnabled = false
-        codeView.isGrammarCheckingEnabled = false
-        codeView.isRichText = false
-        codeView.allowsUndo = true
-        codeView.usesFindBar = true
-        codeView.isIncrementalSearchingEnabled = true
-        codeView.textContainerInset = NSSize(width: 8, height: 10)
-        codeView.isVerticallyResizable = true
-        codeView.isHorizontallyResizable = false
-        codeView.autoresizingMask = [.width]
-        codeView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        codeView.textContainer?.widthTracksTextView = true
+        codeView.configureCode(dark: isDark, inset: NSSize(width: 8, height: 10))
         codeView.delegate = self
         codeView.themeProvider = { [weak self] in self?.context.theme ?? .light }
         codeView.completionData = { [weak self] in self?.config.completion }
@@ -735,7 +714,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func applySurfaceColors() {
         let dark = isDark
-        let editorBg = EditorDesign.editorBackground(dark: dark)
+        let editorBg = EditorDesignPalette.editorBackground(dark: dark).color
         stateTable.backgroundColor = editorBg
         eventsView.backgroundColor = editorBg
         journalView.backgroundColor = editorBg
@@ -2323,7 +2302,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let redactor = preview?.runtime.redactor()
         let line = "\(eventClock.string(from: Date()))  \(name)(\(args.map { (redactor?.value($0) ?? $0).literal }.joined(separator: ", ")))\n"
         let storage = eventsView.textStorage!
-        storage.append(NSAttributedString(string: line, attributes: [.font: (LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont), .foregroundColor: EditorDesign.text(dark: isDark)]))
+        storage.append(NSAttributedString(string: line, attributes: [.font: (LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont), .foregroundColor: EditorDesignPalette.text(dark: isDark).color]))
         if storage.length > 40_000 { storage.deleteCharacters(in: NSRange(location: 0, length: storage.length - 30_000)) }
         eventsEmpty.isHidden = true
         eventsView.scrollToEndOfDocument(nil)
@@ -2355,7 +2334,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     func refreshOutlines(reusingCaretElements: Bool = false) {
         if !reusingCaretElements { caretElements = nil }
         guard let preview = preview else { return }
-        let accent = EditorDesign.accent(dark: isDark)
+        let accent = EditorDesignPalette.accent(dark: isDark).color
         var groups: [(elements: [Element], border: CGColor, fill: CGColor?)] = []
         if !caretNodes.isEmpty && (inspecting || hoverNode != nil || codeView.selectedRange().location > 0) {
             let elements = elementsAtCaret(in: preview)

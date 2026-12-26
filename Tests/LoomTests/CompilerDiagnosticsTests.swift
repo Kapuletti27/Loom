@@ -3,15 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class CompilerDiagnosticsTests: XCTestCase {
-    func compileError(_ source: String) -> CompileError? {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return nil
-        } catch {
-            return error as? CompileError
-        }
-    }
-
     func testDuplicateAssetAndShaderDeclarationsAreReportedAtTheDeclaration() {
         for declaration in ["voxels a(1)", "pixels a(1)", "shader a \"\"\"\nx\n\"\"\""] {
             let second = declaration.components(separatedBy: "\n").count + 1

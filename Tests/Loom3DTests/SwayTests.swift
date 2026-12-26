@@ -6,12 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class SwayTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class SwayTests: Loom3DTestCase {
     func scene(_ nodes: String, states: String = "") throws -> (LoomView, LoomScenePlugin) {
         let doc = try LoomCompiler.compile("""
         \(states)

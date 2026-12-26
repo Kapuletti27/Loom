@@ -4,14 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ChildDocumentTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class ChildDocumentTests: LoomUITestCase {
     private func card() throws -> Document {
         try LoomCompiler.compile("""
         state title = ""
@@ -32,10 +25,7 @@ final class ChildDocumentTests: XCTestCase {
         """)
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: trust)
         view.childDocuments["wallet.card"] = LoomChildDocument(document: try card(), trust: childTrust)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
     }
@@ -127,10 +117,7 @@ final class ChildDocumentTests: XCTestCase {
         state title = ""
         VStack(spacing: 0) { Text(title); Rect().frame(height: 120) }.fillWidth()
         """))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         let child = try XCTUnwrap(view.childView(id: "card"))
         XCTAssertEqual(child.frame.width, 300)
@@ -148,10 +135,7 @@ final class ChildDocumentTests: XCTestCase {
         state title = ""
         VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
         """))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         let child = try XCTUnwrap(view.childView(id: "card"))
         let below = try XCTUnwrap(view.element(id: "below"))
@@ -176,10 +160,7 @@ final class ChildDocumentTests: XCTestCase {
         """))
         configure(spec)
         view.childDocuments["wallet.card"] = spec
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         CATransaction.flush()
         return view

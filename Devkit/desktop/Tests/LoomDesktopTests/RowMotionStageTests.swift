@@ -8,7 +8,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class RowMotionStageTests: XCTestCase {
+final class RowMotionStageTests: DesktopStageTestCase {
     private static var change: (() -> Void)?
     private let size = CGSize(width: 60, height: 160)
     private var stage: DesktopStage!
@@ -18,11 +18,6 @@ final class RowMotionStageTests: XCTestCase {
     private var shown = 0.0
     private var parts: [String: CGFloat] = [:]
     private var screen: Screen? { view.surface as? Screen }
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
 
     override func tearDown() {
         Desktop.endDocuments()

@@ -9,15 +9,7 @@ private final class HostedBox: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class PresentationHostTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class PresentationHostTests: LoomUITestCase {
     private let scene = """
     state taps = 0
     state backgroundTaps = 0
@@ -35,10 +27,7 @@ final class PresentationHostTests: XCTestCase {
         view.backgroundToken = "clear"
         let box = HostedBox()
         view.media = { _, _ in box }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         let container = try XCTUnwrap(view.element(id: "container"))
         let host = LoomPresentationHost(frame: view.layoutFrame(of: container))
@@ -58,10 +47,7 @@ final class PresentationHostTests: XCTestCase {
         }
         """)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         let host = LoomPresentationHost(frame: .zero)
         view.addSubview(host)
@@ -114,10 +100,7 @@ final class PresentationHostTests: XCTestCase {
             }.frame(width: 200, height: 120).background("#ffffff").margin(leading: 50, top: 40).id("container")
         }
         """), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view)
         view.updateNow()
         let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "name"))))
         XCTAssertTrue(window.makeFirstResponder(field))

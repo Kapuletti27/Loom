@@ -24,7 +24,7 @@ private final class Pattern: LoomHostedArtwork, LoomScrollPathContent {
     }
 }
 
-final class ScrollPathStageTests: XCTestCase {
+final class ScrollPathStageTests: DesktopStageTestCase {
     private let size = CGSize(width: 80, height: 160)
     private var stage: DesktopStage!
     private var view: LoomView!
@@ -34,11 +34,6 @@ final class ScrollPathStageTests: XCTestCase {
     private var documents: [LoomLayerHost] = []
     private let pattern = Pattern()
     private let hosted = LoomHostView(frame: .zero)
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
 
     override func tearDown() {
         Desktop.endDocuments()

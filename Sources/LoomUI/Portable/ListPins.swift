@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 @_exported import struct LoomCore.LoomPinRows
 @_exported import struct LoomCore.LoomRowPinPlan
@@ -45,11 +46,7 @@ struct LoomScrollPin {
         }
         let heights = list.rowHeightList
         let visibleTop = shownOffset - top, visibleBottom = visibleTop + scroll.frame.height
-        var low = 0, high = offsets.count
-        while low < high {
-            let middle = (low + high) / 2
-            if offsets[middle] < visibleTop { low = middle + 1 } else { high = middle }
-        }
+        let low = offsets.prefixEnd { $0 < visibleTop }
         var index = list.gridRowStart(max(0, low - 1))
         while index < offsets.count && offsets[index] < visibleBottom && rows.count < limit {
             let height = heights[index]
@@ -105,11 +102,7 @@ struct LoomStripAnchor {
         var start = scroll.scrollOffset.x - lead
         if list.rightToLeft { start = list.frame.width - 2 * list.style.logicalPadding.leading - start - scroll.frame.width }
         let offsets = rows.rowOffsets
-        var low = 0, high = offsets.count
-        while low < high {
-            let middle = (low + high) / 2
-            if offsets[middle] <= start { low = middle + 1 } else { high = middle }
-        }
+        let low = offsets.prefixEnd { $0 <= start }
         self.scroll = scroll
         self.rows = rows
         row = max(0, low - 1)

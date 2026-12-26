@@ -26,13 +26,6 @@ final class StripWheelTests: XCTestCase {
         return (view, page, try XCTUnwrap(view.element(id: "strip")))
     }
 
-    private func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return NSEvent(cgEvent: cg)!
-    }
-
     func testAVerticalGestureOverTheStripScrollsTheListAndAHorizontalOneTheStrip() throws {
         let (view, page, strip) = try make()
         XCTAssertTrue(strip.style.stripWheel)

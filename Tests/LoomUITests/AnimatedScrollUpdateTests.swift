@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class AnimatedScrollUpdateTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class AnimatedScrollUpdateTests: LoomUITestCase {
     private let sections = """
     import scroll
     state tick = 0
@@ -125,10 +117,7 @@ final class AnimatedScrollUpdateTests: XCTestCase {
     private func host(_ source: String) throws -> LoomView {
         let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.shapesOffMain = false
         view.onEmit = { [weak view] _, values in DispatchQueue.main.async { view?.runtime.set("told", values[0]) } }
         view.updateNow()

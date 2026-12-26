@@ -25,11 +25,6 @@ final class EditMenuWordsTests: XCTestCase {
         return (screen, try XCTUnwrap(screen.openMenu))
     }
 
-    private func rightClick(_ screen: Screen, _ p: CGPoint) {
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
-    }
-
     private func middle(of screen: Screen) throws -> CGPoint {
         let placed = screen.type.placed(screen.runtime.root), rect = try XCTUnwrap(placed.rects(0..<placed.text.utf8.count).first)
         return CGPoint(x: rect.midX, y: rect.midY)

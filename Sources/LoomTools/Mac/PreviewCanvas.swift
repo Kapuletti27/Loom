@@ -290,7 +290,7 @@ final class PreviewCanvas: NSView {
         stageContainer.layer?.cornerRadius = layout.corner
         stageContainer.layer?.masksToBounds = false
         stageContainer.layer?.borderWidth = style == .none ? 0 : 1
-        stageContainer.layer?.borderColor = EditorDesign.separator(dark: dark).withAlphaComponent(dark ? 0.9 : 0.95).cgColor
+        stageContainer.layer?.borderColor = EditorDesignPalette.separator(dark: dark).color.withAlphaComponent(dark ? 0.9 : 0.95).cgColor
         stageContainer.layer?.shadowColor = NSColor.black.cgColor
         stageContainer.layer?.shadowOpacity = style == .none ? 0 : (dark ? 0.45 : 0.16)
         stageContainer.layer?.shadowRadius = style == .floatingPanel || style == .widget ? 18 : 10
@@ -317,10 +317,10 @@ final class PreviewCanvas: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = isDark
-        EditorDesign.canvasBackground(dark: dark).setFill()
+        EditorDesignPalette.canvasBackground(dark: dark).color.setFill()
         dirtyRect.fill()
         guard preset.frameStyle != .none else { return }
-        let dotColor = EditorDesign.muted(dark: dark).withAlphaComponent(dark ? 0.16 : 0.22)
+        let dotColor = EditorDesignPalette.muted(dark: dark).color.withAlphaComponent(dark ? 0.16 : 0.22)
         dotColor.setFill()
         let step: CGFloat = 18
         let startX = floor(dirtyRect.minX / step) * step
@@ -359,10 +359,10 @@ private final class PreviewDeviceChromeView: NSView {
         path.appendArc(withCenter: NSPoint(x: bounds.width - radius, y: radius), radius: radius, startAngle: 270, endAngle: 0, clockwise: false)
         path.line(to: NSPoint(x: bounds.width, y: bounds.height))
         path.close()
-        EditorDesign.chromeBackground(dark: dark).setFill()
+        EditorDesignPalette.chromeBackground(dark: dark).color.setFill()
         path.fill()
 
-        EditorDesign.separator(dark: dark).setFill()
+        EditorDesignPalette.separator(dark: dark).color.setFill()
         NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
 
         if style == .floatingPanel {
@@ -373,7 +373,7 @@ private final class PreviewDeviceChromeView: NSView {
             }
         }
         let title = LoomCoreTextBackend.Label(titleText, font: .systemFont(ofSize: 11, weight: .semibold),
-                                               color: EditorDesign.secondary(dark: dark).cgColor, alignment: .center, lineBreak: .byTruncatingMiddle)
+                                               color: EditorDesignPalette.secondary(dark: dark).color.cgColor, alignment: .center, lineBreak: .byTruncatingMiddle)
         let insetX: CGFloat = style == .floatingPanel ? 58 : 12
         title.draw(in: NSRect(x: insetX, y: bounds.midY - 7, width: max(20, bounds.width - insetX * 2), height: 15))
     }

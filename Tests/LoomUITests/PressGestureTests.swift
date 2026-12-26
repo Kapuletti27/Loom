@@ -4,14 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PressGestureTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class PressGestureTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         state downs = 0
@@ -36,16 +29,9 @@ final class PressGestureTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
     private func value(_ view: LoomView, _ name: String) -> Double {
@@ -79,8 +65,7 @@ final class PressGestureTests: XCTestCase {
         state changes = 0
         \(inScroll ? "ScrollView { \(stack) }" : stack)
         """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         let content = NSView(frame: view.frame)
         window.contentView = content
         content.addSubview(view)

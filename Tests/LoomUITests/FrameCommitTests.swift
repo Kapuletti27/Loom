@@ -317,8 +317,7 @@ final class FrameCommitTests: XCTestCase {
     }
 
     private func visibleClock() -> LoomFrameClock {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 10, height: 10), deferred: true)
         let view = NSView()
         window.contentView = view
         addTeardownBlock { window.contentView = nil }

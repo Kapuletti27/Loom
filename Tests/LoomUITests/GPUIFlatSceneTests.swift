@@ -11,7 +11,7 @@ private final class DenseWindow: NSWindow {
     override var backingScaleFactor: CGFloat { density }
 }
 
-final class GPUIFlatSceneTests: XCTestCase {
+final class GPUIFlatSceneTests: LoomUITestCase {
     private static let bridge: ValueTransformer? = {
         guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
               let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
@@ -19,12 +19,9 @@ final class GPUIFlatSceneTests: XCTestCase {
     }()
 
     private let size = CGSize(width: 360, height: 420)
-    private var windows: [NSWindow] = []
 
     override func tearDown() {
         GPUIFlatScene.enabled = false
-        windows.forEach { $0.close() }
-        windows = []
         super.tearDown()
     }
 

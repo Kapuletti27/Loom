@@ -53,9 +53,7 @@ final class MetalGlassTests: XCTestCase {
     private func view(_ source: String = MetalGlassTests.stripes) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         return (view, window)
     }
@@ -324,9 +322,7 @@ final class MetalGlassCostTests: XCTestCase {
             }.frame(width: 400, height: 300)
             """).encoded())
             let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             view.updateNow()
             defer { window.close() }
             let group = try XCTUnwrap(view.renderer.metalGlass.groups.values.first)
@@ -400,9 +396,7 @@ final class MetalLensTests: XCTestCase {
         }.frame(width: 480, height: 160)
         """
         let view = LoomView(document: try LoomCompiler.compile(source), theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 480, height: 160))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         let segments = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
@@ -550,9 +544,7 @@ extension MetalGlassTests {
             """
             let doc = try Document(data: LoomCompiler.compile(source).encoded())
             let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 420, height: 160))
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             defer { window.close() }
             view.updateNow()
             let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)
@@ -581,9 +573,7 @@ extension MetalGlassTests {
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 420, height: 160))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)
         let native = try XCTUnwrap(seg.native)
@@ -1088,9 +1078,7 @@ extension MetalGlassTests {
         let source = "ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0, glassSize: \"xl\").id(\"seg\") }.frame(width: 300, height: 60)"
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 60))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         var found: Element?

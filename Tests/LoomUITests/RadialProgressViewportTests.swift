@@ -18,9 +18,7 @@ final class RadialProgressViewportTests: XCTestCase {
         }.frame(width: 100, height: 100).id("scroll")
         """).encoded())
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
         view.scroll(scroll, toOffset: 340, animated: false)

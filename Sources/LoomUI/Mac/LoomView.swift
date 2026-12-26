@@ -1998,30 +1998,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func layoutShapingInParallel(_ size: CGSize, minimum: Int = TextSystem.parallelMinimum) {
-        var jobs: [(key: TextKey, widths: [CGFloat])] = []
-        var exact: Set<Int> = []
-        var owners: [Element] = []
-        func collect(_ e: Element) {
-            guard e.touched, !e.style.hidden else { return }
-            if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
-                if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
-                    if old.width < .greatestFiniteMagnitude {
-                        exact.insert(jobs.count)
-                        jobs.append((k, [old.width]))
-                    } else {
-                        jobs.append((k, []))
-                    }
-                } else {
-                    let widths = textSystem.learnedWidths(e.node)
-                    if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
-                    jobs.append((k, widths))
-                }
-                owners.append(e)
-            }
-            (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
-        }
         layoutEngine.holdHiddenPages(runtime.root)
-        collect(runtime.root)
+        let (jobs, exact, owners) = shapingJobs(in: [runtime.root], wholeTree: true)
         guard jobs.count >= minimum else {
             layoutEngine.layout(runtime.root, in: size)
             return
@@ -2043,36 +2021,33 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         layoutEngine.layout(runtime.root, in: size)
     }
 
-    private func shapeRowsInParallel(_ rows: [Element], minimum: Int = TextSystem.parallelMinimum) {
-        var jobs: [(key: TextKey, widths: [CGFloat])] = []
-        var exact: Set<Int> = []
-        var owners: [Element] = []
+    private func shapingJobs(in roots: [Element], wholeTree: Bool) -> (jobs: [(key: TextKey, widths: [CGFloat])], exact: Set<Int>, owners: [Element]) {
+        var jobs: [(key: TextKey, widths: [CGFloat])] = [], exact: Set<Int> = [], owners: [Element] = []
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
+                var widths: [CGFloat] = [], isExact = false, isWanted = true
                 if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
-                    if old.width < .greatestFiniteMagnitude {
-                        exact.insert(jobs.count)
-                        jobs.append((k, [old.width]))
-                    } else {
-                        jobs.append((k, []))
-                    }
+                    if old.width < .greatestFiniteMagnitude { (widths, isExact) = ([old.width], true) }
+                } else {
+                    widths = textSystem.learnedWidths(e.node)
+                    isExact = !isLiveResizing && widths.count == 1 && !layoutEngine.asksNaturalWidth(e)
+                    isWanted = wholeTree || isExact || (widths.isEmpty && !layoutEngine.asksNaturalWidth(e))
+                }
+                if isWanted {
+                    if isExact { exact.insert(jobs.count) }
+                    jobs.append((k, widths))
                     owners.append(e)
-                } else if !layoutEngine.asksNaturalWidth(e) {
-                    let widths = textSystem.learnedWidths(e.node)
-                    if !isLiveResizing, widths.count == 1 {
-                        exact.insert(jobs.count)
-                        jobs.append((k, widths))
-                        owners.append(e)
-                    } else if widths.isEmpty {
-                        jobs.append((k, widths))
-                        owners.append(e)
-                    }
                 }
             }
-            for c in e.children { collect(c) }
+            (wholeTree && e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
         }
-        for row in rows { collect(row) }
+        roots.forEach(collect)
+        return (jobs, exact, owners)
+    }
+
+    private func shapeRowsInParallel(_ rows: [Element], minimum: Int = TextSystem.parallelMinimum) {
+        let (jobs, exact, owners) = shapingJobs(in: rows, wholeTree: false)
         if jobs.count >= minimum {
             textSystem.prepare(jobs, exact: exact, attach: owners)
         }

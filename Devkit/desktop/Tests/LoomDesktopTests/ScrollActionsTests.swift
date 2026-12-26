@@ -14,13 +14,6 @@ final class ScrollActionsTests: XCTestCase {
         return screen
     }
 
-    private func find(_ screen: Screen, _ id: String) -> Element? {
-        if screen.runtime.root.style.id == id { return screen.runtime.root }
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return found
-    }
-
     private func assertFlight(_ screen: Screen, _ action: String, at start: Double, from: CGFloat, to: CGFloat, _ samples: [(elapsed: Double, progress: CGFloat)],
                               _ offset: () -> CGFloat, line: UInt = #line) {
         XCTAssertTrue(screen.runtime.handle(action, []), line: line)

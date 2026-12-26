@@ -42,11 +42,6 @@ final class LinearGrayTests: XCTestCase {
         return try XCTUnwrap(CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: LoomRasterSpace.sRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
     }
 
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
-    }
-
     private func picture(_ view: LoomView) throws -> CGImage {
         let layer = try XCTUnwrap(view.element(id: "i")?.renderObject as? ImageLayer)
         return try XCTUnwrap(layer.paintedContents) as! CGImage

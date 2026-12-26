@@ -34,15 +34,6 @@ final class KernelSortTests: XCTestCase {
         [.int(-3), .double(7.5)],
     ]
 
-    private func same(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.double(x), .double(y)): return x.bitPattern == y.bitPattern || (x.isNaN && y.isNaN)
-        case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
-        case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
-        default: return a == b
-        }
-    }
-
     private func sorts(_ e: Expr) -> Bool {
         e.code.contains { if case .each(.sortBy, _, _) = $0 { return true } else { return false } }
     }

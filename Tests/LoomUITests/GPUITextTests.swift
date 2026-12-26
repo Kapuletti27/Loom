@@ -11,7 +11,7 @@ private final class ScaledWindow: NSWindow {
     override var backingScaleFactor: CGFloat { density }
 }
 
-final class GPUITextTests: XCTestCase {
+final class GPUITextTests: LoomUITestCase {
     private static let bridge: ValueTransformer? = {
         guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
               let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
@@ -19,12 +19,9 @@ final class GPUITextTests: XCTestCase {
     }()
 
     private let size = CGSize(width: 420, height: 520)
-    private var windows: [NSWindow] = []
 
     override func tearDown() {
         GPUIText.enabled = false
-        windows.forEach { $0.close() }
-        windows = []
         super.tearDown()
     }
 

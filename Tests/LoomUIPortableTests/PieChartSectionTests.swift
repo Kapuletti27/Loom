@@ -3,7 +3,6 @@ import XCTest
 @testable import LoomUI
 
 final class PieChartSectionTests: XCTestCase {
-    private final class Picture {}
     private typealias State = PieChartSectionState<String, Picture>
 
     private func sector(_ start: CGFloat = 1, _ end: CGFloat = 2, radius: CGFloat = 90, index: Int = 0, count: Int = 3) -> PieChartSector {

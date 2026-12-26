@@ -42,11 +42,6 @@ final class CopyMenuTests: XCTestCase {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    private func rightClick(_ screen: Screen, _ p: CGPoint) {
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
-    }
-
     private func select(_ screen: Screen, _ p: CGPoint) {
         screen.down(p, button: 0, clicks: 2, modifiers: 0)
         screen.up(p, button: 0, clicks: 2, modifiers: 0)

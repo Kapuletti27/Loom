@@ -18,15 +18,7 @@ private final class ProjectedRow: LoomHostedControl, LoomSceneProjectedControl {
     }
 }
 
-final class SceneProjectionTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class SceneProjectionTests: LoomUITestCase {
     private func makeView(follow: Bool) throws -> (LoomView, [ProjectedRow]) {
         let inner = try Document(data: LoomCompiler.compile(##"Rect().fill("#ff0000").frame(width: 40, height: 40)"##).encoded())
         let doc = try LoomCompiler.compile(#"""
@@ -46,10 +38,7 @@ final class SceneProjectionTests: XCTestCase {
             made.append(row)
             return row
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...20).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -111,10 +100,7 @@ final class SceneProjectionTests: XCTestCase {
         view.hostedViewsFollowScroll = true
         let row = ProjectedRow(inner)
         view.media = { _, _ in row }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         let plane = try XCTUnwrap(view.sceneProjection(of: row.projectedView))
         XCTAssertTrue(plane.masksToBounds && plane.cornerRadius == 10 && plane.mask == nil)

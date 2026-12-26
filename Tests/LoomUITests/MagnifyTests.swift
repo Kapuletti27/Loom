@@ -24,8 +24,7 @@ final class MagnifyTests: XCTestCase {
     private func make() -> (LoomMagnifyView, NSView, NSWindow) {
         let content = NSView(frame: .zero)
         let view = LoomMagnifyView(content, contentSize: NSSize(width: 160, height: 100))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 240, height: 160), deferred: true)
         view.frame = NSRect(x: 0, y: 0, width: 240, height: 160)
         window.contentView?.addSubview(view)
         view.layoutSubtreeIfNeeded()

@@ -5,8 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class MetalTabBarTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class MetalTabBarTests: LoomUITestCase {
     private var saved: (Bool, () -> Bool, CGColorSpace?, Bool) = (false, { false }, nil, false)
 
     override func setUpWithError() throws {
@@ -22,11 +21,10 @@ final class MetalTabBarTests: XCTestCase {
     }
 
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency, LoomMetalGlass.workingSpace, LoomMetalGlass.stills) = saved
         LoomTabGroup.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         LoomTabGroup.lensEnabled = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+        super.tearDown()
     }
 
     private static let bands = """
@@ -46,10 +44,7 @@ final class MetalTabBarTests: XCTestCase {
     }
 
     private func show(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
     }
 
     private func spin() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }

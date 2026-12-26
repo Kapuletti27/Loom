@@ -10,15 +10,9 @@ final class SurfaceTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: size, height: size))
         view.trust = trust
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 
     func testParticlesBuildAnEmitterAndStayWithinUntrustedLimits() throws {

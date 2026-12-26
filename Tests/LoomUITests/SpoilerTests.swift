@@ -8,17 +8,9 @@ final class SpoilerTests: XCTestCase {
     func render(_ source: String) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func text(_ view: LoomView) -> Element? {
-        var out: Element?
-        view.runtime.root.forEachDescendant { if $0.kind == .text, out == nil { out = $0 } }
-        return out
     }
 
     func click(_ view: LoomView, _ p: CGPoint) {

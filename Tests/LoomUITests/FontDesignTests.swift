@@ -87,9 +87,7 @@ final class FontDesignTests: XCTestCase {
         state alternate = false
         Text("$").font(size: 48, weight: .bold, design: .rounded).fontFeatures(alternate ? ["cv09"] : []).id("t")
         """), frame: NSRect(x: 0, y: 0, width: 80, height: 80))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.contentView = nil }
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "t"))

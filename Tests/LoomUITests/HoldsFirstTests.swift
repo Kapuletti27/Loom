@@ -15,11 +15,6 @@ final class HoldsFirstTests: XCTestCase {
         return (view, source, try XCTUnwrap(view.element(id: "i")?.renderObject as? ImageLayer))
     }
 
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
-    }
-
     private func shown(_ layer: ImageLayer) -> CGImage? { layer.paintedContents.map { $0 as! CGImage } }
 
     func testLaterPicturesWaitUntilTheModifierIsOff() throws {

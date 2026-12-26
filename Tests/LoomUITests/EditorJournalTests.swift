@@ -16,10 +16,8 @@ final class EditorJournalTests: XCTestCase {
         config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
         config.compilesSource = false
         let editor = LoomEditorView(config)
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(editor, deferred: true)
         defer { window.close() }
-        window.contentView = editor
         editor.journal = LoomJournal(limit: 1000)
         let text = String(repeating: "sensor status: stable 🧭 / ", count: 12)
         for i in 0..<400 {

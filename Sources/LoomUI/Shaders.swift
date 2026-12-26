@@ -438,11 +438,7 @@ public final class LoomShaders {
         var uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: Float(time), args: packed)
         let grid = LoomScatterDraw.grid(name, size: size, args: packed, trusted: true)
         guard let buffer = queue.makeCommandBuffer() else { return nil }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: uniforms.count * MemoryLayout<Float>.size, index: 0)
@@ -1554,11 +1550,7 @@ final class LoomShaderState {
     }
 
     static func encode(into buffer: MTLCommandBuffer, pipeline: MTLRenderPipelineState, target: MTLTexture, uniforms: [Float], texture: MTLTexture?, inputs: [LoomShaderTexture?], viewport: (width: Int, height: Int)?, grid: LoomScatterGrid?) -> Bool {
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         if let viewport, viewport.width < target.width || viewport.height < target.height {
             encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(viewport.width), height: Double(viewport.height), znear: 0, zfar: 1))

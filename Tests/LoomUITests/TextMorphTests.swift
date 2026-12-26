@@ -176,9 +176,7 @@ final class TextMorphTests: XCTestCase {
     func testAMorphNeedsNoCommitOfItsOwn() throws {
         TextLayer.reducesMotion = { false }
         let v = try view("Alpha beta")
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v, deferred: true)
         defer { window.close() }
         var morphs = 0
         XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: v, frames: 160) { frame in
@@ -192,9 +190,7 @@ final class TextMorphTests: XCTestCase {
     func testAMorphEndsInsideTheNextFrameWhileFramesRun() throws {
         TextLayer.reducesMotion = { false }
         let v = try view("Alpha beta")
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v, deferred: true)
         defer { window.close() }
         window.orderFrontRegardless()
         let l = try layer(v)

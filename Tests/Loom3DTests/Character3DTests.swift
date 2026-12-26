@@ -8,16 +8,7 @@ import LoomCore
 import LoomTools
 import LoomGalleryDemos
 
-final class Character3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class Character3DTests: Headless3DTestCase {
     static let course = """
     import g3d
     Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {

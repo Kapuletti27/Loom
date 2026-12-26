@@ -76,8 +76,6 @@ final class TabGroupTests: XCTestCase {
         release(screen, p)
     }
 
-    private func slot(_ index: Int) -> CGRect { CGRect(x: 4 + 98 * index, y: 4, width: 98, height: 40) }
-
     func testTheMarkerRestsUnderTheSelectedTab() throws {
         for selected in 0..<4 {
             let screen = try open(state: ["group": group(selected)])

@@ -230,9 +230,7 @@ final class HostTextRichTests: XCTestCase {
         let span: LoomRecord = ["text": .string(text), "host": .string(id)]
         let view = LoomView(document: document, theme: .light, initialState: ["message": .list([.record(span)])],
                             frame: CGRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
 

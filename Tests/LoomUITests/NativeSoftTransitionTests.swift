@@ -13,7 +13,7 @@ private final class SoftMedia: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class NativeSoftTransitionTests: XCTestCase {
+final class NativeSoftTransitionTests: LoomUITestCase {
     static let behaviors = [
         "1. nativeSoftGrow@1.15/0.3 grows a hosted view from 1.15 on the TGUIKit soft spring (mass 3, stiffness 1000, damping 500, 0.5 s stretched to 0.3 s) with a 0.2 s fade-in",
         "2. nativeSoftGrow without a scale starts from 0.1",
@@ -24,13 +24,6 @@ final class NativeSoftTransitionTests: XCTestCase {
     ]
 
     private var made: [String: SoftMedia] = [:]
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
 
     private func view(_ transition: String) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("""
@@ -46,22 +39,9 @@ final class NativeSoftTransitionTests: XCTestCase {
             self.made[e.style.image] = m
             return m
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
-    }
-
-    private func open(_ view: LoomView) {
-        view.runtime.set("open", .bool(true))
-        view.updateNow()
-    }
-
-    private func close(_ view: LoomView) {
-        view.runtime.set("open", .bool(false))
-        view.updateNow()
     }
 
     private func scale(_ value: Any?) throws -> CGFloat {

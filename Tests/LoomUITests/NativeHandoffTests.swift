@@ -18,22 +18,7 @@ private final class PlainProbe: LoomNativeControl {
 }
 
 @MainActor
-final class NativeHandoffTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func host(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-    }
-
+final class NativeHandoffTests: LoomUITestCase {
     func testANativeHandedOverToAnotherDocumentKeepsItsViewWithoutTheFactory() throws {
         let source = LoomView(document: try LoomCompiler.compile("""
         VStack { Media("diamond").frame(width: 40, height: 40).id("flying") }.frame(width: 300, height: 300)
@@ -48,10 +33,7 @@ final class NativeHandoffTests: XCTestCase {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
         container.addSubview(target)
         container.addSubview(source)
-        let window = NSWindow(contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = container
-        windows.append(window)
+        keepWindow(container)
         source.updateNow()
         target.updateNow()
         XCTAssertEqual(built, 1)

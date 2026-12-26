@@ -105,12 +105,6 @@ final class MeasureCacheTests: XCTestCase {
         for c in e.children { frames(c, &out) }
     }
 
-    private func settle(_ e: Element) {
-        e.dirty = []
-        e.touched = false
-        for c in e.children { settle(c) }
-    }
-
     private func freshFrames(_ document: Document, _ state: [String: Value], _ size: CGSize) -> [CGRect] {
         let fresh = LoomRuntime(document: document, initialState: state)
         LayoutEngine(measurer: WordMeasurer()).layout(fresh.root, in: size)

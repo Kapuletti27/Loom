@@ -8,7 +8,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ListMembersTests: XCTestCase {
+final class ListMembersTests: DesktopStageTestCase {
     private static var paint: () -> Void = {}
     private static let size = CGSize(width: 100, height: 100)
     private static let plain = """
@@ -29,7 +29,6 @@ final class ListMembersTests: XCTestCase {
     override func setUp() {
         super.setUp()
         (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-        DesktopStage.install()
     }
 
     override func tearDown() {

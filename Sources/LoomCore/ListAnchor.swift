@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 package enum LoomListAnchor {
     package static func survivor(count: Int, inGrid: Bool, excluding moved: Set<ObjectIdentifier>, row: (Int) -> Element, at place: (Int) -> CGFloat?) -> (index: Int, y: CGFloat)? {
@@ -40,11 +41,7 @@ package enum LoomListAnchor {
         var first: Int?
         for i in (0..<count).reversed() {
             guard let current = value(i) else { continue }
-            var low = 0, high = starts.count
-            while low < high {
-                let mid = (low + high) / 2
-                if precedes(current, starts[mid]) { low = mid + 1 } else { high = mid }
-            }
+            let low = starts.prefixEnd { precedes(current, $0) }
             if low == starts.count {
                 starts.append(current)
             } else {

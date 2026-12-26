@@ -250,12 +250,7 @@ extension TextBox {
     static func drifts(_ line: LoomShapedLine) -> Bool { line.glyphRuns.contains { $0.isRightToLeft && $0.drifts } }
 
     static func configureGlyphDrawing(in ctx: CGContext, smooth: Bool) {
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(smooth)
-        ctx.setShouldSmoothFonts(smooth)
+        ctx.configureGlyphs(smooth: smooth)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     }
 

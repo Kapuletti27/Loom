@@ -1718,6 +1718,23 @@ public final class TextSystem: TextMeasurer {
                              strikes: strikes, legacyStrikes: legacyStrikes, usedInks: richUsedInks, grid: Self.grid(k, base), limit: limit, hasImages: hasImages)
     }
 
+    private func fill(_ box: TextBox, from prepared: PreparedLabel) {
+        box.links = prepared.parsedLinks
+        box.spoilers = prepared.parsedSpoilers
+        box.emojis = prepared.parsedEmojis
+        box.images = prepared.parsedImages
+        box.imageScale = prepared.theme.resolvedImageScale(fallback: scale)
+        box.backgrounds = prepared.backgrounds
+        box.backgroundInks = prepared.backgroundInks
+        box.imageNames = prepared.imageNames
+        box.hasStrike = prepared.strikes
+        box.legacyStrikes = prepared.legacyStrikes
+        box.hiddenBackground = prepared.hiddenBackground
+        box.paletteIdentity = prepared.theme.identity
+        box.string = prepared.string.string as NSString
+        box.lineHeight = prepared.grid.lineHeight
+    }
+
     private func shapePrepared(_ prepared: PreparedLabel, width: CGFloat, natural: TextBox?,
                                preferTypesetter: Bool, borrowed: inout TypesetterCache.Entry?,
                                revision: Int, before: TextBox? = nil) -> TextBox {
@@ -1763,21 +1780,8 @@ public final class TextSystem: TextMeasurer {
                 let x = indent.left + (k.align == .center ? free / 2 : (trailing ? free : 0))
                 let cacheWidth = firstLineIndent == k.firstLineIndent ? CGFloat.greatestFiniteMagnitude : width
                 let box = TextBox(key: k, width: cacheWidth, lines: [line], origins: [CGPoint(x: x, y: prepared.grid.baseline(0))], size: CGSize(width: ceil(occupied), height: prepared.grid.advance), usesNativeFont: prepared.usesNativeFont)
-                box.links = prepared.parsedLinks
-                box.spoilers = prepared.parsedSpoilers
-                box.emojis = prepared.parsedEmojis
-                box.images = prepared.parsedImages
-                box.imageScale = theme.resolvedImageScale(fallback: scale)
-                box.backgrounds = prepared.backgrounds
                 box.inks = prepared.inks
-                box.backgroundInks = prepared.backgroundInks
-                box.imageNames = prepared.imageNames
-                box.hasStrike = prepared.strikes
-                box.legacyStrikes = prepared.legacyStrikes
-                box.hiddenBackground = prepared.hiddenBackground
-                box.paletteIdentity = theme.identity
-                box.string = string.string as NSString
-                box.lineHeight = prepared.grid.lineHeight
+                fill(box, from: prepared)
                 box.noteColors(string, theme, knownInks: prepared.usedInks)
                 return box
             }
@@ -1868,25 +1872,12 @@ public final class TextSystem: TextMeasurer {
             return before
         }
         let box = TextBox(key: k, width: width, lines: lines, origins: origins, size: size, usesNativeFont: prepared.usesNativeFont)
-        box.links = prepared.parsedLinks
-        box.spoilers = prepared.parsedSpoilers
-        box.emojis = prepared.parsedEmojis
-        box.images = prepared.parsedImages
-        box.imageScale = theme.resolvedImageScale(fallback: scale)
-        box.backgrounds = prepared.backgrounds
         var finalInks = prepared.inks
         if truncated, prepared.usesNativeFont, let nativeTruncationInk = prepared.nativeTruncationInk {
             _ = TextSystem.ink(nativeTruncationInk, "text", &finalInks)
         }
         box.inks = finalInks
-        box.backgroundInks = prepared.backgroundInks
-        box.imageNames = prepared.imageNames
-        box.hasStrike = prepared.strikes
-        box.legacyStrikes = prepared.legacyStrikes
-        box.hiddenBackground = prepared.hiddenBackground
-        box.paletteIdentity = theme.identity
-        box.string = string.string as NSString
-        box.lineHeight = prepared.grid.lineHeight
+        fill(box, from: prepared)
         box.wrapped = true
         box.truncated = truncated
         box.noteColors(string, theme, knownInks: prepared.usedInks)

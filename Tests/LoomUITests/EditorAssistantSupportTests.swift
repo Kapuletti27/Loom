@@ -22,9 +22,7 @@ final class EditorAssistantSupportTests: XCTestCase {
         var config = LoomEditorConfiguration(title: "t", source: source, context: LoomUIContext(theme: .light, localize: { $0 }), themes: [("Day", .light), ("Night", .dark)])
         configure(&config)
         let editor = LoomEditorView(config, frame: NSRect(x: 0, y: 0, width: 1300, height: 720))
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = editor
+        let window = makeWindow(editor, style: [.titled])
         return (editor, window)
     }
 

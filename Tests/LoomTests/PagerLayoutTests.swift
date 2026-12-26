@@ -4,11 +4,6 @@ import LoomCompiler
 import LoomCore
 
 final class PagerLayoutTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private let size = CGSize(width: 200, height: 120)
 
     func testEmptyPagerDropsPreviousPlacementAndPendingTransition() throws {
@@ -21,7 +16,7 @@ final class PagerLayoutTests: XCTestCase {
         """)
         let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         func update(_ count: Int, _ page: Int) {
             runtime.set("count", .int(count))
             runtime.set("page", .int(page))
@@ -62,7 +57,7 @@ final class PagerLayoutTests: XCTestCase {
         """)
         let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.layout(pager, in: size)
         pager.pagerOffset = 50
         pager.pagerKeep = 2
@@ -84,7 +79,7 @@ final class PagerLayoutTests: XCTestCase {
         """)
         let runtime = LoomRuntime(document: document)
         let pager = try XCTUnwrap(runtime.root)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.layout(pager, in: size)
         for (selection, width) in [(1, 120.0), (2, 301.5), (0, 240.0), (3, 160.0)] {
             let from = pager.scrollOffset.x
@@ -116,7 +111,7 @@ final class PagerLayoutTests: XCTestCase {
             """)
             let runtime = LoomRuntime(document: document)
             let pager = try XCTUnwrap(runtime.root)
-            let engine = LayoutEngine(measurer: Measurer())
+            let engine = LayoutEngine(measurer: ZeroMeasurer())
             let cases: [(Value, Int)] = [
                 (.double(1.75), 1), (.int(.max), 2), (.int(.min), 0),
                 (.double(.greatestFiniteMagnitude), 2), (.double(-.greatestFiniteMagnitude), 0),

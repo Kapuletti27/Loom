@@ -8,12 +8,7 @@ import LoomModelPayload
 import LoomGLTF
 @testable import Loom3D
 
-final class AnimationLayers3DTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class AnimationLayers3DTests: Loom3DTestCase {
     private func rig() throws -> Model3DAsset {
         let j0 = ModelPreviewPayload.Joint(name: "base", parentIndex: -1)
         var inv1 = matrix_identity_float4x4

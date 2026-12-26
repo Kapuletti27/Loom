@@ -8,13 +8,8 @@ import Metal
 import XCTest
 @testable import Loom3D
 
-final class SurfaceMapMetalTests: XCTestCase {
+final class SurfaceMapMetalTests: Loom3DTestCase {
     private static let wide = 512, high = 256
-
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
 
     private func bricks() throws -> (color: Data, relief: Data, finish: Data) {
         let wide = Self.wide, high = Self.high

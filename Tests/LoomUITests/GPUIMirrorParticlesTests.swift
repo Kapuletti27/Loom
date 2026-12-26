@@ -167,8 +167,7 @@ final class GPUIMirrorParticlesTests: XCTestCase {
         emitter.birthRate = 0
         emitter.emitterCells = [cell]
         let root = flipped(emitter)
-        let window = NSWindow(contentRect: root.bounds, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: root.bounds)
         let view = NSView(frame: root.bounds)
         view.wantsLayer = true
         window.contentView = view

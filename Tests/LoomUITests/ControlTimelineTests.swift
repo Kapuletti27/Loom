@@ -14,22 +14,7 @@ private final class AnimatedProbe: LoomNativeAnimatedControl {
 }
 
 @MainActor
-final class ControlTimelineTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func host(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-    }
-
+final class ControlTimelineTests: LoomUITestCase {
     func testParameterKeyframesReachTheControlOncePerFrameWhileRunningAndFireTheirEventsOnce() throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Reduce motion freezes the timeline") }
         let probe = AnimatedProbe()

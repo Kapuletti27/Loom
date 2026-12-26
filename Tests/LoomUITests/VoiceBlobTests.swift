@@ -3,17 +3,9 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomUI
 
-final class VoiceBlobTests: XCTestCase {
-    private var window: NSWindow?
-
+final class VoiceBlobTests: OneWindowTestCase {
     override func setUpWithError() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "Core Animation starts no animation without a display")
-    }
-
-    override func tearDown() {
-        window?.close()
-        window = nil
-        super.tearDown()
     }
 
     private final class CountedCycle: CABasicAnimation {
@@ -32,9 +24,7 @@ final class VoiceBlobTests: XCTestCase {
         let view = LoomView(document: try LoomCompiler.compile("""
         VoiceBlob(level: 1, max: 1, animated: true, blobs: [[0.5, 1], [0.7, 0.8], [0, 0]]).id("speaker")
         """), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         window.orderFrontRegardless()
         self.window = window
         view.updateNow()

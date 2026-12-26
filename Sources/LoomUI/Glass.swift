@@ -523,10 +523,6 @@ extension Renderer {
 }
 
 extension LoomView {
-    static func isInside(_ e: Element, _ ancestor: Element) -> Bool {
-        LoomGlassPressGeometry.isInside(e, ancestor)
-    }
-
     func pressedGlass(over e: Element) -> LoomPressedGlass? {
         GlassInteractionPlan.pressedAncestor(over: e, parent: { $0.parent }) { x in
             guard let entry = pressedGlass[ObjectIdentifier(x)], entry.element === x, entry.layer != nil else { return nil }

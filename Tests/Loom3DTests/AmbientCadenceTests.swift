@@ -6,12 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class AmbientCadenceTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class AmbientCadenceTests: Loom3DTestCase {
     func testAmbientOnlyScenesRunAt60HzUntilTheUserActs() throws {
         let doc = try LoomCompiler.compile("""
         state z = 8

@@ -381,12 +381,7 @@ public final class TextBlock {
     }
 
     func line(of byte: Int) -> Int {
-        var low = 0, high = lines
-        while low < high {
-            let middle = (low + high) / 2
-            if bounds[middle].upperBound <= byte { low = middle + 1 } else { high = middle }
-        }
-        return low
+        (0..<lines).prefixEnd { bounds[$0].upperBound <= byte }
     }
 
     func lines(around bytes: Range<Int>) -> Range<Int> {

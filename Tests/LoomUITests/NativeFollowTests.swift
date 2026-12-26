@@ -24,24 +24,13 @@ private final class OwnTrackedNative: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class NativeFollowTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class NativeFollowTests: LoomUITestCase {
     private func makeView(_ source: String, scrolls: Bool = true, followsOpacity: Bool = true, followsMotion: Bool = true) throws -> LoomView {
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.hostedViewsFollowScroll = scrolls
         view.mediaFollowsScroll = scrolls
         view.media = { _, _ in FollowedNative(followsOpacity: followsOpacity, followsMotion: followsMotion) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.updateNow()
         CATransaction.flush()
         return view
@@ -51,14 +40,6 @@ final class NativeFollowTests: XCTestCase {
         var found: [String: CAAnimation] = [:]
         for key in layer?.animationKeys() ?? [] where key.hasPrefix(LoomNativeFollow.keyPrefix) {
             if let animation = layer?.animation(forKey: key) { found[key] = animation }
-        }
-        return found
-    }
-
-    private func natives(_ view: LoomView) -> [NSView] {
-        var found: [NSView] = []
-        view.runtime.root.forEachDescendant { e in
-            if e.kind == .media, let v = view.nativeView(for: e) { found.append(v) }
         }
         return found
     }
@@ -482,9 +463,7 @@ final class NativeFollowTests: XCTestCase {
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.media = { _, _ in OwnTrackedNative() }
         view.structuralAnimation = 0.2
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.close() }
         view.updateNow()
         CATransaction.flush()

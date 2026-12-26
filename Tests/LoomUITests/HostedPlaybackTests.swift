@@ -44,9 +44,7 @@ final class HostedPlaybackTests: XCTestCase {
                 made.append(player)
                 return player
             }
-            let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view, style: [.titled])
             view.updateNow()
             let first = try XCTUnwrap(made.first)
             XCTAssertEqual(view.renderer.playingHosts.count, 1)
@@ -114,9 +112,7 @@ final class HostedPlaybackTests: XCTestCase {
         view.updateNow()
         view.refreshInlinePlayback()
         XCTAssertEqual(player?.playable, [])
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         XCTAssertFalse(window.isKeyWindow)
         let scroller = try XCTUnwrap(view.firstScroll())
@@ -163,9 +159,7 @@ final class HostedPlaybackTests: XCTestCase {
         let player = TestPlayer(key: "first", playbackVisibleAncestorID: "row")
         view.hostedLayers = { _ in player }
         view.updateNow()
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         let strip = try XCTUnwrap(view.element(id: "strip"))
         view.refreshInlinePlayback()
@@ -196,9 +190,7 @@ final class HostedPlaybackTests: XCTestCase {
         let assumed = LoomFrameClock.assumeVisible
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         view.updateNow()
         view.refreshInlinePlayback()
@@ -257,9 +249,7 @@ final class HostedPlaybackTests: XCTestCase {
         let assumed = LoomFrameClock.assumeVisible
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         view.updateNow()
         view.refreshInlinePlayback()
@@ -303,9 +293,7 @@ final class HostedPlaybackTests: XCTestCase {
         let assumed = LoomFrameClock.assumeVisible
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         view.updateNow()
         view.refreshInlinePlayback()
@@ -384,9 +372,7 @@ final class HostedPlaybackTests: XCTestCase {
             made.append(player)
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         let player = try XCTUnwrap(made.first)
         view.renderer.updateInlinePlayback(visible: view.bounds)
@@ -417,9 +403,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         defer {
             window.contentView = nil
             window.close()
@@ -486,9 +470,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer {
             window.contentView = nil
             window.close()
@@ -528,9 +510,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         defer {
             window.contentView = nil
             window.close()
@@ -582,9 +562,7 @@ final class HostedPlaybackTests: XCTestCase {
             let assumed = LoomFrameClock.assumeVisible
             LoomFrameClock.assumeVisible = true
             defer { LoomFrameClock.assumeVisible = assumed }
-            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             defer { window.close() }
             var rows = Array(1 ... 400)
             view.runtime.set("rows", .list(rows.map { .int($0) }))

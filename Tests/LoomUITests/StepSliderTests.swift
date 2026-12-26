@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class StepSliderTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class StepSliderTests: LoomUITestCase {
     private var savedLens: (() -> Bool)?
     private var savedReduceMotion: (() -> Bool)?
 
@@ -20,8 +19,6 @@ final class StepSliderTests: XCTestCase {
     override func tearDown() {
         if let savedLens { LoomControlLens.enabled = savedLens }
         if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -46,10 +43,7 @@ final class StepSliderTests: XCTestCase {
     private func makeView(source: String) throws -> (LoomView, Element, StepSliderLayer) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "slider"))
         return (view, e, try XCTUnwrap(e.renderObject as? StepSliderLayer))

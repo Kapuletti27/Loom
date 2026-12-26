@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class RowHeightHintTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RowHeightHintTests: LoomUITestCase {
     private static func height(_ k: Int) -> Double {
         Double(30 + (k * 37) % 90)
     }
@@ -37,10 +29,7 @@ final class RowHeightHintTests: XCTestCase {
                 return CGFloat(h)
             }
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.runtime.set("rows", rows(keys))
         view.updateNow()
         CATransaction.flush()

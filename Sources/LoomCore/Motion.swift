@@ -556,12 +556,7 @@ public struct LoomSpringCurve: Hashable {
 
     public func remaining(at time: Double) -> Double {
         guard time.isFinite else { return 0 }
-        if damping < 1 {
-            let dampedOmega = omega * (1 - damping * damping).squareRoot()
-            guard dampedOmega > 0 else { return 1 }
-            return exp(-damping * omega * time) * (cos(dampedOmega * time) + damping * omega / dampedOmega * sin(dampedOmega * time))
-        }
-        return (1 + omega * time) * exp(-omega * time)
+        return omega > 0 ? LoomResidualCurve.remaining(omega: omega, damping: damping, at: time) : 1
     }
 
     public func impulse(at time: Double) -> Double {

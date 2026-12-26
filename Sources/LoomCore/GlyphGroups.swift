@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 package struct LoomGlyphGroup: Equatable {
     package let location: Int
@@ -26,7 +27,7 @@ package struct LoomGlyphGroup: Equatable {
             } else if starts.count <= 64 {
                 next = starts.first { $0 > start } ?? runEnd
             } else {
-                let upper = starts.upperBound(of: start)
+                let upper = starts.prefixEnd { $0 <= start }
                 next = upper < starts.count ? starts[upper] : runEnd
             }
             let end = max(NSMaxRange(text.rangeOfComposedCharacterSequence(at: start)), min(next, runEnd))

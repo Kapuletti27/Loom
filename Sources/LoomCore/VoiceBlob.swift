@@ -121,32 +121,6 @@ public enum LoomVoiceBlobGeometry {
         return LoomVoiceBlobOutline(start: first, curves: curves)
     }
 
-    static func easeOut(_ x: Double) -> Double {
-        let p1x = 0.0, p2x = 0.58
-        let cx = 3 * p1x, bx = 3 * (p2x - p1x) - cx, ax = 1 - cx - bx
-        let cy = 0.0, by = 3.0 - cy, ay = 1 - cy - by
-        func sx(_ t: Double) -> Double { ((ax * t + bx) * t + cx) * t }
-        func dx(_ t: Double) -> Double { (3 * ax * t + 2 * bx) * t + cx }
-        var t = x
-        for _ in 0 ..< 8 {
-            let e = sx(t) - x
-            if abs(e) < 1e-7 { break }
-            let d = dx(t)
-            if abs(d) < 1e-6 { break }
-            t -= e / d
-        }
-        if abs(sx(t) - x) > 1e-5 {
-            var lo = 0.0, hi = 1.0
-            t = x
-            for _ in 0 ..< 40 {
-                let v = sx(t)
-                if abs(v - x) < 1e-7 { break }
-                if v < x { lo = t } else { hi = t }
-                t = (lo + hi) / 2
-            }
-        }
-        return ((ay * t + by) * t + cy) * t
-    }
 }
 
 public struct LoomVoiceBlobMorph {
@@ -164,7 +138,7 @@ public struct LoomVoiceBlobMorph {
     private func progress(at now: Double) -> CGFloat? {
         guard let cycle else { return nil }
         let t = max(0, min(1, (now - cycle.begin) / cycle.duration))
-        return CGFloat(LoomVoiceBlobGeometry.easeOut(t))
+        return CGFloat(LoomAnimationTiming.bezier(0, 0, 0.58, 1, t))
     }
 
     public func points(at now: Double) -> [CGPoint]? {

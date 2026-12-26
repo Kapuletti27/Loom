@@ -483,40 +483,25 @@ private struct AsciiCellPass {
         var lumaSum: Float = 0, sqSum: Float = 0, depthSum: Float = 0
         var skyCount = 0, silCount = 0
         let xBase = x * sx, yBase = y * sy
-        if hasEdges {
-            for j in 0..<sy {
-                let row = rowSpan[yBase + j]
-                for i in 0..<sx {
-                    let p = row + colSpan[xBase + i], info = infoSpan[p]
+        for j in 0..<sy {
+            let row = rowSpan[yBase + j]
+            for i in 0..<sx {
+                let p = row + colSpan[xBase + i], info = infoSpan[p]
+                if hasEdges {
                     let code = edgeSpan[p]
                     if code > 0 {
                         votes &+= 1 << (UInt32((code - 1) & 3) * 8)
                         if code > 4 { silCount &+= 1 }
                     }
-                    let start = p * 4
-                    let r = Int(pixSpan[start]), g = Int(pixSpan[start + 1]), b = Int(pixSpan[start + 2])
-                    sumR += unitSpan[r]; sumG += unitSpan[g]; sumB += unitSpan[b]
-                    let luma = lrSpan[r] + lgSpan[g] + lbSpan[b]
-                    lumaSum += luma
-                    sqSum += luma * luma
-                    if info.x == 255 { skyCount &+= 1 } else { depthSum += unitSpan[Int(info.x)] }
-                    styles &+= 1 << (UInt64(min(info.y, 7)) * 8)
                 }
-            }
-        } else {
-            for j in 0..<sy {
-                let row = rowSpan[yBase + j]
-                for i in 0..<sx {
-                    let p = row + colSpan[xBase + i], info = infoSpan[p]
-                    let start = p * 4
-                    let r = Int(pixSpan[start]), g = Int(pixSpan[start + 1]), b = Int(pixSpan[start + 2])
-                    sumR += unitSpan[r]; sumG += unitSpan[g]; sumB += unitSpan[b]
-                    let luma = lrSpan[r] + lgSpan[g] + lbSpan[b]
-                    lumaSum += luma
-                    sqSum += luma * luma
-                    if info.x == 255 { skyCount &+= 1 } else { depthSum += unitSpan[Int(info.x)] }
-                    styles &+= 1 << (UInt64(min(info.y, 7)) * 8)
-                }
+                let start = p * 4
+                let r = Int(pixSpan[start]), g = Int(pixSpan[start + 1]), b = Int(pixSpan[start + 2])
+                sumR += unitSpan[r]; sumG += unitSpan[g]; sumB += unitSpan[b]
+                let luma = lrSpan[r] + lgSpan[g] + lbSpan[b]
+                lumaSum += luma
+                sqSum += luma * luma
+                if info.x == 255 { skyCount &+= 1 } else { depthSum += unitSpan[Int(info.x)] }
+                styles &+= 1 << (UInt64(min(info.y, 7)) * 8)
             }
         }
         result.sum = F3(sumR, sumG, sumB)

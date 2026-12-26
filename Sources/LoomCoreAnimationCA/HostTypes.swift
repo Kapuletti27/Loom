@@ -965,15 +965,19 @@ extension CGColor {
 }
 
 extension CGContext {
+    package func configureGlyphs(smooth: Bool) {
+        setAllowsAntialiasing(true)
+        setShouldAntialias(true)
+        setAllowsFontSubpixelPositioning(true)
+        setShouldSubpixelPositionFonts(true)
+        setAllowsFontSmoothing(smooth)
+        setShouldSmoothFonts(smooth)
+    }
+
     package func drawPlaceholder(_ line: CTLine, at point: CGPoint, height: Int, scale: CGFloat) {
         translateBy(x: 0, y: CGFloat(height))
         scaleBy(x: scale, y: -scale)
-        setAllowsFontSubpixelPositioning(true)
-        setShouldSubpixelPositionFonts(true)
-        setAllowsAntialiasing(true)
-        setShouldAntialias(true)
-        setAllowsFontSmoothing(scale == 1)
-        setShouldSmoothFonts(scale == 1)
+        configureGlyphs(smooth: scale == 1)
         textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         textPosition = point
         CTLineDraw(line, self)

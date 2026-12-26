@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class SwipeDragTests: XCTestCase {
+final class SwipeDragTests: VisibleWindowTestCase {
     static let behaviour = [
         "onSwipeDrag claims a horizontal swipe over its row like reveal and reports began, changed and ended with progress, velocity and translation",
         "progress is the translation over the row width, clamped to -1...1, negative when the content moves left",
@@ -12,23 +12,6 @@ final class SwipeDragTests: XCTestCase {
         "a vertical swipe scrolls and reports nothing; momentum after the end is swallowed",
         "a swipe that starts over an overflowing horizontal strip in the row is left to the strip",
     ]
-
-    private var window: NSWindow?
-    private var ignoredOcclusion = false
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
 
     private func make(leading: Bool = true, trailing: Bool = true, strip: Bool = false) throws -> (LoomView, () -> [LoomRecord]) {
         let stripView = strip ? """
@@ -47,8 +30,7 @@ final class SwipeDragTests: XCTestCase {
             }
         }.fillWidth().fillHeight()
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         view.hostedViewsFollowScroll = true
         var clock: CFTimeInterval = 0

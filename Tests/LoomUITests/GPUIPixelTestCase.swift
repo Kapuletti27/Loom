@@ -15,10 +15,6 @@ class GPUIPixelTestCase: XCTestCase {
     private var width: Int { Int(size.width * scale) }
     private var height: Int { Int(size.height * scale) }
 
-    func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
-    }
-
     func makeRoot() -> CALayer {
         let root = CALayer()
         root.isGeometryFlipped = true

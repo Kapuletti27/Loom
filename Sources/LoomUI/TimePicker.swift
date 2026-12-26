@@ -452,12 +452,7 @@ final class LoomTimeTextLayer: CALayer {
         let x = ((bounds.width - m.size.width) / 2).rounded()
         let y = ((bounds.height - m.size.height) / 2).rounded()
         let pen = centered ? (m.size.width - m.width) / 2 : 0
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(contentsScale == 1)
-        ctx.setShouldSmoothFonts(contentsScale == 1)
+        ctx.configureGlyphs(smooth: contentsScale == 1)
         ctx.setFillColor(color)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = CGPoint(x: x + pen, y: y + m.baseline)

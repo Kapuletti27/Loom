@@ -40,15 +40,7 @@ private final class MovingPlugin: LoomViewPlugin {
     func detach(_: LoomView) {}
 }
 
-final class RowPinsTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RowPinsTests: LoomUITestCase {
     private func pair(_ pins: String, rows: Int = 40, media: LoomNativeControlFactory? = nil) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
         let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
         let list = LoomView(document: try LoomCompiler.compile("""
@@ -61,8 +53,7 @@ final class RowPinsTests: XCTestCase {
         """), frame: frame, trust: .app)
         let overlay = LoomView(document: try LoomCompiler.compile(pins), frame: frame, trust: .app)
         if let media { overlay.media = media }
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let host = NSView(frame: frame)
         host.addSubview(list)
         host.addSubview(overlay)
@@ -82,33 +73,6 @@ final class RowPinsTests: XCTestCase {
 
     private func scroll(_ view: LoomView, _ scroll: Element, to offset: CGFloat) {
         view.scroll(scroll, by: offset - scroll.scrollOffset.y)
-    }
-
-    private func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
-
-    private func fling(_ view: LoomView, step: CGFloat) throws {
-        let frame = 1.0 / 120
-        var clock = CACurrentMediaTime()
-        view.layerScrollMotion.glide.now = { clock }
-        func send(_ dy: CGFloat, _ phase: Int64) throws {
-            view.scrollWheel(with: try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
-            view.layerScrollMotion.tick(frame)
-            clock += frame
-        }
-        try send(0, 128)
-        try send(step, 1)
-        for _ in 0 ..< 9 { try send(step, 2) }
-        try send(0, 4)
-        for _ in 0 ..< 3 {
-            clock += frame
-            view.layerScrollMotion.tick(frame)
-        }
     }
 
     func testTheScrollThumbFliesOnTheSameTrackAsTheRows() throws {
@@ -592,10 +556,7 @@ final class RowPinsTests: XCTestCase {
             context.makeGlassGroup = { _ in HostedGlassGroupView() }
             let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
             let view = LoomView(document: document, context: context, frame: frame, trust: .app)
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, frame: frame)
             view.updateNow()
             var found: [String] = []
             for id in ["date", "field", "button"] {

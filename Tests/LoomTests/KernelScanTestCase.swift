@@ -19,12 +19,4 @@ class KernelScanTestCase: XCTestCase {
         limit = VM.stepLimit - steps + 1
         XCTAssertNil(fused.run(slots, ValueBuffer(locals), nil, program, &limit), message(), file: file, line: line)
     }
-
-    private func same(_ a: Value?, _ b: Value?) -> Bool {
-        switch (a, b) {
-        case (nil, nil): return true
-        case let (a?, b?): return KConstant.identical(a, b)
-        default: return false
-        }
-    }
 }

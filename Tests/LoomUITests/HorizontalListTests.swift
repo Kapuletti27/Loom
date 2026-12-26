@@ -23,9 +23,7 @@ final class HorizontalListTests: XCTestCase {
     func make(_ items: Value, rightToLeft: Bool = false) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 80))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         if rightToLeft { view.userInterfaceLayoutDirection = .rightToLeft }
         view.runtime.set("items", items)
         view.updateNow()

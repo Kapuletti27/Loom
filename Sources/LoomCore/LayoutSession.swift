@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct LoomListStamps {
     private let lists: [(list: Element, stamp: UInt32)]
@@ -353,7 +354,7 @@ public final class LoomLayoutSession {
         let shown = window.shownRows
         if let plan = rows.lazyState.plannedRows, plan.rows.overlaps(shown) { return }
         let first = window.firstBuiltRow(from: window.top - window.length * margin)
-        rows.lazyState.plannedRows = (first..<max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + margin))), rows.rowCount)
+        rows.lazyState.plannedRows = (first..<max(first, rows.rowOffsets.prefixEnd { $0 <= window.top + window.length * (1 + margin) }), rows.rowCount)
     }
 
     private func buildPlannedRows(_ rows: Element, in window: RowWindow, ahead: CGFloat) -> Bool {
@@ -408,7 +409,7 @@ public final class LoomLayoutSession {
             let (keep, slack) = keptViewports(of: rows)
             func bounds(_ viewports: CGFloat) -> (first: Int, end: Int) {
                 let first = firstKeptRow(in: window, from: window.top - window.length * viewports)
-                return (first, max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + viewports))))
+                return (first, max(first, rows.rowOffsets.prefixEnd { $0 <= window.top + window.length * (1 + viewports) }))
             }
             let loose = bounds(keep + slack)
             guard span.lowerBound < loose.first || span.upperBound >= loose.end else { continue }
@@ -434,7 +435,7 @@ public final class LoomLayoutSession {
 
     private func firstKeptRow(in window: RowWindow, from position: CGFloat) -> Int {
         guard hostRules.rowKeep != nil else { return window.firstBuiltRow(from: position) }
-        let row = max(0, window.rows.rowOffsets.lowerBound(of: position) - 1)
+        let row = max(0, window.rows.rowOffsets.prefixEnd { $0 < position } - 1)
         return window.rows.isLazyGrid ? window.rows.gridRowStart(row) : row
     }
 
@@ -727,7 +728,7 @@ struct RowWindow {
 
     var shownRows: Range<Int> {
         let first = firstBuiltRow(from: top)
-        return first..<max(first, rows.rowOffsets.lowerBound(of: top + length))
+        return first..<max(first, rows.rowOffsets.prefixEnd { $0 < top + length })
     }
 
     var mirroredWidth: CGFloat { mirroredExtent == nil ? 0 : scroll?.frame.width ?? 0 }
@@ -735,7 +736,7 @@ struct RowWindow {
     var scrollOffset: CGFloat { (horizontal ? scroll?.scrollOffset.x : scroll?.scrollOffset.y) ?? 0 }
 
     func firstRow(from position: CGFloat) -> Int {
-        let row = max(0, rows.rowOffsets.upperBound(of: position) - 1)
+        let row = max(0, rows.rowOffsets.prefixEnd { $0 <= position } - 1)
         return rows.isLazyGrid ? rows.gridRowStart(row) : row
     }
 

@@ -131,9 +131,7 @@ final class TransitionSideCurveTests: XCTestCase {
 
     func testAViewThatLeavesWhileItGrowsShrinksFromTheSizeOnScreen() throws {
         let view = try make("grow/8/linear|shrink/8/linear")
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         CATransaction.flush()
         _ = try appear(view)

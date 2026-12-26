@@ -12,10 +12,6 @@ final class NestedCullingTests: XCTestCase {
         return view
     }
 
-    func pumpIdle(_ view: LoomView) {
-        for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
-    }
-
     func texts(_ view: LoomView) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element) {

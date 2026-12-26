@@ -12,10 +12,6 @@ final class BlurAnimationTests: XCTestCase {
         return view
     }
 
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
-    }
-
     private func radius(_ l: CALayer) -> Double? {
         (l.value(forKeyPath: LoomBlur.keyPath) as? NSNumber)?.doubleValue
     }
@@ -89,9 +85,7 @@ final class BlurAnimationTests: XCTestCase {
             Rect().frame(width: 40, height: 40).fill(.accent).keyframes(scaleY: playing ? [1, 4] : [], duration: 1, repeat: true, autoreverse: true, offset: 0.5).id("b")
         }
         """)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.contentView = nil; window.close() }
         CATransaction.flush()
         let settling = try layer(view, "a"), snapping = try layer(view, "b")

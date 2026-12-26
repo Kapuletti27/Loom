@@ -35,10 +35,10 @@
         if first != second { self[max(first, second)] = min(first, second) }
     }
 
-    @inlinable package mutating func join<List: WorldBuffer, States: WorldBuffer, Sims: WorldBuffer>(
-        _ bodies: List, _ states: States, _ sims: Sims, contacts: List, joints: List, wakingAllowed: Bool,
+    @inlinable package mutating func join<State: IslandState, Sim: IslandSim>(
+        _ bodies: PhysicsBuffer<Int32>, _ states: PhysicsBuffer<State>, _ sims: PhysicsBuffer<Sim>, contacts: PhysicsBuffer<Int32>, joints: PhysicsBuffer<Int32>, wakingAllowed: Bool,
         contact: (Int32) -> (Int32, Int32), joint: (Int32) -> (Int32, Int32)
-    ) -> Bool where List.Element == Int32, States.Element: IslandState, Sims.Element: IslandSim {
+    ) -> Bool {
         resize(states.count)
         for k in 0..<bodies.count {
             let i = Int(bodies[k])
@@ -69,9 +69,9 @@
         return true
     }
 
-    @inlinable package mutating func sleep<List: WorldBuffer, States: WorldBuffer, Sims: WorldBuffer>(
-        _ bodies: List, _ states: States, _ sims: Sims, after timeToSleep: Float, platform: (Int32) -> Void
-    ) -> Int where List.Element == Int32, States.Element: IslandState, Sims.Element: IslandSim {
+    @inlinable package mutating func sleep<State: IslandState, Sim: IslandSim>(
+        _ bodies: PhysicsBuffer<Int32>, _ states: PhysicsBuffer<State>, _ sims: PhysicsBuffer<Sim>, after timeToSleep: Float, platform: (Int32) -> Void
+    ) -> Int {
         var awakeCount = 0
         for k in 0..<bodies.count {
             let i = Int(bodies[k]), flags = states[i].flags
@@ -118,15 +118,7 @@
     var sleepTime: Float { get set }
 }
 
-@usableFromInline package protocol WorldBuffer {
-    associatedtype Element
-    var count: Int { get }
-    subscript(i: Int) -> Element { get nonmutating set }
-    mutating func append(_ x: Element)
-    mutating func removeAll()
-}
-
-extension WorldBuffer where Element == Int32 {
+extension PhysicsBuffer where T == Int32 {
     @inlinable package mutating func list(_ count: Int, where holds: (Int) -> Bool) {
         removeAll()
         for i in 0..<count where holds(i) { append(Int32(i)) }

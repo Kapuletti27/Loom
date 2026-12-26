@@ -35,13 +35,6 @@ final class HotUpdateTests: XCTestCase {
     }
     """
 
-    func frames(_ e: Element, _ out: inout [CGRect]) {
-        for c in e.layoutChildren {
-            out.append(c.frame)
-            frames(c, &out)
-        }
-    }
-
     func clearAsRenderer(_ e: Element, keepChildrenTouched: Bool) {
         e.touched = keepChildrenTouched && e.parent != nil
         e.dirty = []

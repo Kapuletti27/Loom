@@ -6,11 +6,7 @@ import simd
 import LoomCompiler
 import LoomCore
 
-final class Loom3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-    }
-
+final class Loom3DTests: Loom3DTestCase {
     func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 300)) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)

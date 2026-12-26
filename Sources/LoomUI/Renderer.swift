@@ -1606,6 +1606,10 @@ final class Renderer {
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
         FlatRasterizer.shared.flush()
+        endPass()
+    }
+
+    private func endPass() {
         if mediaDust.count > 0 { cutMediaDust() }
         if !liveGlassGroups.isEmpty || !pendingBlendingGlass.isEmpty { placeGlassGroups() }
         if gradientSpaces.hasBindings { gradientSpaces.resample(in: root) }
@@ -1727,17 +1731,7 @@ final class Renderer {
             let radius = l.cornerRadius > 0 ? l.cornerRadius : (l.owner?.style.cornerRadius ?? 0)
             LoomCardFlip.start(host: l, from: image, cornerRadius: radius, continuousCorners: LoomCardFlip.continuousCorners(l))
         }
-        if mediaDust.count > 0 { cutMediaDust() }
-        if !liveGlassGroups.isEmpty || !pendingBlendingGlass.isEmpty { placeGlassGroups() }
-        if gradientSpaces.hasBindings { gradientSpaces.resample(in: root) }
-        if hasPendingImagePriorities { updateImagePriorities() }
-        if !viewportImages.isEmpty { placeViewportImages() }
-        glassMotionPassStart = nil
-        CATransaction.commit()
-        if !metalGlass.isEmpty { scheduleMetalGlass() }
-        matched.clear()
-        if !revealShifts.isEmpty { revealShifts.removeAll() }
-        imageHandoff.removeAll()
+        endPass()
         initial = false
     }
 
@@ -2194,13 +2188,7 @@ final class Renderer {
     }
 
     func isLifted(_ e: Element) -> Bool {
-        guard let g = lifted else { return false }
-        var p: Element? = e
-        while let x = p {
-            if x === g { return true }
-            p = x.parent
-        }
-        return false
+        lifted.map { LoomShakeMotion.isDescendant(e, of: $0) } == true
     }
 
     func presentationHost(for element: Element) -> LoomPresentationHost? {

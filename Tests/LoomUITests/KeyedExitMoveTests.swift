@@ -12,10 +12,6 @@ final class KeyedExitMoveTests: XCTestCase {
         return view
     }
 
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
-    }
-
     private let cluster = """
     state items = ["a", "b", "c"]
     HStack(spacing: 0) {

@@ -4,12 +4,7 @@ import XCTest
 @testable import LoomUI
 @testable import LoomTools
 
-final class EditorSaveTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class EditorSaveTests: LoomUITestCase {
     func testSaveReportsAnOverrideTheScreenWouldRefuse() throws {
         let (editor, written) = try makeEditor(#"""
         import host

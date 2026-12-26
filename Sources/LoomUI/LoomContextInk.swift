@@ -166,12 +166,7 @@ public final class LoomContextInk {
                 let matrix = context.textMatrix
                 let position = context.textPosition
                 let smoothing = smooth || abs(context.userSpaceToDeviceSpaceTransform.d) == 1
-                context.setAllowsFontSubpixelPositioning(true)
-                context.setShouldSubpixelPositionFonts(true)
-                context.setAllowsAntialiasing(true)
-                context.setShouldAntialias(true)
-                context.setAllowsFontSmoothing(smoothing)
-                context.setShouldSmoothFonts(smoothing)
+                context.configureGlyphs(smooth: smoothing)
                 context.translateBy(x: line.origin.x, y: line.origin.y)
                 context.scaleBy(x: 1, y: -1)
                 context.textMatrix = .identity

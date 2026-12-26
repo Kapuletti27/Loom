@@ -7,12 +7,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class DrawableRelayTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class DrawableRelayTests: Loom3DTestCase {
     private func layer(_ metal: Metal3D) -> CAMetalLayer {
         let layer = CAMetalLayer()
         layer.device = metal.device

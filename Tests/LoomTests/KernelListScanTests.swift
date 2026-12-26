@@ -11,10 +11,6 @@ final class KernelListScanTests: KernelScanTestCase {
         .list([.int(1)]), .list([.double(1)]), .list([]), .record(["id": .string("a"), "n": .int(1)]), .record(["id": .string("b")]), .record([:]),
     ]
 
-    private func scans(_ kernel: Kernel) -> Int {
-        kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
-    }
-
     private func pair(_ op: EachOp, _ body: [Instr], speculate: Bool = true) throws -> (Kernel, Kernel, [Expr]) {
         let program = [Expr(code: [.slot(0), .each(op, 1, 1)]), Expr(code: body)]
         let fused = try XCTUnwrap(Kernel.build(0, program, speculate: speculate))

@@ -417,14 +417,14 @@ final class RadialProgressLayer: LoomLayer {
     func waits(outside viewport: CGRect?, of root: CALayer?) -> Bool {
         guard let viewport, let root else { return false }
         return RadialProgressPresentationPolicy.waitsOutsideViewport(now: now(), horizon: horizon,
-                                                                     isInsideRoot: isInside(root),
+                                                                     isInsideRoot: isDescendant(of: root),
                                                                      frameInRoot: convert(bounds, to: root),
                                                                      viewport: viewport)
     }
 
     func startTicking() {
         guard ticker == nil else { return }
-        if let view = hostView, view.layer.map({ isInside($0) }) == true {
+        if let view = hostView, view.layer.map({ isDescendant(of: $0) }) == true {
             ticker = RadialTicker.add(self, view: view)
             return
         }
@@ -442,15 +442,6 @@ final class RadialProgressLayer: LoomLayer {
         }
         hostView = view
         ticker = RadialTicker.add(self, view: view)
-    }
-
-    private func isInside(_ root: CALayer) -> Bool {
-        var l: CALayer? = superlayer
-        while let c = l {
-            if c === root { return true }
-            l = c.superlayer
-        }
-        return false
     }
 
     func reviveRotation() {

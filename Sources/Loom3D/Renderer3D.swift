@@ -2964,14 +2964,17 @@ final class SceneRenderer {
                     enc.setDepthStencilState(metal.depthLess)
                 }
             }
-            if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
-                enc.setRenderPipelineState(dustPipeline)
+            func startCards(_ pipeline: MTLRenderPipelineState) {
+                enc.setRenderPipelineState(pipeline)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setCullMode(.none)
                 enc.setVertexBuffer(buffer, offset: 0, index: 2)
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+            }
+            if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
+                startCards(dustPipeline)
                 var instance = Instance3D(m: M3D.identity, color: 0xFFFF_FFFF, params: 1, boneOffset: Float(0).bitPattern, boneCount: 1)
                 var still = GrassLiveGPU()
                 enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
@@ -2987,13 +2990,7 @@ final class SceneRenderer {
                 }
             }
             if !visibleGrass.isEmpty, atlas != nil, let grassPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
-                enc.setRenderPipelineState(grassPipeline)
-                enc.setDepthStencilState(metal.depthLess)
-                enc.setCullMode(.none)
-                enc.setVertexBuffer(buffer, offset: 0, index: 2)
-                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.setFragmentTexture(shadowMap, index: 0)
-                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                startCards(grassPipeline)
                 for n in visibleGrass {
                     guard let grass = n.grass, let cards = grass.gpu(metal.device) else { continue }
                     var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern, boneCount: UInt32(grass.weight))
@@ -3006,13 +3003,7 @@ final class SceneRenderer {
                 }
             }
             if !particleDraws.isEmpty, atlas != nil, let particlePipeline = pipes != nil ? glyphResources?.particlesGBuffer : glyphResources?.particles {
-                enc.setRenderPipelineState(particlePipeline)
-                enc.setDepthStencilState(metal.depthLess)
-                enc.setCullMode(.none)
-                enc.setVertexBuffer(buffer, offset: 0, index: 2)
-                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.setFragmentTexture(shadowMap, index: 0)
-                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                startCards(particlePipeline)
                 let target = scene.particleCentre
                 let heights = particleRanks.collisionReach.flatMap { particleHeights.update(scene: scene, center: SIMD2(target.x, target.z), extent: $0, device: metal.device) }
                 particleRanks.forEachSystem(in: scene, heights: heights == nil ? nil : particleHeights.field) { spec, system in

@@ -597,6 +597,16 @@ extension Renderer {
 
     static let screenCanvas = CGSize(width: -1, height: -1)
 
+    private func gradientColors(of items: [Value]) -> [CGColor] {
+        if let cached = gradientColors, cached.items == items { return cached.colors }
+        let known = gradientColorCache[items], colors = known ?? items.map { theme.color(ColorRef($0), default: "clear") }
+        gradientColors = (items, colors)
+        guard known == nil else { return colors }
+        if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
+        gradientColorCache[items] = colors
+        return colors
+    }
+
     private func applyShimmer(_ l: LoomLayer, _ e: Element, _ s: ElementStyle, _ fx: inout LoomEffectSublayers) -> Bool {
         guard case let .record(g) = s.gradient, g["type"]?.text == "shimmer", case let .list(items)? = g["colors"], items.count >= 2 else {
             fx.shimmer?.removeFromSuperlayer()
@@ -647,18 +657,7 @@ extension Renderer {
             band = container.band
         }
         let bounds = l.bounds
-        let colors: [CGColor]
-        if let cached = gradientColors, cached.items == items {
-            colors = cached.colors
-        } else if let cached = gradientColorCache[items] {
-            colors = cached
-            gradientColors = (items, cached)
-        } else {
-            colors = items.map { theme.color(ColorRef($0), default: "clear") }
-            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
-            gradientColorCache[items] = colors
-            gradientColors = (items, colors)
-        }
+        let colors = gradientColors(of: items)
         let base = colors[0], shine = colors[1]
         let fill = colors.count > 2 ? colors[2] : base
         if host.backgroundColor != base { host.backgroundColor = base }
@@ -753,18 +752,7 @@ extension Renderer {
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }
         layer.applied = gradient
         layer.appliedTheme = themeGeneration
-        let colors: [CGColor]
-        if let cached = gradientColors, cached.items == items {
-            colors = cached.colors
-        } else if let cached = gradientColorCache[items] {
-            colors = cached
-            gradientColors = (items, cached)
-        } else {
-            colors = items.map { theme.color(ColorRef($0), default: "clear") }
-            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
-            gradientColorCache[items] = colors
-            gradientColors = (items, colors)
-        }
+        let colors = gradientColors(of: items)
         let plan = LoomGradientPlan(g, colorCount: items.count)
         let ordered = plan.locations.map { LoomGradientPlan.orderedStops(stops: $0, colors: colors) }
         layer.colors = ordered?.colors ?? (colors.count == 1 ? [colors[0], colors[0]] : colors)

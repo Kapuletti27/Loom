@@ -651,7 +651,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 
     private func applyAppearance() {
-        layer?.backgroundColor = EditorDesign.sidebarBackground(dark: isDark).cgColor
+        layer?.backgroundColor = EditorDesignPalette.sidebarBackground(dark: isDark).color.cgColor
     }
 
     private func build() {

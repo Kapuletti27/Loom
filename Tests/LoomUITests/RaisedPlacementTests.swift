@@ -25,9 +25,7 @@ final class RaisedPlacementTests: XCTestCase {
         """)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         view.media = { _, _ in PlainMedia() }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         XCTAssertFalse(view.renderer.raised.isEmpty)

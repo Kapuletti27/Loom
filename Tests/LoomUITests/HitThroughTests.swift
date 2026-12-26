@@ -4,24 +4,12 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class FlippedContainer: NSView {
-    override var isFlipped: Bool { true }
-}
-
 private final class Box: LoomNativeControl {
     let view = NSView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class HitThroughTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class HitThroughTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> (LoomView, NSView, FlippedContainer) {
         let size = NSSize(width: 300, height: 200)
         let doc = try LoomCompiler.compile(source)
@@ -33,17 +21,10 @@ final class HitThroughTests: XCTestCase {
         view.passesThroughUnpainted = true
         view.media = { _, _ in Box() }
         container.addSubview(view)
-        let window = NSWindow(contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = container
-        windows.append(window)
+        keepWindow(container, deferred: true)
         view.updateNow()
         CATransaction.flush()
         return (view, below, container)
-    }
-
-    private func hit(_ container: NSView, _ p: CGPoint) -> NSView? {
-        container.hitTest(container.convert(p, to: container.superview))
     }
 
     func testARaisedScrollViewIsNotPaintedOutsideItsFrame() throws {

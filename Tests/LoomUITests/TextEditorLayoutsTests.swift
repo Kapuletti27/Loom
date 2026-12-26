@@ -4,15 +4,6 @@ import LoomCore
 import XCTest
 
 final class TextEditorLayoutsTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ (state >> 29)
-        }
-    }
-
     private final class Editor: LoomTextEditor {
         let size: CGSize
 

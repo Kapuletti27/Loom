@@ -6,12 +6,7 @@ import LoomCore
 import LoomModelPayload
 import LoomUI
 
-final class GlyphVariantLimitTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class GlyphVariantLimitTests: Loom3DTestCase {
     static func manyMaterials(_ count: Int) -> ModelPreviewPayload {
         var meshes: [ModelPreviewPayload.Mesh] = [], materials: [ModelPreviewPayload.Material] = []
         for k in 0..<count {

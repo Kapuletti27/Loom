@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyFirstRowProbeTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LazyFirstRowProbeTests: LoomUITestCase {
     private func make(rowHeight: Int, count: Int, meta: String = "") throws -> LoomView {
         let doc = try LoomCompiler.compile("""
         \(meta)
@@ -24,10 +16,7 @@ final class LazyFirstRowProbeTests: XCTestCase {
         }
         """)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 800))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.runtime.set("rows", .list((0..<count).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()

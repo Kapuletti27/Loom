@@ -77,11 +77,11 @@ final class DemoToolPane: NSView {
 
     private func applyAppearance() {
         let dark = isDark
-        headerBar.layer?.backgroundColor = EditorDesign.chromeBackground(dark: dark).cgColor
-        separator.layer?.backgroundColor = EditorDesign.separator(dark: dark).cgColor
-        let bg = EditorDesign.editorBackground(dark: dark)
+        headerBar.layer?.backgroundColor = EditorDesignPalette.chromeBackground(dark: dark).color.cgColor
+        separator.layer?.backgroundColor = EditorDesignPalette.separator(dark: dark).color.cgColor
+        let bg = EditorDesignPalette.editorBackground(dark: dark).color
         output.backgroundColor = bg
-        output.textColor = EditorDesign.text(dark: dark)
+        output.textColor = EditorDesignPalette.text(dark: dark).color
         scroll.backgroundColor = bg
     }
 
@@ -100,7 +100,7 @@ final class DemoToolPane: NSView {
             para.lineSpacing = 2.5
             output.textStorage?.setAttributedString(NSAttributedString(string: newValue, attributes: [
                 .font: (LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont),
-                .foregroundColor: EditorDesign.text(dark: isDark),
+                .foregroundColor: EditorDesignPalette.text(dark: isDark).color,
                 .paragraphStyle: para,
             ]))
         }
@@ -207,9 +207,9 @@ final class SidebarRowView: NSTableRowView {
             yRadius: EditorToolViewsPolicy.rowPillCornerRadius
         )
         if isRowSelected {
-            EditorDesign.listSelection(dark: isDark).setFill()
+            EditorDesignPalette.listSelection(dark: isDark).color.setFill()
         } else {
-            EditorDesign.listHover(dark: isDark).setFill()
+            EditorDesignPalette.listHover(dark: isDark).color.setFill()
         }
         path.fill()
     }
@@ -303,7 +303,7 @@ final class SidebarItemCellView: NSTableCellView {
 
     func applyAppearance(dark: Bool) {
         if isItemSelected {
-            let fg = EditorDesign.listSelectionText(dark: dark)
+            let fg = EditorDesignPalette.listSelectionText(dark: dark).color
             titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
             titleLabel.textColor = fg
             subtitleLabel.textColor = fg.withAlphaComponent(0.84)
@@ -311,10 +311,10 @@ final class SidebarItemCellView: NSTableCellView {
             if #available(macOS 10.14, *) { iconView.contentTintColor = fg }
         } else {
             titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-            titleLabel.textColor = EditorDesign.text(dark: dark)
-            subtitleLabel.textColor = EditorDesign.secondary(dark: dark)
-            inlineDetailLabel.textColor = EditorDesign.muted(dark: dark)
-            if #available(macOS 10.14, *) { iconView.contentTintColor = EditorDesign.accent(dark: dark) }
+            titleLabel.textColor = EditorDesignPalette.text(dark: dark).color
+            subtitleLabel.textColor = EditorDesignPalette.secondary(dark: dark).color
+            inlineDetailLabel.textColor = EditorDesignPalette.muted(dark: dark).color
+            if #available(macOS 10.14, *) { iconView.contentTintColor = EditorDesignPalette.accent(dark: dark).color }
         }
     }
 }
@@ -366,13 +366,13 @@ final class SidebarSectionHeaderCell: NSTableCellView {
     }
 
     func applyAppearance(dark: Bool) {
-        let color = EditorDesign.sectionHeader(dark: dark)
+        let color = EditorDesignPalette.sectionHeader(dark: dark).color
         let current = titleLabel.stringValue
         if !current.isEmpty {
             LoomCoreTextBackend.Label(current, font: .systemFont(ofSize: 11, weight: .medium),
                                       color: color.cgColor, kern: 0.4).apply(to: titleLabel)
         }
-        countLabel.textColor = EditorDesign.muted(dark: dark)
-        if #available(macOS 10.14, *) { chevron.contentTintColor = EditorDesign.muted(dark: dark) }
+        countLabel.textColor = EditorDesignPalette.muted(dark: dark).color
+        if #available(macOS 10.14, *) { chevron.contentTintColor = EditorDesignPalette.muted(dark: dark).color }
     }
 }

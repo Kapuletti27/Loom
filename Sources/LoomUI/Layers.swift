@@ -995,6 +995,18 @@ final class TextRasterizer {
         for h in hosted { h.layer.finishContents(h.image, version: h.version) }
     }
 
+    private static func shared(_ jobs: [Job]) -> (first: [Int], slot: [Int]) {
+        var unique: [Key: Int] = [:], first: [Int] = []
+        unique.reserveCapacity(jobs.count)
+        let slot = jobs.enumerated().map { i, j -> Int in
+            if !j.banded, let k = unique[j.plan.key] { return k }
+            if !j.banded { unique[j.plan.key] = first.count }
+            first.append(i)
+            return first.count - 1
+        }
+        return (first, slot)
+    }
+
     private func drawSyncJobs() {
         var taken: [Job] = []
         swap(&taken, &syncJobs)
@@ -1008,19 +1020,7 @@ final class TextRasterizer {
             return
         }
         let jobs = taken
-        var unique: [Key: Int] = [:]
-        unique.reserveCapacity(jobs.count)
-        var first: [Int] = []
-        var slot: [Int] = []
-        for (i, j) in jobs.enumerated() {
-            if !j.banded, let k = unique[j.plan.key] {
-                slot.append(k)
-            } else {
-                if !j.banded { unique[j.plan.key] = first.count }
-                slot.append(first.count)
-                first.append(i)
-            }
-        }
+        let (first, slot) = Self.shared(jobs)
         let shared = first.count
         var uniqueLive: [LiveTextLayer.Key: Int] = [:]
         uniqueLive.reserveCapacity(live.count)
@@ -1122,19 +1122,7 @@ final class TextRasterizer {
         var takenLive: [LiveJob] = []
         swap(&takenLive, &liveBatch)
         let live = takenLive
-        var unique: [Key: Int] = [:]
-        unique.reserveCapacity(jobs.count)
-        var first: [Int] = []
-        var slot: [Int] = []
-        for (i, j) in jobs.enumerated() {
-            if !j.banded, let k = unique[j.plan.key] {
-                slot.append(k)
-            } else {
-                if !j.banded { unique[j.plan.key] = first.count }
-                slot.append(first.count)
-                first.append(i)
-            }
-        }
+        let (first, slot) = Self.shared(jobs)
         let shared = first.count
         afterFrame.add {
             let drawings = LoomParallel.map(shared + live.count) { i in

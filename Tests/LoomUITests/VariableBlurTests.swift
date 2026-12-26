@@ -8,8 +8,7 @@ final class VariableBlurTests: XCTestCase {
     private func render(_ source: String) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
@@ -145,8 +144,7 @@ final class BounceScaleTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         XCTAssertTrue(view.handle("show"))
         view.updateNow()

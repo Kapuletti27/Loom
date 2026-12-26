@@ -8,8 +8,7 @@ final class RichSpanTests: XCTestCase {
     func render(_ source: String, width: CGFloat = 400) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: width, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
@@ -623,8 +622,7 @@ final class RichSpanTests: XCTestCase {
             """
             let doc = try Document(data: LoomCompiler.compile(source).encoded())
             let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 500, height: 300))
-            let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-            window.contentView = view
+            let window = makeWindow(view, style: [.titled])
             view.updateNow()
             let t = texts(view)
             func color(_ e: Element, _ word: String) -> NSColor? {

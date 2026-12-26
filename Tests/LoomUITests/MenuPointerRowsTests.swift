@@ -6,8 +6,7 @@ import XCTest
 final class MenuPointerRowsTests: XCTestCase {
     func testRefreshingMenuRowsCancelsPendingHoverAndShortcut() throws {
         let doc = try LoomCompiler.compile("state items = []\nstate selected = -1\nText(\"Row\")")
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 100, y: 100, width: 300, height: 300))
         defer { window.close() }
         let source = NSObject()
         let copy = LoomMenuEntry(title: "Copy", key: "⌘C", hovers: true)
@@ -48,8 +47,7 @@ final class MenuPointerRowsTests: XCTestCase {
 
     func testSpaceStaysInTheOpenMenuAndContinuesTypeSelect() throws {
         let doc = try LoomCompiler.compile("state items = []\nstate selected = -1\nText(\"Row\")")
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 100, y: 100, width: 300, height: 300))
         defer { window.close() }
         let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "New Window"), LoomMenuEntry(title: "New Folder")], style: .init(backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1))) { items in
             LoomView(document: doc, initialState: ["items": items], frame: NSRect(x: 0, y: 0, width: 180, height: 50))
@@ -78,8 +76,7 @@ final class MenuPointerRowsTests: XCTestCase {
             Text("Second").frame(width: 120, height: 30).id("menu.1")
         }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 100, y: 100, width: 300, height: 300))
         defer { window.close() }
         let source = NSObject()
         var finish: (([LoomMenuEntry]) -> Void)?

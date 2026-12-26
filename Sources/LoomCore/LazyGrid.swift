@@ -28,30 +28,6 @@ public struct GridGeometry: Equatable {
     public func x(column: Int) -> CGFloat { CGFloat(column) * (cellWidth + spacing) }
 }
 
-extension Array where Element: Comparable {
-    @inline(__always)
-    func upperBound(of value: Element) -> Int {
-        var lo = 0
-        var hi = count
-        while lo < hi {
-            let mid = lo + ((hi - lo) >> 1)
-            if self[mid] <= value { lo = mid + 1 } else { hi = mid }
-        }
-        return lo
-    }
-
-    @inline(__always)
-    func lowerBound(of value: Element) -> Int {
-        var lo = 0
-        var hi = count
-        while lo < hi {
-            let mid = lo + ((hi - lo) >> 1)
-            if self[mid] < value { lo = mid + 1 } else { hi = mid }
-        }
-        return lo
-    }
-}
-
 extension Element {
     @inline(__always)
     public var isLazyGrid: Bool { gridGeometry != nil && isLazy }
@@ -63,7 +39,7 @@ extension Element {
 
     public func gridSectionStart(_ i: Int) -> (start: Int, header: Bool) {
         guard let s = sectionRows, !s.isEmpty else { return (0, false) }
-        let a = s.upperBound(of: i)
+        let a = s.prefixEnd { $0 <= i }
         guard a > 0 else { return (0, false) }
         let h = s[a - 1]
         return h == i ? (i, true) : (h + 1, false)
@@ -93,14 +69,14 @@ extension Element {
     public func lazyIndex(atMain y: CGFloat) -> Int? {
         let offsets = rowOffsets
         guard !offsets.isEmpty, offsets.count == rowCount else { return nil }
-        return max(0, offsets.upperBound(of: y) - 1)
+        return max(0, offsets.prefixEnd { $0 <= y } - 1)
     }
 
     public func gridIndex(at p: CGPoint) -> Int? {
         guard let g = gridGeometry else { return nil }
         let offsets = rowOffsets
         guard offsets.count == rowCount, let first = offsets.first else { return nil }
-        let last = max(0, offsets.upperBound(of: p.y < first ? first : p.y) - 1)
+        let last = max(0, offsets.prefixEnd { $0 <= (p.y < first ? first : p.y) } - 1)
         let (section, header) = gridSectionStart(last)
         if header { return last }
         let start = last - (last - section) % g.columns
@@ -124,7 +100,7 @@ struct GridSectionCursor {
     mutating func isHeader(_ index: Int) -> Bool {
         if index == end { return true }
         if index < start || index > end {
-            let next = headers.upperBound(of: index)
+            let next = headers.prefixEnd { $0 <= index }
             start = next == 0 ? 0 : headers[next - 1] + 1
             end = next == headers.count ? Int.max : headers[next]
         }
@@ -166,7 +142,7 @@ extension Element {
         let top = offset - y - grid.storedStyle.padding.top
         guard offset > 0.5, offset <= scroll.maxScrollOffset, top >= 0, top < totalHeight else { return }
         var anchor = GridAnchor(scrollID: ObjectIdentifier(scroll), offset: offset)
-        let first = gridRowStart(max(0, s.rowOffsets.upperBound(of: top) - 1))
+        let first = gridRowStart(max(0, s.rowOffsets.prefixEnd { $0 <= top } - 1))
         let end = top + scroll.frame.height
         var i = first
         while i < rowCount && s.rowOffsets[i] < end {
@@ -247,7 +223,7 @@ extension LayoutEngine {
             y = s.rowOffsets[prevStart] + h + g.rowSpacing
         }
         let sections = s.sectionRows ?? []
-        let firstSection = sections.lowerBound(of: rowStart)
+        let firstSection = sections.prefixEnd { $0 < rowStart }
         let cols = g.columns
         let uniform = g.cellHeight > 0
         do {

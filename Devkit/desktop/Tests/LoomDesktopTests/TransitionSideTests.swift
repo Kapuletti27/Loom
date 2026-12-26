@@ -6,12 +6,6 @@ import LoomCore
 import XCTest
 
 final class TransitionSideTests: XCTestCase {
-    private struct Drawn: Equatable {
-        let name: String
-        let alpha: Double
-        let rect: CGRect
-    }
-
     private final class Stage {
         let painter: Painter
         let session: LoomLayoutSession

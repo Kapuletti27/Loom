@@ -858,15 +858,11 @@ public enum LoomCompletion {
                         continue
                     }
                     stack.append(.quotedString)
-                } else if case let .interpolation(depth) = stack[stack.count - 1] {
-                    if c == 40 {
-                        stack[stack.count - 1] = .interpolation(depth + 1)
-                    } else if c == 41 {
-                        if depth > 1 {
-                            stack[stack.count - 1] = .interpolation(depth - 1)
-                        } else {
-                            stack.removeLast()
-                        }
+                } else if case let .interpolation(depth) = stack[stack.count - 1], c == 40 || c == 41 {
+                    if c == 40 || depth > 1 {
+                        stack[stack.count - 1] = .interpolation(c == 40 ? depth + 1 : depth - 1)
+                    } else {
+                        stack.removeLast()
                     }
                 }
             case .quotedString:

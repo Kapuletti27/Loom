@@ -283,19 +283,11 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
         XCTAssertNotEqual(try shadowed(), before)
     }
 
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-    }
-
     func testRandomTrees() throws {
         let image = try picture(48, 32)
         let gravities: [CALayerContentsGravity] = [.resize, .resizeAspect, .resizeAspectFill, .center, .top, .bottomRight, .left]
         for seed in 1 ... 40 {
-            var generator = Seeded(state: UInt64(seed) &* 7919)
+            var generator = SeededRandom(state: UInt64(seed) &* 7919)
             func chance(_ odds: Double) -> Bool { Double.random(in: 0 ..< 1, using: &generator) < odds }
             func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator).rounded() }
             let root = makeRoot()

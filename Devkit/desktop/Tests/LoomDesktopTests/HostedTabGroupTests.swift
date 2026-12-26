@@ -91,7 +91,6 @@ final class HostedTabGroupTests: XCTestCase {
     private func type(_ name: String) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0) }
 
     private func marker(_ hosted: Hosted) throws -> CGRect { try XCTUnwrap(hosted.screen.painter.tabs).marker(at: hosted.screen.clock.now).frame }
-    private func slot(_ index: Int) -> CGRect { CGRect(x: 4 + 98 * index, y: 4, width: 98, height: 40) }
     private func item(_ index: Int, _ shift: Int = 0) -> CGPoint { CGPoint(x: 20 + 4 + 98 * index + 49 + shift, y: 34) }
 
     private func takeEvents() -> [String] {

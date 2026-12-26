@@ -26,10 +26,6 @@ final class ChartAccessTests: XCTestCase {
         return screen
     }
 
-    private func node(_ screen: Screen, _ label: String) throws -> Access.Node {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-    }
-
     private func perform(_ screen: Screen, _ label: String, _ name: String) throws {
         let node = try node(screen, label), index = try XCTUnwrap(node.names.firstIndex(of: name))
         screen.perform(node, .named, value: Double(index), text: "")

@@ -4,14 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PinchFollowsPointerGestureTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class PinchFollowsPointerGestureTests: LoomUITestCase {
     private func makeView(handler: String = ".onDrag { drags += 1 }") throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         state scale = 1.0
@@ -31,16 +24,9 @@ final class PinchFollowsPointerGestureTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
     private func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? -1 }

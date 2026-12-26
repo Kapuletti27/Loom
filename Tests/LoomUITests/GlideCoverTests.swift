@@ -13,10 +13,8 @@ final class GlideCoverTests: XCTestCase {
         let view = LoomView(document: try LoomCompiler.compile("""
         ScrollView { Media("tall").fillWidth().frame(height: 3000) }.fillWidth().fillHeight().id("scroll")
         """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), media: { _, _ in LoomHostedControl(hosted) })
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         window.displayIfNeeded()
         var reported: [CGRect] = []

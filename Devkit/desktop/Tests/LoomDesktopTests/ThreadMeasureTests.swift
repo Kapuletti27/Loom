@@ -8,7 +8,7 @@ import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
 
-final class ThreadMeasureTests: XCTestCase {
+final class ThreadMeasureTests: DesktopStageTextTestCase {
     private static let texts: [(name: String, text: String)] = [
         ("Latin", "See you at the station at half past seven, bring the tickets and an umbrella."),
         ("Russian", "Встретимся на вокзале в половине восьмого, возьми билеты и зонт, обещали дождь."),
@@ -19,12 +19,6 @@ final class ThreadMeasureTests: XCTestCase {
     private struct Measured: Equatable {
         let size: CGSize
         let ends: [Int]
-    }
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
     }
 
     override func tearDown() {

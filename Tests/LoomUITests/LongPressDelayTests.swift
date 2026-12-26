@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LongPressDelayTests: XCTestCase {
-    var windows: [NSWindow] = []
+final class LongPressDelayTests: LoomUITestCase {
     var scheduled: [(delay: TimeInterval, item: DispatchWorkItem)] = []
     var savedSchedule: ((TimeInterval, DispatchWorkItem) -> Void)?
 
@@ -16,9 +15,8 @@ final class LongPressDelayTests: XCTestCase {
 
     override func tearDown() {
         if let savedSchedule { LoomView.scheduleLongPressWork = savedSchedule }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         scheduled = []
+        super.tearDown()
     }
 
     private func makeView(_ modifier: String = ".onLongPress(delay: 0.25) { holds += 1 }") throws -> LoomView {
@@ -36,19 +34,10 @@ final class LongPressDelayTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.updateNow()
         return view
     }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
-    private func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
 
     func testHoldUsesThePerViewDelayThenDragsOnEveryMoveAndNeverTaps() throws {
         let view = try makeView()

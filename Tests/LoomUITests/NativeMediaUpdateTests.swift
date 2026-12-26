@@ -29,9 +29,7 @@ final class NativeMediaUpdateTests: XCTestCase {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         let control = CountingMedia()
         view.media = { _, _ in control }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         let created = control.updates

@@ -13,10 +13,6 @@ final class AccessActionRuleTests: XCTestCase {
         return screen
     }
 
-    private func node(_ screen: Screen, _ label: String) throws -> Access.Node {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-    }
-
     func testATrustedAccessibilityPressActionIsOfferedAndPerformed() throws {
         let source = """
         state taps = 0

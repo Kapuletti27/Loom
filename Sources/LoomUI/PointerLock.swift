@@ -135,14 +135,7 @@ extension LoomView {
         }
     }
 
-    private func attached(_ e: Element) -> Bool {
-        var current: Element? = e
-        while let x = current {
-            if x === runtime.root { return true }
-            current = x.parent
-        }
-        return false
-    }
+    private func attached(_ e: Element) -> Bool { LoomShakeMotion.isDescendant(e, of: runtime.root) }
 
     func validLookElement() -> Element? {
         guard let lock = pointerLockState, let e = lock.element, e.style.onLook != nil, !e.style.disabled, !e.style.hidden, attached(e),

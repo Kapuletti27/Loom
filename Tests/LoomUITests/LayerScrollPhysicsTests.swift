@@ -4,21 +4,13 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LayerScrollPhysicsTests: XCTestCase {
-    private var ignoredOcclusion = false
+final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     private let frame = 1.0 / 120
     private var clock = 1000.0
 
     override func setUp() {
         super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
         clock = 1000
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
     }
 
     private func make(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element, ScrollLayer) {
@@ -29,8 +21,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }
         }\(modifier)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: height))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: height))
         view.hostedViewsFollowScroll = true
         window.contentView = view
@@ -305,8 +296,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }.margin(leading: 7.25, top: 21.5)
         }
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.close() }
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.hostedViewsFollowScroll = true
@@ -750,8 +740,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }
         }.onSwipeDrag(leading: true, trailing: true) { emit("swipe", phase) }
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.hostedViewsFollowScroll = true
         window.contentView = view
@@ -1435,8 +1424,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
     """
 
     private func makePhotoGrid(_ images: FakeImageSource, _ source: String = photoGrid) throws -> (LoomView, NSWindow, Element) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 400), images: images)
         window.contentView = view
         view.updateNow()

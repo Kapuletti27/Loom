@@ -232,13 +232,6 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["32", "16", "16"])
     }
 
-    func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { out += texts(c) }
-        return out
-    }
-
     func elements(_ e: Element, _ kind: NodeKind) -> [Element] {
         var out: [Element] = []
         if e.kind == kind { out.append(e) }

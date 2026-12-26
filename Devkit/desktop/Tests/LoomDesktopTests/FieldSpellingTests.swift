@@ -7,13 +7,8 @@ import LoomCore
 import LoomSpelling
 import XCTest
 
-final class FieldSpellingTests: XCTestCase {
+final class FieldSpellingTests: DesktopTextTestCase {
     private var size = CGSize(width: 400, height: 560)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     override func tearDown() {
         Screen.speller = nil

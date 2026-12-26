@@ -45,8 +45,7 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         defer { TextLayer.drawsIntoStores = true }
         let document = try LoomCompiler.compile("VStack { Text(\"Grey text\").color(.secondary).id(\"text\") }")
         let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, deferred: true)
         defer { window.close() }
         window.colorSpace = .sRGB
         window.contentView = view

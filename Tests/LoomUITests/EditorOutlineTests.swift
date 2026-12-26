@@ -14,9 +14,7 @@ final class EditorOutlineTests: XCTestCase {
         var config = LoomEditorConfiguration(title: "Songs", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
         config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
         let editor = LoomEditorView(config)
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = editor
+        let window = makeWindow(editor)
         defer { window.close() }
         editor.layoutSubtreeIfNeeded()
         let preview = try XCTUnwrap(editor.preview)

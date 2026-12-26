@@ -144,9 +144,7 @@ final class SegmentsWidthTests: XCTestCase {
         }
         """
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         view.runtime.set("selected", .double(1e300))

@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PagerTests: XCTestCase {
+final class PagerTests: OneWindowTestCase {
     static let source = """
     state page = 0
     state pos = 0.0
@@ -25,18 +25,8 @@ final class PagerTests: XCTestCase {
     on key(name) { if name == "tab" { page = (page + 1) % 3 } }
     """
 
-    var window: NSWindow?
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        super.tearDown()
-    }
-
     func make(native: Bool = false, source: String = PagerTests.source, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         view.hostedViewsFollowScroll = native
@@ -69,7 +59,6 @@ final class PagerTests: XCTestCase {
 
     func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
     func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? .nan }
-    func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
     func spring(_ pager: Element) -> CASpringAnimation? { (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation }
     func waitUntil(_ condition: () -> Bool, timeout: Double = 5, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)

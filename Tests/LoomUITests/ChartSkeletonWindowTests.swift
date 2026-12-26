@@ -9,8 +9,7 @@ final class ChartSkeletonWindowTests: XCTestCase {
 
     private func mount(_ source: String) throws -> (view: LoomView, host: NSView) {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame)
         addTeardownBlock { window.close() }
         let host = NSView(frame: view.frame)
         host.wantsLayer = true

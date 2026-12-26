@@ -11,10 +11,6 @@ final class KernelFieldScanTests: KernelScanTestCase {
         .list([.int(1)]), .list([.double(1)]), .record(["kind": .string("a"), "n": .int(1)]), .record(["kind": .string("b")]),
     ]
 
-    private func scans(_ kernel: Kernel) -> Int {
-        kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
-    }
-
     private func pair(_ op: EachOp, _ base: UInt8, _ field: [Instr], _ key: [Instr], _ comparison: BinaryOp, speculate: Bool) throws -> (Kernel, Kernel, [Expr]) {
         let source = Expr(code: [.slot(0), .each(op, 1, base)])
         let program = [source, Expr(code: field + key + [.binary(comparison)])]

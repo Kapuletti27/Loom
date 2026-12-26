@@ -880,27 +880,6 @@ final class LoomContextInkTests: XCTestCase {
         }
     }
 
-    private func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw XCTSkip("no Metal device") }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(layer.bounds.width), height: Int(layer.bounds.height), mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue])
-        renderer.layer = layer
-        renderer.bounds = layer.bounds
-        CATransaction.flush()
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-        renderer.addUpdate(layer.bounds)
-        renderer.render()
-        renderer.endFrame()
-        let done = try XCTUnwrap(queue.makeCommandBuffer())
-        done.commit()
-        done.waitUntilCompleted()
-        let image = try XCTUnwrap(CIImage(mtlTexture: texture, options: [.colorSpace: space]))
-        return NSBitmapImageRep(cgImage: try XCTUnwrap(CIContext().createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)))
-    }
-
     private func shadowInk(_ source: String) throws -> LoomContextInk {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {
