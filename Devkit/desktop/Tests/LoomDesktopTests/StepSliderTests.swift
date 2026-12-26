@@ -62,7 +62,7 @@ final class StepSliderTests: XCTestCase {
 
     func testAPressPicksTheNearestDrawnStep() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        XCTAssertEqual([399, 87, 86, 256, 199, 200, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
+        XCTAssertEqual([388, 87, 86, 256, 199, 200, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
     }
 
     func testAPressAboveTheTrackDoesNothing() throws {
