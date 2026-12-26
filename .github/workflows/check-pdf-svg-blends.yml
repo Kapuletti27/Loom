@@ -1,0 +1,129 @@
+name: Compare portable PDF and SVG blends with the original readers
+on:
+  push:
+    branches: [experiment/check-pdf-svg-blends]
+permissions:
+  contents: read
+env:
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+  PYTHONUTF8: '1'
+  LOOM_PORTABLE: '1'
+  ORIGINAL: 3212c522966d8b6ba5255c385a3fea580fab1ae0
+  SHARED: 2d1aa26637f196042df1c75c010472d83eae9fae
+jobs:
+  readers:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 2d1aa26637f196042df1c75c010472d83eae9fae
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            packages/PlatformServices
+            packages/BoundedInflate
+            packages/DocumentXPC
+            packages/Svg
+      - name: Check the four changed paths and the Swift line count
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SHARED"
+          test "$(git rev-parse HEAD^)" = "$ORIGINAL"
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 4
+          test "$(git rev-parse HEAD:packages/DocumentXPC/Sources/DocumentPDF/PDFCanvas.swift)" = caf325547d2410d616a12bb7e9cb4a028b800915
+          test "$(git rev-parse HEAD:packages/DocumentXPC/Tests/DocumentPDFTests/PDFDocumentTests.swift)" = 8b16c23837c956ceb09470505fee34ade0e2cb92
+          test "$(git rev-parse HEAD:packages/Svg/Sources/Svg/SvgBlend.swift)" = d40370073dca2ac714b5f6893ee8ef048780ba0e
+          test "$(git rev-parse HEAD:packages/PlatformServices/Sources/PathRaster/BlendMode.swift)" = 38f4052d16a836cd47ea944cb4fb0866ee64fc62
+          git diff --check HEAD^ HEAD
+          git diff --stat HEAD^ HEAD
+          git diff --numstat HEAD^ HEAD -- '*.swift' | awk '{sum+=$1-$2} END {print "Swift delta",sum; exit(sum>0)}'
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Test both revisions with identical fixtures and independent builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix=(env)
+          options=(--jobs 4)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --env LOOM_PORTABLE=1 --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            options=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608 --jobs 4)
+          fi
+          "${prefix[@]}" swift --version
+          packages=(Svg)
+          if [[ "$RUNNER_OS" != macOS ]]; then
+            packages+=(DocumentXPC)
+            cat >> packages/DocumentXPC/Package.swift <<'SWIFT'
+
+          package.dependencies.removeAll { !["PlatformServices", "Svg", "BoundedInflate"].contains($0.name) }
+          package.targets.removeAll { !["DocumentPDF", "DocumentPDFTests"].contains($0.name) }
+          package.products.removeAll { $0.name != "DocumentPDF" }
+          SWIFT
+          fi
+          status=0
+          for rev in "$ORIGINAL" "$SHARED"; do
+            git restore --source="$rev" --worktree -- packages/DocumentXPC/Sources/DocumentPDF packages/Svg/Sources/Svg packages/PlatformServices/Sources/PathRaster
+            git diff --exit-code "$rev" -- packages/DocumentXPC/Sources/DocumentPDF packages/Svg/Sources/Svg packages/PlatformServices/Sources/PathRaster
+            git diff --exit-code "$SHARED" -- packages/DocumentXPC/Tests/DocumentPDFTests
+            for pkg in "${packages[@]}"; do
+              log="$pkg-${rev:0:8}.log"
+              echo "::group::$pkg $rev"
+              if ! "${prefix[@]}" swift test --package-path "packages/$pkg" --scratch-path "$PWD/b-${pkg:0:1}-${rev:0:5}" "${options[@]}" > "$log" 2>&1; then
+                grep -Ei 'error:|fatal|failed' "$log" | head -28 || true
+                tail -24 "$log"
+                status=1
+              fi
+              grep -E 'testBlendModes|Executed [0-9]+ tests|All tests.*passed' "$log" | tail -12 || true
+              check=testBlendModesOfGroups
+              if [[ "$pkg" == DocumentXPC ]]; then check=testBlendModesPreserveRGBWithHalfOpacity; fi
+              grep -E "$check.*passed" "$log" || status=1
+              echo "::endgroup::"
+            done
+          done
+          exit "$status"
+  linux:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 2d1aa26637f196042df1c75c010472d83eae9fae
+          persist-credentials: false
+      - name: Check the complete tree
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SHARED"
+          python3 -B tools/lint-swift-size --ci
+          python3 -B tools/lint-platform-gates --ci
+          python3 -B tools/lint-portable --ci
+      - name: Run PlatformServices without changes to its manifest
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHARED"
+          docker pull --quiet "$SWIFT_IMAGE"
+          prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
+          "${prefix[@]}" swift --version
+          "${prefix[@]}" swift test --package-path packages/PlatformServices --jobs 4 > platform.log 2>&1 || { grep -Ei 'error:|fatal|failed' platform.log | head -30 || true; tail -20 platform.log; exit 1; }
+          tail -12 platform.log
