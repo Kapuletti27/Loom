@@ -308,9 +308,38 @@ final class LoomLensLayers {
 
     static var available: Bool { LoomMetalGlass.usable || LoomLensRuntime.shared != nil }
 
-    static func make() -> LoomLensLayers? {
-        if LoomMetalGlass.usable { return LoomLensLayers(runtime: nil) }
-        return LoomLensRuntime.shared.map { LoomLensLayers(runtime: $0) }
+    static func make(in host: CALayer? = nil) -> LoomLensLayers? {
+        let lens = LoomMetalGlass.usable ? LoomLensLayers(runtime: nil) : LoomLensRuntime.shared.map { LoomLensLayers(runtime: $0) }
+        if let lens, let host {
+            host.addSublayer(lens.root)
+            lens.layoutHost(host.bounds)
+        }
+        return lens
+    }
+
+    static func unmount(_ lens: inout LoomLensLayers?) {
+        lens?.reset()
+        lens?.root.removeFromSuperlayer()
+        lens = nil
+    }
+
+    static func updateThumb(
+        _ lens: inout LoomLensLayers?,
+        in host: CALayer,
+        pose: LoomThumbLensPose,
+        creates: Bool,
+        scale: CGFloat,
+        animation: LoomLensAnimation
+    ) -> Float {
+        if creates, lens == nil, let created = make(in: host) {
+            lens = created
+            created.update(lensFrame: pose.start, progress: 0, backingScale: scale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
+        }
+        if let lens {
+            lens.layoutHost(host.bounds)
+            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: scale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
+        }
+        return pose.thumbOpacity(covered: lens?.hasSurface == true)
     }
 
     init(runtime: LoomLensRuntime?) {

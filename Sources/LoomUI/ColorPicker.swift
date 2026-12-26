@@ -55,16 +55,12 @@ final class ColorPickerLayer: LoomLayer {
     private var dirty: Dirty = .all
     private var drawn: DrawKey?
 
-    override init() {
-        super.init()
+    override func commonInit() {
+        super.commonInit()
         for l in parts { addSublayer(l) }
         pointer.contentsGravity = .center
         pointer.edgeAntialiasingMask = []
     }
-
-    override init(layer: Any) { super.init(layer: layer) }
-
-    required init?(coder: NSCoder) { fatalError() }
 
     override var contentsScale: CGFloat {
         didSet { if contentsScale != oldValue { setNeedsLayout() } }
@@ -231,11 +227,8 @@ final class ColorPickerLayer: LoomLayer {
 
     static func shadowImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
         if let hit = shadows[scale] { return hit }
-        let image = render(CGSize(width: LoomColorPickerGeometry.knobSide, height: LoomColorPickerGeometry.knobSide), scale: scale, space: space) { ctx, size in
-            ctx.setBlendMode(.clear)
-            ctx.setFillColor(LoomColorPickerPalette.clear)
-            ctx.fill(CGRect(origin: .zero, size: size))
-            ctx.setBlendMode(.normal)
+        let side = LoomColorPickerGeometry.knobSide
+        let image = render(CGSize(width: side, height: side), scale: scale, space: space) { ctx, size in
             ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4.5, color: rgb(0x000000, 0.5))
             ctx.setFillColor(rgb(0x000000, 0.5))
             ctx.fillEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
@@ -247,26 +240,20 @@ final class ColorPickerLayer: LoomLayer {
     static func pointerImage(scale: CGFloat, space: CGColorSpace) -> CGImage? {
         if let hit = pointers[scale] { return hit }
         let image = render(LoomColorPickerGeometry.pointerSize, scale: scale, space: space) { ctx, size in
-            ctx.setBlendMode(.clear)
-            ctx.setFillColor(LoomColorPickerPalette.clear)
-            ctx.fill(CGRect(origin: .zero, size: size))
-            ctx.setBlendMode(.normal)
             let lineWidth: CGFloat = 1
+            let inset = lineWidth / 2
+            let pointerHeight: CGFloat = 6
             ctx.setFillColor(LoomColorPickerPalette.black)
             ctx.setStrokeColor(LoomColorPickerPalette.white)
             ctx.setLineWidth(lineWidth)
             ctx.setLineCap(.round)
-            let pointerHeight: CGFloat = 6
-            ctx.move(to: CGPoint(x: lineWidth / 2, y: lineWidth / 2))
-            ctx.addLine(to: CGPoint(x: size.width - lineWidth / 2, y: lineWidth / 2))
-            ctx.addLine(to: CGPoint(x: size.width / 2, y: lineWidth / 2 + pointerHeight))
-            ctx.closePath()
-            ctx.drawPath(using: .fillStroke)
-            ctx.move(to: CGPoint(x: lineWidth / 2, y: size.height - lineWidth / 2))
-            ctx.addLine(to: CGPoint(x: size.width / 2, y: size.height - lineWidth / 2 - pointerHeight))
-            ctx.addLine(to: CGPoint(x: size.width - lineWidth / 2, y: size.height - lineWidth / 2))
-            ctx.closePath()
-            ctx.drawPath(using: .fillStroke)
+            for (base, tip) in [(inset, inset + pointerHeight), (size.height - inset, size.height - inset - pointerHeight)] {
+                ctx.move(to: CGPoint(x: inset, y: base))
+                ctx.addLine(to: CGPoint(x: size.width - inset, y: base))
+                ctx.addLine(to: CGPoint(x: size.width / 2, y: tip))
+                ctx.closePath()
+                ctx.drawPath(using: .fillStroke)
+            }
         }
         pointers[scale] = image
         return image
@@ -279,16 +266,9 @@ final class PlaneBitmap {
     let image: CGImage
 
     init?(_ size: CGSize, scale: CGFloat, space: CGColorSpace) {
-        let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
-        guard w > 0, h > 0, w <= 8192, h <= 8192, let ctx = LoomRasterSpace.context(width: w, height: h, space: space) else { return nil }
-        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: 0, y: size.height)
-        ctx.scaleBy(x: 1, y: -1)
-        ColorPickerLayer.drawGradient(ctx, size)
-        guard let image = ctx.makeImage() else { return nil }
-        width = w
-        height = h
+        guard let image = ColorPickerLayer.render(size, scale: scale, space: space, ColorPickerLayer.drawGradient) else { return nil }
+        width = image.width
+        height = image.height
         self.image = image
     }
 

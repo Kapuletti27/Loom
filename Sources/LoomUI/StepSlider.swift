@@ -25,8 +25,16 @@ final class StepSliderLayer: LoomLayer {
     private var titled = false
     private var ink = LoomStepSliderInk<CGColor>()
     private var insets = Insets()
+    private struct Palette: Equatable {
+        var accent: CGColor
+        var gray: CGColor
+        var text: CGColor
+        var card: CGColor
+        var border: CGColor
+    }
+
     private var box: StepSliderBox?
-    private var colors: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)?
+    private var colors: Palette?
     private var images: ((String) -> CGImage?)?
     private var mirrored = false
     private var textsMirrored = false
@@ -63,10 +71,10 @@ final class StepSliderLayer: LoomLayer {
     override func configure(_ e: Element, theme: LoomTheme) {
         let nextOptions = LoomStepOption.read(e.style.steps)
         let nextTitled = e.style.stepsTitled
-        let nextColors = (accent: theme.color(nil, default: "accent"), gray: theme.color(nil, default: "secondary"), text: theme.color(nil, default: "text"), card: theme.color(nil, default: "card"), border: theme.color(nil, default: "separator"))
+        let nextColors = Palette(accent: theme.color(nil, default: "accent"), gray: theme.color(nil, default: "secondary"), text: theme.color(nil, default: "text"), card: theme.color(nil, default: "card"), border: theme.color(nil, default: "separator"))
         let nextBox = e.textLayout as? StepSliderBox
         let nextMirrored = e.style.flipsForRightToLeft
-        let changed = nextOptions != options || nextTitled != titled || insets != e.style.logicalPadding || box !== nextBox || !sameColors(nextColors) || nextMirrored != mirrored
+        let changed = nextOptions != options || nextTitled != titled || insets != e.style.logicalPadding || box !== nextBox || colors != nextColors || nextMirrored != mirrored
         mirrored = nextMirrored
         options = nextOptions
         titled = nextTitled
@@ -79,11 +87,6 @@ final class StepSliderLayer: LoomLayer {
             cancelPendingSelection()
         }
         if state.show(e.style.value, count: options.count, changed: changed, at: now()) { layoutContent() }
-    }
-
-    private func sameColors(_ c: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)) -> Bool {
-        guard let colors else { return false }
-        return colors.accent == c.accent && colors.gray == c.gray && colors.text == c.text && colors.card == c.card && colors.border == c.border
     }
 
     override func layoutContent() {
@@ -138,7 +141,7 @@ final class StepSliderLayer: LoomLayer {
         }
     }
 
-    private func layoutTexts(_ g: LoomStepSliderGeometry, colors: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)) {
+    private func layoutTexts(_ g: LoomStepSliderGeometry, colors: Palette) {
         let markers = box?.markers ?? []
         let titles = box?.titles ?? []
         let labels = LoomStepSliderLabels(titles: titles.count, options: options)
@@ -211,9 +214,7 @@ final class StepSliderLayer: LoomLayer {
     }
 
     private func removeLens() {
-        lens?.reset()
-        lens?.root.removeFromSuperlayer()
-        lens = nil
+        LoomLensLayers.unmount(&lens)
         restoreThumb()
     }
 
@@ -226,19 +227,12 @@ final class StepSliderLayer: LoomLayer {
             return
         }
         let pose = state.lensPose(in: g, from: previous)
-        if pose.isLifted, lens == nil, let created = LoomLensLayers.make() {
-            lens = created
-            lensHost.addSublayer(created.root)
-            created.layoutHost(lensHost.bounds)
-            created.update(lensFrame: pose.start, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        guard let lens else {
+        let opacity = LoomLensLayers.updateThumb(&lens, in: lensHost, pose: pose, creates: pose.isLifted, scale: contentsScale, animation: animation)
+        if lens == nil {
             restoreThumb()
-            return
+        } else {
+            fadeThumb(to: opacity)
         }
-        lens.layoutHost(lensHost.bounds)
-        lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: contentsScale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
-        fadeThumb(to: pose.thumbOpacity(covered: lens.hasSurface))
     }
 
     private func restoreThumb() {

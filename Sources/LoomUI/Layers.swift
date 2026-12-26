@@ -3238,22 +3238,10 @@ final class ToggleLayer: LoomLayer {
     }
 
     private func updateLens(animated: Bool) {
-        let enabled = LoomControlLens.enabled() && (lifted || animated), pose = lensPose(lifted: lifted)
-        if !enabled, let lens {
-            self.lens = nil
-            lens.reset()
-            lens.root.removeFromSuperlayer()
-        } else if enabled, lens == nil, let created = LoomLensLayers.make() {
-            lens = created
-            lensHost.addSublayer(created.root)
-            created.layoutHost(lensHost.bounds)
-            created.update(lensFrame: pose.start, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        if let lens {
-            lens.layoutHost(lensHost.bounds)
-            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: contentsScale, animation: animated ? .animated(duration: LoomToggleDrag.lift.duration, timingFunction: .easeInEaseOut) : .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        let opacity = pose.thumbOpacity(covered: lens?.hasSurface == true)
+        let enabled = LoomControlLens.enabled() && (lifted || animated)
+        if !enabled { LoomLensLayers.unmount(&lens) }
+        let animation: LoomLensAnimation = animated ? .animated(duration: LoomToggleDrag.lift.duration, timingFunction: .easeInEaseOut) : .immediate
+        let opacity = LoomLensLayers.updateThumb(&lens, in: lensHost, pose: lensPose(lifted: lifted), creates: enabled, scale: contentsScale, animation: animation)
         if knob.opacity != opacity { knob.opacity = opacity }
     }
 
@@ -3268,9 +3256,7 @@ final class ToggleLayer: LoomLayer {
         onSource = nil
         onDerived = nil
         knobDisabled = nil
-        lens?.reset()
-        lens?.root.removeFromSuperlayer()
-        lens = nil
+        LoomLensLayers.unmount(&lens)
         knob.opacity = 1
         lensHost.transform = CATransform3DIdentity
         for l in [track, slider, knob, lensHost] { l.removeAllAnimations() }
@@ -3449,8 +3435,6 @@ final class BarLayer: LoomLayer {
         fill.bounds = CGRect(origin: .zero, size: layout.fill.size)
         if let place = layout.knob { knob.frame = place }
     }
-
-    func knobFraction(atX x: CGFloat) -> CGFloat { LoomSliderLayout.fraction(atX: x, width: bounds.width, knob: knobSize) }
 
     private func resetKnob() {
         knobShape = nil

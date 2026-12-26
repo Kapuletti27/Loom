@@ -2220,15 +2220,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func fraction(_ e: Element, at local: CGPoint) -> Double {
-        let s = e.style, fraction: CGFloat
-        if LoomSeekBar.isLinear(e) {
-            fraction = LoomSeekBar.geometry(e).fraction(atX: local.x, bounds: CGRect(origin: .zero, size: e.frame.size), scale: 1)
-        } else if e.kind == .slider, s.vertical {
-            fraction = SliderBar.fraction(e, atY: local.y, scale: max(1, painter.scale))
-        } else {
-            fraction = LoomSliderLayout.fraction(atX: local.x, width: e.layerFrame.width, knob: s.lineWidth == nil ? s.knob : nil)
-        }
-        return max(0, min(1, Double(fraction)))
+        LoomSeekBar.trackFraction(e, at: local, in: e.frame.size, trackWidth: e.layerFrame.width)
     }
 
     private func scrubValue(_ e: Element, at local: CGPoint, trackFraction: Double) -> Double { LoomSeekBar.scrubValue(e, atX: local.x, width: e.frame.width, trackFraction: trackFraction) }
@@ -2258,9 +2250,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 if emitsTrailingMove { runtime.reportScrub(.move, of: e) }
             case .vertical:
                 guard let slider = VerticalSlider(e), knobGrab == nil, CGRect(origin: .zero, size: e.frame.size).contains(local) else { return }
-                let s = e.style, span = s.maxValue - s.minValue
-                guard let f = slider.clicked(at: local.y, step: s.step, span: span) else { return step(e, to: LoomSeekBar.value(for: s, fraction: fraction(e, at: local))) }
-                change(e, .double(s.minValue + f * span))
+                guard let next = slider.clickedValue(at: local.y, style: e.style) else {
+                    return step(e, to: LoomSeekBar.value(for: e.style, fraction: fraction(e, at: local)))
+                }
+                change(e, .double(next))
             case .none: break
             }
         }
@@ -2273,11 +2266,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func nudge(_ e: Element, by points: CGFloat) {
-        guard accepts(e), let slider = VerticalSlider(e) else { return }
-        let s = e.style, span = s.maxValue - s.minValue, value = currentValue(s)
-        guard span > 0, let f = slider.nudged((value - s.minValue) / span, by: points) else { return }
-        let next = s.minValue + f * span
-        if next != value { change(e, .double(next)) }
+        guard accepts(e), let slider = VerticalSlider(e),
+              let next = slider.nudgedValue(from: currentValue(e.style), by: points, style: e.style) else { return }
+        change(e, .double(next))
     }
 
     private func performHover(_ action: Int32, on e: Element, arguments: [Value]) { runtime.perform(action: action, on: e, arguments: arguments) }

@@ -3988,19 +3988,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         e.insetsLayer ? (e.renderObject as? BarLayer)?.convert(projectedPoint(fromView: p), from: content) : nil
     }
 
+    private func sliderFraction(_ e: Element, _ local: CGPoint) -> (fraction: Double, width: CGFloat) {
+        let layer = e.renderObject as? CALayer
+        let size = layer?.bounds.size ?? e.frame.size
+        return (LoomSeekBar.trackFraction(e, at: local, in: size, scale: layer?.contentsScale ?? 1), size.width)
+    }
+
     private func scrubValue(_ e: Element, _ local: CGPoint) -> Double {
-        let track: Double
-        let width: CGFloat
-        if let l = e.renderObject as? BarLayer, let bar = l.linear {
-            track = Double(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale))
-            width = l.bounds.width
-        } else if let l = e.renderObject as? BarLayer {
-            track = Double(l.knobFraction(atX: local.x))
-            width = l.bounds.width
-        } else {
-            width = max(1, e.frame.width)
-            track = Double(max(0, min(1, local.x / width)))
-        }
+        let (track, width) = sliderFraction(e, local)
         return LoomSeekBar.scrubValue(e, atX: local.x, width: width, trackFraction: track)
     }
 
@@ -4011,35 +4006,28 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func slide(_ e: Element, _ local: CGPoint) {
         guard !e.style.disabled else { return }
-        if let l = e.renderObject as? BarLayer, let bar = l.linear {
-            let f = Double(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale))
-            let preview = scrubValue(e, local)
-            switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
-            case .none: return
-            case let .seekPreview(fraction, value):
+        let (f, width) = sliderFraction(e, local)
+        let preview = LoomSeekBar.scrubValue(e, atX: local.x, width: width, trackFraction: f)
+        switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
+        case .none:
+            return
+        case let .seekPreview(fraction, value):
+            if let l = e.renderObject as? BarLayer, let bar = l.linear {
                 guard dragging === e else { return }
                 if let event = scrubState.updateHoverValue(on: e, to: value) { runtime.report(event) }
                 runtime.reportScrub(.move, value, of: e)
                 bar.scrub(CGFloat(fraction), bounds: l.bounds, scale: l.contentsScale)
-            case let .seekLive(value):
-                if dragging === e, let event = scrubState.updateHoverValue(on: e, to: preview) { runtime.report(event) }
-                setSlider(e, value)
-            case .knob, .step: break
+            } else {
+                runtime.reportScrub(.move, value, of: e)
             }
-            return
-        }
-        let f: Double
-        if e.style.knob != nil, let l = e.renderObject as? BarLayer, l.knobSize != nil {
-            f = Double(l.knobFraction(atX: local.x))
-        } else {
-            let w = max(1, (e.renderObject as? CALayer)?.bounds.width ?? e.frame.width)
-            f = Double(max(0, min(1, local.x / w)))
-        }
-        let preview = LoomSeekBar.value(for: e.style, fraction: f)
-        switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
-        case .none: return
-        case let .seekLive(value), let .knob(value), let .step(value): setSlider(e, value)
-        case let .seekPreview(_, value): runtime.reportScrub(.move, value, of: e)
+        case let .seekLive(value):
+            if (e.renderObject as? BarLayer)?.linear != nil, dragging === e,
+               let event = scrubState.updateHoverValue(on: e, to: preview) {
+                runtime.report(event)
+            }
+            setSlider(e, value)
+        case let .knob(value), let .step(value):
+            setSlider(e, value)
         }
     }
 
@@ -4056,14 +4044,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let current = sliderPending.flatMap { $0.id == id && runtime.hasPendingChanges ? $0.fraction : nil } ?? (e.style.value - e.style.minValue) / span
         guard let f = g.nudged(current, by: points) else { return }
         sliderPending = (id, f)
-        setSlider(e, e.style.minValue + f * span)
+        setSlider(e, LoomSeekBar.value(for: e.style, fraction: f))
     }
 
     private func clickVertical(_ e: Element, _ local: CGPoint) {
-        let span = e.style.maxValue - e.style.minValue
         guard let l = e.renderObject as? BarLayer, let g = LoomVerticalSlider(e, size: l.bounds.size),
-              let f = g.clicked(at: local.y, step: e.style.step, span: span) else { return }
-        setSlider(e, e.style.minValue + f * span)
+              let next = g.clickedValue(at: local.y, style: e.style) else { return }
+        setSlider(e, next)
     }
 
     private func verticalSliderWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
