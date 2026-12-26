@@ -26,7 +26,7 @@ public enum LoomScreenOrigin: Equatable {
 
 protocol LoomPreludeLookup: AnyObject {
     func refuse(_ id: String)
-    func lookup(id: String, bundled: Document, resolver: LoomScreenResolver) -> (Document, LoomScreenOrigin)?
+    func lookup(id: String, bundled: Document, resolver: LoomScreenResolver, opening: Bool) -> (Document, LoomScreenOrigin)?
 }
 
 extension LoomScreenResolver {
@@ -417,7 +417,7 @@ public struct LoomScreenResolver {
         resolve(id: id, bundled: try compile(source))
     }
 
-    public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
+    public func resolve(id: String, bundled: Document, opening: Bool = false) -> (Document, LoomScreenOrigin) {
         if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
             preludeLookup?.refuse(id)
             return (bundled, .bundled)
@@ -433,7 +433,7 @@ public struct LoomScreenResolver {
                     return (candidate, .skin)
                 }
             }
-            return preludeLookup?.lookup(id: id, bundled: bundled, resolver: self) ?? (bundled, .bundled)
+            return preludeLookup?.lookup(id: id, bundled: bundled, resolver: self, opening: opening) ?? (bundled, .bundled)
         }
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
