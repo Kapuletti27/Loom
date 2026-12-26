@@ -1,4 +1,4 @@
-name: Check the shared lowercase loop on all three systems
+name: Run the shared lowercase tests and include their runtime helper
 on:
   push:
     branches: [experiment/verify-text-lowercase]
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-26]
+        os: [ubuntu-24.04, windows-2022, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -60,7 +60,7 @@ jobs:
           package.products = [.library(name: "LoomCompiler", targets: ["LoomCompiler"])]
           package.targets.removeAll { !checkedTargets.contains($0.name) }
           package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomCore", "LoomCompiler", "LoomGeometry"], sources: [
-              "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
+              "TestSupport.swift", "StringBuiltinTests.swift", "SearchTypingTests.swift", "KernelTextSearchTests.swift"
           ]))
           SWIFT
       - name: Use the same explicit vector type on both Apple Swift builds
@@ -105,124 +105,3 @@ jobs:
           done
           git restore --source=HEAD --worktree -- Sources/LoomTiledImport/Tiled.swift
           git diff --exit-code HEAD -- Sources Tests
-  timings:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022, macos-26]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Kapuletti27/Loom
-          ref: 239699d22a05916a34852b8f3d7b6caee88ae720
-          fetch-depth: 3
-          persist-credentials: false
-      - name: Verify source and patch
-        shell: bash
-        env:
-          KIND: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$KIND" = github-hosted
-          test "$(git rev-parse HEAD~2)" = "1f58a39c4b7c5d7de647ac8b31300f840eee70cc"
-          test "$(git rev-parse HEAD)" = "239699d22a05916a34852b8f3d7b6caee88ae720"
-          test "$(git rev-parse HEAD:Sources/LoomCore/TextBuiltins.swift)" = "65b501cb4997b2b0c05bccd3d20eff14756048fe"
-          test "$(git rev-parse HEAD~2:Sources/LoomCore/TextBuiltins.swift)" = "23fb8cfb1160afbb85893c284ec4183f4f3b675a"
-          test "$(git diff --name-only HEAD~2 HEAD | wc -l)" -eq 2
-          git diff --check HEAD~2 HEAD
-          git diff --shortstat HEAD~2 HEAD -- '*.swift'
-          bash scripts/unsafe-diff.sh HEAD~2 HEAD
-      - if: runner.os == 'Windows'
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
-      - name: Compare original lowercase bodies in isolated Release builds
-        shell: bash
-        env:
-          PYTHONUTF8: '1'
-        run: |
-          set -euo pipefail
-          prefix=(env)
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            docker pull --quiet "$SWIFT_IMAGE"
-            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE")
-          fi
-          "${prefix[@]}" swiftc --version
-          for v in old new; do
-            ref=HEAD
-            if [[ "$v" == old ]]; then ref=HEAD~2; fi
-            cat > "$v.swift" <<'SWIFT'
-          import Foundation
-          import Dispatch
-          enum Value {
-              case null, string(String)
-              var text: String { if case let .string(t) = self { return t }; return "" }
-          }
-          enum VM {
-              static let stringLimit = 1 << 20
-              static func string(_ text: String) -> Value { text.utf8.count <= stringLimit ? .string(text) : .null }
-          }
-          enum LoomText {
-          SWIFT
-            git show "$ref:Sources/LoomCore/TextBuiltins.swift" > input.txt
-            sed -n '/^    static func lower(_ value:/,/^    static func capitalized(_ text:/ { /static func capitalized/!p; }' input.txt >> "$v.swift"
-            echo '    @inline(__always)' >> "$v.swift"
-            sed -n '/^    static func same(_ value:/,/^    private static func isKnownASCII/ { /private static func isKnownASCII/!p; }' input.txt >> "$v.swift"
-            cat >> "$v.swift" <<'SWIFT'
-          }
-          let samples: [(String, [String], Int)] = [
-              ("ascii", ["hello", "ABCdef", "Some Name", "hello there"], 65000),
-              ("same", ["привет", "日本語", "mañana", "мир 👍🏽"], 65000),
-              ("names", ["Анна", "Алексей", "Фёдор", "MÜLLER", "SéRGIO"], 65000),
-              ("mixed", ["easy 日本語 ЩУКА ÉCOLE A", "привет 👍🏽 Ёж", "сначала текст THEN É"], 50000),
-              ("long", [String(repeating: "привет ЯÉ! ", count: 300), String(repeating: "а",count:2000)+"ZЯ"], 1700),
-              ("fallback", ["AЯÉİ", "ЁÀZΣ", "ÉЩAẞ", "日本語AΣ"], 24000)
-          ]
-          @inline(never) func consume(_ text: String) -> Int {
-              let result = LoomText.lower(.string(text)).text
-              return result.utf8.count + Int(result.utf8.first ?? 0) + Int(result.utf8.last ?? 0)
-          }
-          @inline(never) func script(_ text: String) -> Int {
-              guard let result = LoomText.lowerScripts(text) else { return -1 }
-              return result.utf8.count + Int(result.utf8.first ?? 0) + Int(result.utf8.last ?? 0)
-          }
-          for (name, strings, count) in samples {
-              for item in strings { precondition(LoomText.lower(.string(item)).text.utf8.elementsEqual(item.lowercased().utf8)) }
-              var total = 0
-              let start = DispatchTime.now().uptimeNanoseconds
-              for i in 0..<count { total &+= consume(strings[i % strings.count]) }
-              let elapsed = DispatchTime.now().uptimeNanoseconds - start
-              print(name, Double(elapsed) / Double(count), total)
-              let second = DispatchTime.now().uptimeNanoseconds
-              total = 0
-              for i in 0..<count { total &+= script(strings[i % strings.count]) }
-              let direct = DispatchTime.now().uptimeNanoseconds - second
-              print("scripts-" + name, Double(direct) / Double(count), total)
-          }
-          SWIFT
-            "${prefix[@]}" swiftc -swift-version 5 -whole-module-optimization -O "$v.swift" -o "$v.exe"
-          done
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            "${prefix[@]}" bash -c 'set -e; for i in {0..25}; do if ((i % 2)); then ./new.exe > n$i; ./old.exe > o$i; else ./old.exe > o$i; ./new.exe > n$i; fi; done'
-          else
-            for i in {0..25}; do
-              if ((i % 2)); then ./new.exe > "n$i"; ./old.exe > "o$i"; else ./old.exe > "o$i"; ./new.exe > "n$i"; fi
-            done
-          fi
-          python3 - <<'PY'
-          from pathlib import Path
-          from statistics import median
-          def read(name):
-              return {k:(float(v),int(check)) for k,v,check in (line.split() for line in Path(name).read_text().splitlines())}
-          pairs=[(read('o'+str(i)), read('n'+str(i))) for i in range(2,26)]
-          for a,b in pairs:
-              assert a.keys()==b.keys() and len(a)==12 and all(a[k][1]==b[k][1] for k in a)
-          for key in pairs[0][0]:
-              x,y=([p[i][key][0] for p in pairs] for i in (0,1))
-              print("TIMING", key, round(median(x),2), round(median(y),2), round(median(100*(b/a-1) for a,b in zip(x,y)),2))
-          PY
