@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: c82f0d17e2391e6e42bac3d7cf1328579cf36911
+          ref: 685aa7418796f3e545961e6fee1b852de24ad4b8
           persist-credentials: false
           sparse-checkout: |
             experiments/4163
@@ -85,7 +85,7 @@ jobs:
           git init -q D:/t
           Set-Location D:/t
           git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-          git fetch -q --depth 1 origin 814f749428b206e370756f23bbe8df62986d4e2d
+          git fetch -q --depth 1 origin 63182acc299a069bc3df1a292d750bdba71a26d0
           git checkout -q --detach FETCH_HEAD
           git submodule update --init --depth 1 --jobs 4 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
@@ -93,7 +93,7 @@ jobs:
           git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
           git submodule status
           git -C submodules/telegram-ios rev-parse HEAD
-          if ((git -C packages/Loom rev-parse HEAD) -ne '57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167') { throw 'Unexpected Loom revision' }
+          if ((git -C packages/Loom rev-parse HEAD) -ne '41ba261d763b173e0c5110789619662f8da9e50d') { throw 'Unexpected Loom revision' }
       - name: Verify toolchain and stage the public engine
         working-directory: D:/t
         run: |
