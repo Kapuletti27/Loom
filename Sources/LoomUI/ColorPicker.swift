@@ -1,5 +1,4 @@
 import LoomCore
-@_exported import struct LoomCore.LoomHSV
 
 extension LoomHSV {
     public init?(hex: String) {

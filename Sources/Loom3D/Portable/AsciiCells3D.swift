@@ -436,7 +436,6 @@ private struct AsciiCellPass {
         _ x: Int, _ y: Int, width: Int,
         pix32: Span<UInt32>, info32: Span<UInt32>, edgeSpan: Span<UInt8>, unitSpan: Span<Float>, edgeLut: Span<UInt64>
     ) -> AsciiCellSamples {
-        var result = AsciiCellSamples()
         var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0
         var styles: UInt64 = 0, edgeBits: UInt64 = 0
         var lumaSum: Float = 0, sqSum: Float = 0, depthSum: Float = 0
@@ -458,15 +457,8 @@ private struct AsciiCellPass {
             Self.add6Info(info32, at: p1, unitSpan: unitSpan, skyCount: &skyCount, depthSum: &depthSum, styles: &styles)
             p0 += step2
         }
-        result.sum = F3(sumR, sumG, sumB)
-        result.luma = lumaSum
-        result.squares = sqSum
-        result.depth = depthSum
-        result.sky = skyCount
-        result.silhouette = Int(edgeBits >> 32)
-        result.stylesBits = styles
-        result.votesBits = UInt32(truncatingIfNeeded: edgeBits)
-        return result
+        return AsciiCellSamples(sum: F3(sumR, sumG, sumB), depth: depthSum, luma: lumaSum, squares: sqSum, sky: skyCount,
+                                stylesBits: styles, votesBits: UInt32(truncatingIfNeeded: edgeBits), silhouette: Int(edgeBits >> 32))
     }
 
     @available(macOS 26.0, *)
@@ -477,7 +469,6 @@ private struct AsciiCellPass {
         colSpan: Span<Int>, rowSpan: Span<Int>,
         unitSpan: Span<Float>, lrSpan: Span<Float>, lgSpan: Span<Float>, lbSpan: Span<Float>
     ) -> AsciiCellSamples {
-        var result = AsciiCellSamples()
         var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0
         var styles: UInt64 = 0, votes: UInt32 = 0
         var lumaSum: Float = 0, sqSum: Float = 0, depthSum: Float = 0
@@ -504,15 +495,8 @@ private struct AsciiCellPass {
                 styles &+= 1 << (UInt64(min(info.y, 7)) * 8)
             }
         }
-        result.sum = F3(sumR, sumG, sumB)
-        result.luma = lumaSum
-        result.squares = sqSum
-        result.depth = depthSum
-        result.sky = skyCount
-        result.silhouette = silCount
-        result.stylesBits = styles
-        result.votesBits = votes
-        return result
+        return AsciiCellSamples(sum: F3(sumR, sumG, sumB), depth: depthSum, luma: lumaSum, squares: sqSum, sky: skyCount,
+                                stylesBits: styles, votesBits: votes, silhouette: silCount)
     }
 
     @available(macOS 26.0, *)
@@ -559,7 +543,6 @@ private struct AsciiCellPass {
     #endif
 
     private func collectFast6x8(_ x: Int, _ y: Int, unit: [Float], lr: [Float], lg: [Float], lb: [Float]) -> AsciiCellSamples {
-        var result = AsciiCellSamples()
         var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0
         var styles: UInt64 = 0, edgeBits: UInt64 = 0
         var lumaSum: Float = 0, sqSum: Float = 0, depthSum: Float = 0
@@ -587,19 +570,11 @@ private struct AsciiCellPass {
             }
             p0 += width
         }
-        result.sum = F3(sumR, sumG, sumB)
-        result.luma = lumaSum
-        result.squares = sqSum
-        result.depth = depthSum
-        result.sky = skyCount
-        result.silhouette = Int(edgeBits >> 32)
-        result.stylesBits = styles
-        result.votesBits = UInt32(truncatingIfNeeded: edgeBits)
-        return result
+        return AsciiCellSamples(sum: F3(sumR, sumG, sumB), depth: depthSum, luma: lumaSum, squares: sqSum, sky: skyCount,
+                                stylesBits: styles, votesBits: UInt32(truncatingIfNeeded: edgeBits), silhouette: Int(edgeBits >> 32))
     }
 
     private func collectDefault(_ x: Int, _ y: Int, unit: [Float], lr: [Float], lg: [Float], lb: [Float]) -> AsciiCellSamples {
-        var result = AsciiCellSamples()
         var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0
         var styles: UInt64 = 0, votes: UInt32 = 0
         var lumaSum: Float = 0, sqSum: Float = 0, depthSum: Float = 0
@@ -627,15 +602,8 @@ private struct AsciiCellPass {
                 styles &+= 1 << (UInt64(min(info.y, 7)) * 8)
             }
         }
-        result.sum = F3(sumR, sumG, sumB)
-        result.luma = lumaSum
-        result.squares = sqSum
-        result.depth = depthSum
-        result.sky = skyCount
-        result.silhouette = silCount
-        result.stylesBits = styles
-        result.votesBits = votes
-        return result
+        return AsciiCellSamples(sum: F3(sumR, sumG, sumB), depth: depthSum, luma: lumaSum, squares: sqSum, sky: skyCount,
+                                stylesBits: styles, votesBits: votes, silhouette: silCount)
     }
 
     private func collectGeneral(_ x: Int, _ y: Int, unit: [Float]) -> AsciiCellSamples {
