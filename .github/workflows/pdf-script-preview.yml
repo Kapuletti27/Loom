@@ -1,0 +1,80 @@
+name: Verify text fallback through the isolated document service
+on:
+  push:
+    branches: [experiment/pdf-script-preview]
+permissions:
+  contents: read
+env:
+  SOURCE: 2e973dd59357762af9d351cf494e86897e5058ae
+  BASE: 9b642a74e9d4a48904e73cc4ffd548c589d4db91
+  PYTHONUTF8: '1'
+  SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+jobs:
+  pdf:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify patch and dependencies
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD -- '*.swift' | awk '{s+=$1-$2} END {print "Swift delta",s; exit(s>0)}'
+          git -c url."https://github.com/".insteadOf=git@github.com: -c core.longpaths=true submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 -B tools/lint-deps --ci
+            python3 -B tools/lint-swift-size --ci
+          fi
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Run PDF writer tests and isolated document previews
+        run: |
+          set -euo pipefail
+          prefix=(env)
+          opts=(--jobs 4)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker pull --quiet "$SWIFT_IMAGE"
+            prefix=(docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" env)
+          else
+            export MSYS2_ARG_CONV_EXCL="/STACK:"
+            opts+=(-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xlinker /STACK:8388608)
+          fi
+          "${prefix[@]}" swift --version
+          run_suite() {
+            local pkg=$1 filter=$2 log="$1.log"
+            if ! "${prefix[@]}" swift test --package-path "packages/$pkg" "${opts[@]}" --filter "$filter" > "$log" 2>&1; then
+              grep -Ei 'error:|fatal|failed|signal [0-9]|Assertion' "$log" | head -28 || true
+              tail -22 "$log"
+              return 1
+            fi
+            grep -E 'testOnlyTextNeeding|testTheRichTextFile|testAnSVGFileHas|testTextThatNeedsShaping|Executed [0-9]+ tests' "$log" | tail -15
+          }
+          run_suite PlatformServices 'PortablePDFTests'
+          grep -Eq 'testTextThatNeedsShapingGivesNoPDF.*passed' PlatformServices.log
+          run_suite DocumentXPC 'DocumentProcessTests[./]test(OnlyTextNeedingShaping|TheRichTextFilePreview|RichTextThatIsDamaged|AnSVGFileHasAColorPreview|RichTextKeepsItsStyles)'
+          for which in OnlyTextNeedingShaping TheRichTextFilePreview RichTextThatIsDamaged AnSVGFileHasAColorPreview RichTextKeepsItsStyles; do
+            grep -Eq "test${which}.*passed" DocumentXPC.log
+          done
+          git diff --exit-code -- packages/DocumentXPC packages/GalleryUI packages/PlatformServices
