@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -133,4 +132,3 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
         XCTAssertEqual(shown.count, 2)
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -199,4 +198,3 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
     }
 }
-#endif

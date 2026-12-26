@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -488,4 +487,3 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         XCTAssertNil(try painter().presses.target)
     }
 }
-#endif

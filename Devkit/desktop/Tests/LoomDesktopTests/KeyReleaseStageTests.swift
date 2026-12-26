@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
@@ -58,4 +57,3 @@ final class KeyReleaseStageTests: DesktopStageTestCase {
         XCTAssertEqual(heard, ["with Shift", "alone"])
     }
 }
-#endif
