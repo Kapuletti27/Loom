@@ -30,7 +30,6 @@ final class NativeControlStageTests: OpenStageTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
