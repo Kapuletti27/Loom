@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class AccessTests: ScreenTestCase {
@@ -491,6 +492,31 @@ final class AccessTests: ScreenTestCase {
         """)
         try perform(screen, "Photo", .menu)
         XCTAssertEqual(events, ["menu -1 150 40 150 160"])
+    }
+
+    func testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle() throws {
+        let screen = try open("""
+        state second = "media"
+        Segments(titles: [["id": "all", "title": "All"], ["id": second, "title": "Items"]], selected: 0)
+            .onChange { emit("tab", newValue) }.onMenu { emit("menu", segment) }
+        """)
+        let all = try node(screen, "All"), old = try node(screen, "Items")
+        let key = (old.id, old.part)
+        XCTAssertEqual(LoomSegmentOption.read(old.element.style.steps).last?.id, "media")
+        screen.change(0) { $0.set("second", .string("files")) }
+        screen.frame(size, scale: 1, time: 1)
+        let fresh = try node(screen, "Items")
+        XCTAssertTrue(old.element === fresh.element)
+        XCTAssertEqual(LoomSegmentOption.read(fresh.element.style.steps).last?.id, "files")
+        XCTAssertFalse(key == (fresh.id, fresh.part), "Replacement reused the previous accessibility key")
+        screen.perform(old, .menu, value: .nan, text: "")
+        screen.perform(old, .press, value: .nan, text: "")
+        XCTAssertEqual(events, [], "Retained actions reached the replacement")
+        events.removeAll()
+        screen.perform(all, .menu, value: .nan, text: "")
+        screen.perform(fresh, .menu, value: .nan, text: "")
+        screen.perform(fresh, .press, value: .nan, text: "")
+        XCTAssertEqual(events, ["menu 0", "menu 1", "tab 1"])
     }
 
     func testDisabledAndRemovedSegmentsRefuseShowMenu() throws {
