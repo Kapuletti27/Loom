@@ -1,4 +1,4 @@
-name: Check retained segment keys with the current Loom main (#3437)
+name: Check tab accessibility and mixed IDs on refreshed Loom main (#3437)
 on:
   push:
     branches: [experiment/check-segment-access-3437]
@@ -14,9 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  PREVIOUS: c8fef94fd9c6a54fb305f84708280a664407d01a
-  BASE: d6764359eb52c3e3e2d57f263d4860809de808b8
-  CANDIDATE: 500674888fef7b70c83f497d5dcb21cb95eed1cd
+  PREVIOUS: 500674888fef7b70c83f497d5dcb21cb95eed1cd
+  BASE: c80288e8d5d7a125226ec6f6e6e515c4bcdeb5b5
+  CANDIDATE: 43d7ba1feef0e501e0a0a549c637cadda9eb0f62
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 500674888fef7b70c83f497d5dcb21cb95eed1cd
+          ref: 43d7ba1feef0e501e0a0a549c637cadda9eb0f62
           persist-credentials: false
           fetch-depth: 2
       - name: Verify the source, regression tests and changed paths
@@ -45,8 +45,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test "$(git rev-parse HEAD^1)" = "$PREVIOUS"
           test "$(git rev-parse HEAD^2)" = "$BASE"
-          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SpokenView.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift' 'Sources/LoomUI/Renderer/Segments.swift')"
-          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "1a006140549ac872d9663d261161b2c31a3e7e27"
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SegmentOptions.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift' 'Sources/LoomUI/Renderer/Segments.swift')"
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "a355774887cd6f69926171e4afccf7931ec01898"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
       - if: runner.os == 'Linux'
@@ -78,7 +78,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
           fi
-      - name: Run all 50 desktop accessibility tests
+      - name: Run all 50 desktop accessibility tests and the mixed-ID probe
         run: |
           set -euo pipefail
           export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
@@ -87,12 +87,36 @@ jobs:
           else
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
+          test_file=Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift
+          trap 'git restore --worktree -- "$test_file"' EXIT
+          cat >> "$test_file" <<'SWIFT'
+
+          import Foundation
+
+          extension AccessTests {
+              func testLoomSegmentOptionResolvesMixedIDsWithoutBuildingAGroup() throws {
+                  let payload = #"[{"id":"x","title":"First"},{"id":"x"},{"id":"x","title":"Again"},"Tail"]"#
+                  let value = try XCTUnwrap(LoomJSON.decodeUTF8(Data(payload.utf8), maxBytes: 4096, maxNodes: 100))
+                  let options = LoomSegmentOption.read(value)
+                  XCTAssertEqual(options.map(\.id), ["x", "1", "x", "3"])
+                  XCTAssertEqual(LoomSegmentOption.index(of: "x", in: value), 0)
+                  XCTAssertEqual(LoomSegmentOption.index(of: "x", occurrence: 1, in: value), 2)
+                  XCTAssertEqual(LoomSegmentOption.index(of: "1", in: value), 1)
+                  XCTAssertEqual(LoomSegmentOption.index(of: "3", in: value), 3)
+                  XCTAssertNil(LoomSegmentOption.index(of: "x", occurrence: 2, in: value))
+                  XCTAssertNil(LoomSegmentOption.index(of: "x", occurrence: -1, in: value))
+                  XCTAssertNil(LoomSegmentOption.index(of: "x", in: .null))
+              }
+          }
+          SWIFT
           log="$RUNNER_TEMP/segment-access.log"
           set +e
           "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]AccessTests/" > "$log" 2>&1
           rc=$?
           set -e
           tail -50 "$log"
+          git restore --worktree -- "$test_file"
+          trap - EXIT
           git diff --exit-code -- Sources Devkit Tests
           test "$rc" -eq 0
           python - "$log" <<'PY'
@@ -101,11 +125,11 @@ jobs:
           import re, sys
 
           log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-          tests = dict.fromkeys("testRowReadsItsTextsAndHidesDecoration testAGivenValueIsReadInWordsOnly testAPartOffersTheMenuAroundIt testAKeyEntryIsDescribedByItsGivenValue testSecretInputsAreMarked testASwitchIsNamedByItsTitle testPlainLabelsAndFormattedLinks testTextsAreReadWithoutTheSpaceAroundThem testRowReadsOnlyTheSelectedPage testInactiveTextDoesNotHideThePagerLabel testPagerDoesNotOfferOrEditAnInactiveField testControlsReportAndTakeValues testSliderAdjustmentsAccumulateBeforeRedraw testSliderCanReachAndLeaveAMaximumBetweenSteps testASliderWithoutAStepMovesByATwentiethOfItsRange testAStepSliderThatCannotChangeOnlyReadsItsStep testDisabledTextLinkRejectsAccessibilityPresses testDisabledAndRemovedViewsRefuseActions testNamedActionsAndAdjustableViews testMovableRowsOfferTheMovesThatStayInTheirRange testADisabledRowOffersItsMovesToo testAStripNamesItsMovesEarlierAndLaterBeforeItsOtherActions testAMoveStopsAtAFixedRowThatIsNotBuiltYet testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip testRevealScrollsTheStripToTheTab testNamedSegmentsAreARadioGroupWithTheSelectedTitle testShowMenuOnASegmentOpensTheMenuForThatSegment testShowMenuOnAnotherViewReportsItsMiddleAndNoSegment testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle testDisabledAndRemovedSegmentsRefuseShowMenu testRevealScrollsToTheView testRevealKeepsTheViewInsideTheContentInsets testTabKeepsTheFieldInsideTheContentInsets testRevealShowsALinkInsideTheContentInsets testRevealMovesAScaledScrollViewByItsOwnPoints testRevealUsesTheWholeViewWhenTheContentInsetsLeaveNoRoom testAnEmbeddedScreenIsReadInPlace testASecretFieldKeepsItsText testABusyControlIsReadAsLoading testBusyControlsReportOnlyAvailableActions testABusyViewBlocksTheScreenEmbeddedInIt testStaticTextReadsItsValueAfterItsLabel testControlsWithTheSameNameAreReadWithTheTextBeforeThem testATappableImageStaysReachableInAContainerWithALabel testAnAdjustableViewOfAnyKindIsASlider testAdjustableTextIsASliderAndAViewWithOnlyALabelIsRead testSensitiveTextStaysOutOfTheRowAroundIt testAPartlyStyledLinkIsOneLink testATextWithAStateRoleReportsItsState testAnActionWithoutANameIsNotOffered".split(), 1)
+          tests = dict.fromkeys("testRowReadsItsTextsAndHidesDecoration testAGivenValueIsReadInWordsOnly testAPartOffersTheMenuAroundIt testAKeyEntryIsDescribedByItsGivenValue testSecretInputsAreMarked testASwitchIsNamedByItsTitle testPlainLabelsAndFormattedLinks testTextsAreReadWithoutTheSpaceAroundThem testRowReadsOnlyTheSelectedPage testInactiveTextDoesNotHideThePagerLabel testPagerDoesNotOfferOrEditAnInactiveField testControlsReportAndTakeValues testSliderAdjustmentsAccumulateBeforeRedraw testSliderCanReachAndLeaveAMaximumBetweenSteps testASliderWithoutAStepMovesByATwentiethOfItsRange testAStepSliderThatCannotChangeOnlyReadsItsStep testDisabledTextLinkRejectsAccessibilityPresses testDisabledAndRemovedViewsRefuseActions testNamedActionsAndAdjustableViews testMovableRowsOfferTheMovesThatStayInTheirRange testADisabledRowOffersItsMovesToo testAStripNamesItsMovesEarlierAndLaterBeforeItsOtherActions testAMoveStopsAtAFixedRowThatIsNotBuiltYet testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip testRevealScrollsTheStripToTheTab testNamedSegmentsAreARadioGroupWithTheSelectedTitle testShowMenuOnASegmentOpensTheMenuForThatSegment testShowMenuOnAnotherViewReportsItsMiddleAndNoSegment testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle testDisabledAndRemovedSegmentsRefuseShowMenu testRevealScrollsToTheView testRevealKeepsTheViewInsideTheContentInsets testTabKeepsTheFieldInsideTheContentInsets testRevealShowsALinkInsideTheContentInsets testRevealMovesAScaledScrollViewByItsOwnPoints testRevealUsesTheWholeViewWhenTheContentInsetsLeaveNoRoom testAnEmbeddedScreenIsReadInPlace testASecretFieldKeepsItsText testABusyControlIsReadAsLoading testBusyControlsReportOnlyAvailableActions testABusyViewBlocksTheScreenEmbeddedInIt testStaticTextReadsItsValueAfterItsLabel testControlsWithTheSameNameAreReadWithTheTextBeforeThem testATappableImageStaysReachableInAContainerWithALabel testAnAdjustableViewOfAnyKindIsASlider testAdjustableTextIsASliderAndAViewWithOnlyALabelIsRead testSensitiveTextStaysOutOfTheRowAroundIt testAPartlyStyledLinkIsOneLink testATextWithAStateRoleReportsItsState testAnActionWithoutANameIsNotOffered testLoomSegmentOptionResolvesMixedIDsWithoutBuildingAGroup".split(), 1)
           passed = Counter(re.findall(r"Test Case '[^'\n]*AccessTests\.(test\w+)' passed", log))
           if passed != tests:
               sys.exit(f"Difference in passing tests: missing {Counter(tests) - passed}, extra {passed - Counter(tests)}")
-          if "Executed 50 tests, with 0 failures (0 unexpected)" not in log:
+          if "Executed 51 tests, with 0 failures (0 unexpected)" not in log:
               sys.exit("Unexpected result count")
-          print("All 50 desktop accessibility tests passed.")
+          print("All 50 desktop accessibility tests and the mixed-ID probe passed.")
           PY
