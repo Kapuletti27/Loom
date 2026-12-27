@@ -38,14 +38,25 @@ jobs:
           git grep -nE 'peers\.(moderation|setMemberRank|setMemberRights|setSlowMode|setMembersHidden|setDefaultRights|setPaidMessagePrice|setBoostsToUnrestrict)\(' -- '*.loom' | cut -c1-185
           git grep -nE 'PeerModerationTagRankType|makeTagPreviewItem|peers.memberRankParticipant|pendingUpgrade|extension LoomPageBackend' -- '*.swift' | cut -c1-185
           git ls-tree HEAD packages/Loom submodules/telegram-ios
-          git apply --index --whitespace=error ../experiments/peer-requests/preview.patch
+          git apply --index --whitespace=error ../experiments/peer-requests/rights.patch
           git diff --cached --check
           git diff --cached --stat
           git diff --cached --numstat -- '*.swift' | awk '{ delta += $1 - $2 } END { print "Swift net", delta; exit(delta > 0) }'
-          git ls-files -s packages/PeerModerationUI | wc -l
+          git grep -nE 'ModerationEligibility|func updateChatRank\(|\.updateChatRank\(|\.setMemberRank\(|\.setMembersHidden\(|\.setMemberRights\(|\.setDefaultRights\(|\.setBoostsToUnrestrict\(|\.setPaidMessagePrice\(|\.setSlowMode\(' -- '*.swift' | cut -c1-210
+          git grep -nF '.moderation' -- 'packages/*/Tests/*.swift' | cut -c1-180 || true
+          python3 -B - <<'PY'
+          import json, pathlib
+          text = pathlib.Path('packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json').read_text()
+          json.loads(text)
+          line, = [l for l in text.splitlines() if '"appData": "moderation"' in l]
+          assert '"route": "native"' in line
+          path = pathlib.Path('packages/PeerModerationUI/Sources/PeerModerationUI/Loom/peer.permissions.loom')
+          assert 'meta host = "PeerModerationUI.PeerPermissionsPage"' in path.read_text()
+          print('peer.permissions → peers.moderation → native')
+          PY
           swift --version
           git diff --cached --name-only -- '*.swift' | xargs -n1 swiftc -frontend -parse
-          if git grep -nE 'PeerModerationTagRankType|peers.memberRankParticipant' -- '*.swift'; then exit 1; fi
+          if git grep -nE 'PeerModerationTagRankType|peers.memberRankParticipant|LoomAppDataRecords\.moderation\(|\.pendingUpgrade\(|var pendingUpgrade:' -- '*.swift'; then exit 1; fi
       - name: Loom and Dictator sources
         run: |
           git update-ref refs/remotes/origin/loom "$BASE"
