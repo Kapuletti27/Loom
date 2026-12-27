@@ -1,0 +1,120 @@
+name: Check desktop selection, reverse anchors and timing on both hosts
+on:
+  push:
+    branches: [experiment/desktop-visual-selection-3428]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: 5239acc2c7ccd24a4452221474e6fdbf142d9fa3
+  CANDIDATE: 5cefd8349acd0fd381d1a6a2ad18c1273bb9eebb
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact product candidate (no workflow changes)
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD | awk '{add+=$1; del+=$2} END {exit !(NR == 6 && del >= add)}'
+          test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
+          bash scripts/unsafe-diff.sh "$BASE" HEAD
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        id: host
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .edge-harness
+          sparse-checkout: experiments/editor-visual-selection-27/desktop
+          persist-credentials: false
+      - name: Reverse anchors and elapsed time on the mounted desktop editor
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          target=Devkit/desktop/Tests/LoomDesktopTests/MixedCaretHostTests.swift
+          test ! -e "$target"
+          cp .edge-harness/experiments/editor-visual-selection-27/desktop/MixedCaretHostTests.swift "$target"
+          for phase in before after; do
+            rev="$BASE"
+            filter=MixedCaretHostTests
+            if [[ "$phase" == after ]]; then
+              rev="$CANDIDATE"
+              filter='MixedCaretHostTests|FieldTests|FieldLineTests|HostedPrimarySelectionTests|RightToLeftTests|TextSelectionTests|TextQueriesTests|TextDragTests|WordSelectionTests'
+            fi
+            git restore --source="$rev" --worktree -- Sources
+            git diff --exit-code "$rev" -- Sources
+            export EDGE_BUILD="$phase"
+            log="$RUNNER_TEMP/desktop-$phase.log"
+            "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]($filter)/" > "$log" 2>&1 || {
+              grep -Ei 'error:|failed|EDGE_TIMING' "$log" | tail -25 || true
+              tail -12 "$log"
+              exit 1
+            }
+            grep -E 'EDGE_TIMING|Executed [1-9][0-9]* tests?,|Test skipped' "$log"
+            test "$(grep -c '^EDGE_TIMING' "$log")" -eq 3
+            grep -q "testCaretOnBothSidesAndTiming' passed" "$log"
+            for suite in ${filter//|/ }; do
+              grep -Eq "${suite}[.]test.*' passed" "$log" || { echo "Missing $suite"; exit 1; }
+            done
+          done
+          git diff --exit-code -- Sources Devkit Tests
