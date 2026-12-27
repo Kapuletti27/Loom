@@ -1,0 +1,107 @@
+name: Check visual selection edges in Loom on Linux and Windows
+on:
+  push:
+    branches: [experiment/check-editor-visual-selection-3428]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: 5239acc2c7ccd24a4452221474e6fdbf142d9fa3
+  CANDIDATE: 5cefd8349acd0fd381d1a6a2ad18c1273bb9eebb
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact product candidate (no workflow changes)
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD | awk '{add+=$1; del+=$2} END {exit !(NR == 6 && del >= add)}'
+          test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
+          bash scripts/unsafe-diff.sh "$BASE" HEAD
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Reproduce the four wrong caret positions and check the fix
+        run: |
+          set -euo pipefail
+          swift --version
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          run=(swift test --jobs 3)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export MSYS2_ARG_CONV_EXCL=/STACK:
+            run+=(-Xlinker /STACK:8388608)
+          fi
+          repro=PortableTextEditorTests/testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun
+          git restore --source="$BASE" --worktree -- Sources Tests/LoomUIPortableTests/WritingDirectionTests.swift
+          git diff --exit-code "$BASE" -- Sources
+          git diff --stat "$BASE"
+          log="$RUNNER_TEMP/before.log"
+          rc=0
+          "${run[@]}" --filter "$repro" >"$log" 2>&1 || rc=$?
+          grep -E 'error:|failed|Executed [0-9]+ test' "$log" | tail -18 || true
+          original=1
+          if [[ "$rc" == 1 ]] && grep -Eq 'Executed 1 tests?, with 4 failures \(0 unexpected\)' "$log" && [[ "$(grep -c 'XCTAssertEqual failed' "$log" || true)" == 4 ]]; then
+            original=0
+          else
+            echo "::error::Expected exactly four failing caret assertions on the parent"
+          fi
+          git restore --source=HEAD --worktree -- Sources Tests/LoomUIPortableTests/WritingDirectionTests.swift
+          git diff --exit-code
+          log="$RUNNER_TEMP/after.log"
+          "${run[@]}" --filter 'LoomUIPortableTests[.](BidiLineTests|PortableTextEditorScrollTests|PortableTextEditorTests|TextEditorKeysTests|TextEditorSharedHostTests|TextEditorTests|TextEditorTypesetterEditTests|TextEditorTypesetterLayoutTests|WritingDirectionTests)/|LoomTests[.](CaretPlacesTests|OneImplementationRatchetTests)/' >"$log" 2>&1 || {
+            grep -Ei 'error:|failed' "$log" | tail -24 || true
+            tail -12 "$log"
+            exit 1
+          }
+          grep -E 'testArrowsCollapse|Executed [1-9][0-9]* tests?,' "$log"
+          for suite in BidiLineTests PortableTextEditorScrollTests PortableTextEditorTests TextEditorKeysTests TextEditorSharedHostTests TextEditorTests TextEditorTypesetterEditTests TextEditorTypesetterLayoutTests WritingDirectionTests CaretPlacesTests OneImplementationRatchetTests; do
+            grep -Eq "${suite}[.]test.*' passed" "$log" || { echo "Missing $suite"; exit 1; }
+          done
+          grep -q "testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun' passed" "$log"
+          git diff --exit-code -- Sources Devkit Tests
+          exit "$original"
