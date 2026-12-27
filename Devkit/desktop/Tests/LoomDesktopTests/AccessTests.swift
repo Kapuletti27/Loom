@@ -434,6 +434,7 @@ final class AccessTests: ScreenTestCase {
         XCTAssertEqual(events, ["tab 5", "tap", "tap"])
         screen.change(0) { $0.set("off", .bool(true)) }
         screen.frame(size, scale: 1, time: 0)
+        screen.perform(try XCTUnwrap(nodes.last), .press, value: .nan, text: "")
         try perform(screen, "Unread", .press)
         XCTAssertEqual(events, ["tab 5", "tap", "tap"])
     }
@@ -496,8 +497,9 @@ final class AccessTests: ScreenTestCase {
 
     func testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle() throws {
         let screen = try open("""
+        state first = "all"
         state second = "media"
-        Segments(titles: [["id": "all", "title": "All"], ["id": second, "title": "Items"]], selected: 0)
+        Segments(titles: [["id": first, "title": "All"], ["id": second, "title": "Items"]], selected: 0)
             .onChange { emit("tab", newValue) }.onMenu { emit("menu", segment) }
         """)
         let all = try node(screen, "All"), old = try node(screen, "Items")
@@ -517,6 +519,21 @@ final class AccessTests: ScreenTestCase {
         screen.perform(fresh, .menu, value: .nan, text: "")
         screen.perform(fresh, .press, value: .nan, text: "")
         XCTAssertEqual(events, ["menu 0", "menu 1", "tab 1"])
+
+        events.removeAll()
+        screen.change(0) { state in
+            state.set("first", .string("files"))
+            state.set("second", .string("all"))
+        }
+        screen.frame(size, scale: 1, time: 2)
+        let moved = screen.accessNodes()
+        XCTAssertEqual(moved.map(\.part), [fresh.part, all.part])
+        screen.described = Dictionary(moved.map { (Screen.Described(id: $0.id, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(screen.described.count, moved.count)
+        screen.perform(key.0, part: key.1, action: Access.Action.menu.rawValue, value: .nan, text: "")
+        screen.perform(all.id, part: all.part, action: Access.Action.menu.rawValue, value: .nan, text: "")
+        screen.perform(all, .press, value: .nan, text: "")
+        XCTAssertEqual(events, ["menu 1", "tab 1"])
     }
 
     func testDisabledAndRemovedSegmentsRefuseShowMenu() throws {

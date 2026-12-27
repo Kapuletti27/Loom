@@ -59,6 +59,11 @@ public struct LoomSegmentAccessibility: Equatable {
     public let groupValue: String
     public let items: [Item]
 
+    public func index(of id: String, occurrence: Int = 0) -> Int? {
+        guard occurrence >= 0 else { return nil }
+        return items.indices.lazy.filter { items[$0].id == id }.dropFirst(occurrence).first
+    }
+
     public init(of element: Element) {
         let s = element.style
         let options = LoomSegmentOption.read(s.steps)

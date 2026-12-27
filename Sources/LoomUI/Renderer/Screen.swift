@@ -178,6 +178,17 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
+    var segmentParts: [Access.SegmentKey: UInt32] = [:]
+    private var segmentSerial: UInt64 = 0
+    func nextSegmentPart() -> UInt32 {
+        let limit = UInt64(Access.actionPart - 1)
+        var part: UInt32
+        repeat {
+            part = UInt32(segmentSerial % limit) + 1
+            segmentSerial += 1
+        } while segmentSerial > limit && segmentParts.values.contains(part)
+        return part
+    }
     var hostedOwners = HostedOwners()
     var busySpeech = BusySpeech()
     private let loadMore = LoomLoadMoreTracker()
@@ -3889,15 +3900,17 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard LoomFocusTraversal.isVisible(e, in: runtime, forTab: false), !isBusy(e) else { return }
         loom_host_redraw()
         if let hit = node.textAction { return perform(action, on: hit, of: e) }
+        let tab = node.segment.flatMap { LoomSegmentAccessibility(of: e).index(of: $0.id, occurrence: $0.occurrence) }
+        if node.segment != nil, tab == nil || (action != .reveal && (!node.enabled || s.disabled)) { return }
         if action == .reveal {
             if e.kind == .tokenField {
                 let token = token(node)
                 guard token != nil || node.part == 0 else { return }
                 type.tokens(e).reveal(token, in: e)
             }
-            if e.kind == .segments, node.role == .radioButton {
-                if painter.scrollsTitles(e) { painter.strip(e).reveal(Int(node.part)) }
-                return reveal(e, segmentFrames(of: e).dropFirst(Int(node.part)).first)
+            if let tab {
+                if painter.scrollsTitles(e) { painter.strip(e).reveal(tab) }
+                return reveal(e, segmentFrames(of: e).dropFirst(tab).first)
             }
             let links = node.role == .link && node.part > 0 ? type.links(e).map(\.frame) : [], index = Int(node.part) - 1
             return reveal(e, links.indices.contains(index) ? links[index] : nil)
@@ -3922,14 +3935,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if e.kind == .tokenField, node.part > 0 { return s.disabled ? () : (token(node).map { choose($0, of: e) } ?? ()) }
             let middle = window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))
             if e.kind == .segments {
-                guard node.role == .radioButton, let segment = segmentFrames(of: e).dropFirst(Int(node.part)).first else { return }
+                guard let tab, let segment = segmentFrames(of: e).dropFirst(tab).first else { return }
                 menuPoint = layer(e).apply(CGPoint(x: segment.midX, y: segment.midY))
-                return pick(e, Int(node.part))
+                return pick(e, tab)
             }
             activate(e, inside(middle, of: e) ?? .zero, middle, 0, flipping: e.kind == .toggle ? e : nil)
         case .menu:
             guard node.allowed.contains(.menu), let owner = e.menuOwner, let menu = owner.style.onMenu,
-                  let area = e.kind == .segments ? segmentFrames(of: e).dropFirst(Int(node.part)).first : CGRect(origin: .zero, size: owner.layerFrame.size) else { return }
+                  let area = e.kind == .segments ? tab.flatMap({ segmentFrames(of: e).dropFirst($0).first }) : CGRect(origin: .zero, size: owner.layerFrame.size) else { return }
             let middle = layer(e.kind == .segments ? e : owner).apply(CGPoint(x: area.midX, y: area.midY))
             showMenu(owner, menu, inside(middle, of: owner) ?? .zero, middle)
         case .increment, .decrement:
