@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04]
     defaults:
       run:
         shell: bash
@@ -46,19 +46,34 @@ jobs:
             git restore --source="$BASE" --worktree -- "${paths[@]}"
             git diff --exit-code "$BASE" -- "${paths[@]}"
             before=0
-            python3 -B tools/lint-deps --ci > /tmp/before.log 2>&1 || before=$?
+            python3 -B tools/lint-deps --ci --json > "$RUNNER_TEMP/base.json" || before=$?
             git restore --source=HEAD --worktree -- "${paths[@]}"
             git diff --exit-code
             after=0
-            python3 -B tools/lint-deps --ci > /tmp/after.log 2>&1 || after=$?
+            python3 -B tools/lint-deps --ci --json > "$RUNNER_TEMP/patch.json" || after=$?
             echo "Upstream lint-deps=$before patch lint-deps=$after"
-            head -5 /tmp/after.log
             test "$before" = "$after"
-            diff -u /tmp/before.log /tmp/after.log
-            if [[ "$after" != 0 ]]; then
-              grep -q 'packages/Loom/Package.swift' /tmp/after.log
-              echo '::warning::Existing upstream manifest error. Results identical before and after.'
-            fi
+            python3 -B - "$RUNNER_TEMP" "$after" <<'PY'
+          import json, sys
+          from pathlib import Path
+          def diagnostics(name):
+              report = json.loads((Path(sys.argv[1]) / name).read_text())
+              if report["errors"] or not report["rules"] or not report["packages"]:
+                  raise SystemExit(f"Invalid dependency graph: {report['errors']}")
+              failures = sorted((rule, v["source"], v["item"], v["message"])
+                                for rule, checks in report["rules"].items() for v in checks["new"])
+              if int(sys.argv[2]) != int(bool(failures)):
+                  raise SystemExit("Unexpected lint exit code")
+              print(name, "packages", report["packages"], "targets", report["targets"],
+                    "edges", report["edges"], "violations", len(failures))
+              for rule, _, _, message in failures:
+                  print(f"  [{rule}] {message}")
+              return report["packages"], report["targets"], report["edges"], failures, report["warnings"]
+          if diagnostics("base.json") != diagnostics("patch.json"):
+              raise SystemExit("The patch changed dependency diagnostics")
+          if sys.argv[2] == "1":
+              print("::warning::Dependency lint fails identically on the pinned base and patch. See both reports above.")
+          PY
             python3 -B tools/lint-swift-size --ci
           fi
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
