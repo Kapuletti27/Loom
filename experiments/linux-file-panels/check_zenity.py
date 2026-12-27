@@ -12,20 +12,38 @@ def drive(xdo, win, root, action, method):
     time.sleep(0.4)
     if action == "cancel":
         return key("Escape")
-    if method == "listed" and action == "open":
-        key("ctrl+a")
-    elif action in ("open","folder") and method != "listed":
+    if action=="open" or (action=="folder" and method=="paste"):
         key("ctrl+l")
         key("ctrl+a")
         target = root / ("letters.txt" if action == "open" else "Folder")
-        xdo("type", "--clearmodifiers", "--delay", "42", str(target))
-        time.sleep(1)
-    if method == "click":
+        clip = subprocess.Popen(["xclip","-selection","clipboard","-quiet"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            clip.stdin.write(str(target).encode())
+            clip.stdin.close()
+            time.sleep(0.3)
+            key("ctrl+v")
+            time.sleep(0.8)
+        finally:
+            stop(clip)
+    if method=="paste":
+        key("Return")
+    elif method=="mnemonic":
+        key("alt+s" if action=="save" else "alt+o")
+    else:
         size = dict(pair.split("=",1) for pair in xdo("getwindowgeometry","--shell",win).splitlines())
         require(xdo("getactivewindow") == win, "lost dialog")
-        xdo("mousemove","--window",win,str(int(size["WIDTH"])-51),"24","click","1")
-    else:
-        key("Return" if method == "keyboard" else "alt+s" if action == "save" else "alt+o")
+        xdo("mousemove","--window",win,str(int(size["WIDTH"])-58),str(int(size["HEIGHT"])-29),"click","1")
+
+def snapshot(name):
+    import base64, io
+    from PIL import ImageGrab
+    img = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+    img.thumbnail((840,560))
+    data=io.BytesIO()
+    img.convert("P",palette=1,colors=28).save(data,format="PNG",optimize=True)
+    raw=base64.b64encode(data.getvalue()).decode()
+    for i in range(0,len(raw),1800):
+        print("frame-"+name,raw[i:i+1800])
 
 def run(home, mode):
     env = {k: v for k, v in os.environ.items() if k in ("DISPLAY","XAUTHORITY","PATH","GDK_BACKEND","LIBGL_ALWAYS_SOFTWARE","XDG_SESSION_TYPE")}
@@ -48,13 +66,13 @@ def run(home, mode):
             require(bus.stdout.readline(),"no address")
         wm=subprocess.Popen(["openbox","--sm-disable"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**options)
         time.sleep(1)
-        for method in ("keyboard","hotkey","click","listed"):
+        for method in ("paste","mnemonic","bottom"):
             for name, args in [
                 ("open",["--multiple","--separator=//\n","--file-filter=TXT | *.[tT][xX][tT]"]),
                 ("folder",["--directory","--filename="+str(home)+"/"]),
                 ("save",["--filename="+str(home/"out.txt"),"--save","--confirm-overwrite"]),
                 ("cancel",[])]:
-                if method=="listed":
+                if method!="paste":
                     if name=="open": args+=["--filename="+str(home/"Tiny")+"/"]
                     if name=="folder": args=["--directory","--filename="+str(home/"Folder")+"/"]
                 proc=subprocess.Popen(["zenity","--file-selection",*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,**options)
@@ -71,6 +89,7 @@ def run(home, mode):
                     output, err=proc.communicate(timeout=3)
                     print(mode,method,name,proc.returncode,repr(output[:260]),repr(err[-160:]),flush=True)
                 except Exception as e:
+                    if mode=="missing" and method=="paste": snapshot(name)
                     print(mode,method,name,type(e).__name__,xdo("getactivewindow","getwindowname")[:60],flush=True)
                 finally:
                     stop(proc)
