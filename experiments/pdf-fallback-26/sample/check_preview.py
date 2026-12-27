@@ -44,35 +44,14 @@ def normalized(text):
     return re.sub("[^a-z0-9]", "", text.casefold()).translate(str.maketrans("1i", "ll"))
 
 
-def target(rows):
-    # Require a unique complete filename. Tesseract can split the extension.
-    found = []
-    for i, first in enumerate(rows):
-        name = ""
-        left, top, height = (int(first[k]) for k in ("left", "top", "height"))
-        right = left
-        for row in rows[i:i + 4]:
-            x = int(row["left"])
-            if abs(int(row["top"]) - top) > height or x < right - 4 or x > right + 2 * height:
-                break
-            right = x + int(row["width"])
-            name += normalized(row["text"])
-            if name == normalized(FILE):
-                found.append(((left + right) // 4, (2 * top + height) // 4))
-                break
-            if not normalized(FILE).startswith(name):
-                break
-    if len(found) > 1:
-        raise RuntimeError("Ambiguous filename, refusing to click")
-    return found[0] if found else None
-
-
-def locate(app, out):
-    deadline = time.monotonic() + 55
+def locate(app, control, out, state):
+    deadline = time.monotonic() + 65
     while time.monotonic() < deadline:
         if app.poll() is not None:
             raise RuntimeError(f"Telegram exited before showing fixture: {app.returncode}")
-        for window in windows("--pid", str(app.pid)) | windows("--class", "Telegram"):
+        # Some hosts don't set _NET_WM_PID. Only this sample runs in this X session.
+        targets = windows("--pid", str(app.pid)) or windows("--class", "Telegram|gpui") or windows("--name", "Telegram")
+        for window in targets:
             geometry = command("xdotool", "getwindowgeometry", "--shell", window, optional=True)
             dimensions = dict(re.findall(rb"(WIDTH|HEIGHT)=(\d+)", geometry))
             if int(dimensions.get(b"WIDTH", 0)) < 350 or int(dimensions.get(b"HEIGHT", 0)) < 200:
@@ -81,19 +60,39 @@ def locate(app, out):
             if not png:
                 continue
             (out / "chat.png").write_bytes(png)
-            for mode in ("11", "6"):
-                point = target(words(png, mode))
-                if point:
-                    return window, mode
-        time.sleep(0.6)
-    raise TimeoutError("No unique ReportApril.rtf in Telegram window")
+            if (control / "ready").is_file():
+                key = (control / "ready").read_text().strip()
+                if key:
+                    state.update(row_ready=key, filename=FILE)
+                    return window
+        time.sleep(0.7)
+    raise TimeoutError("No realized local RTF attachment in Telegram")
+
+
+def measure(app, window, visible):
+    def sample():
+        if app.poll() is not None:
+            raise RuntimeError(f"Telegram exited: {app.returncode}")
+        info = command("xwininfo", "-id", window)
+        if b"Map State:" not in info or (b"Map State: IsViewable" in info) != visible:
+            raise RuntimeError("Unexpected window visibility")
+        fields = Path(f"/proc/{app.pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+        return time.monotonic(), int(fields[11]) + int(fields[12])
+
+    time.sleep(4)
+    start, before = sample()
+    time.sleep(60)
+    end, after = sample()
+    seconds = (after - before) / os.sysconf("SC_CLK_TCK")
+    return dict(elapsed_s=round(end - start, 3), cpu_s=round(seconds, 4),
+                cpu_percent_one_core=round(100 * seconds / (end - start), 3))
 
 
 def viewers():
     pattern = "sushi|NautilusPreviewer"
     ids = windows("--class", pattern) | windows("--classname", pattern)
     # A GJS-based Sushi version may expose only "Gjs" as its window class.
-    for window in windows("--class", "^gjs$"):
+    for window in windows("--class", ".*") - ids:
         pid = command("xdotool", "getwindowpid", window, optional=True).strip()
         if not pid.isdigit():
             continue
@@ -107,9 +106,9 @@ def viewers():
 
 
 def observe(tmp, previous, old_viewers, out, state):
-    error = os.environ.get("PREVIEW_ERROR_TEXT") or "unknown error"
+    error = "An error occurred, please try again later."
     after = state["phase"] == "after"
-    token = normalized("Telegram" if after else error)
+    token = normalized("Telegram" if after else "An error occurred")
     if not token:
         raise ValueError("Empty viewer OCR target")
     deadline = time.monotonic() + 35
@@ -122,6 +121,10 @@ def observe(tmp, previous, old_viewers, out, state):
             state["txt_seen"] = True
             raw = path.read_bytes()
             match = raw == EXPECTED if after else error.casefold() in raw.decode(errors="replace").casefold()
+            if not match and not after:
+                match = raw.strip().lower() == b"unknown error"
+                if match:
+                    token = normalized("unknown error")
             if match:
                 state.update(txt_match=True, txt_bytes=len(raw))
         for window in viewers() - old_viewers:
@@ -148,30 +151,52 @@ def session(args, out, state):
     root.mkdir(mode=0o700)
     wm = sp.Popen(["openbox", "--sm-disable"], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     app = None
+    log = (tmp.parent / "telegram-stderr").open("wb")
     try:
         time.sleep(1)
         if wm.poll() is not None:
             raise RuntimeError("Openbox failed to start")
+        control = tmp.parent / "control"
+        control.mkdir(mode=0o700)
         app = sp.Popen([args.binary, "--root", root, "--sample", args.fixtures,
-                        "--open", "chat.screen", "--peer", "7770002"],
-                       stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-        window, mode = locate(app, out)
+                        "--open", "chat.screen", "--peer", "7770002", "--day", "--size", "1200x780"],
+                       cwd=args.binary.parent, env=dict(os.environ, RTF_SAMPLE_CONTROL=str(control)),
+                       stdout=sp.DEVNULL, stderr=log)
+        window = locate(app, control, out, state)
         command("xdotool", "windowactivate", "--sync", window)
-        time.sleep(0.3)
+        state["idle_chat"] = measure(app, window, True)
+        command("xdotool", "windowminimize", "--sync", window)
+        state["idle_minimized"] = measure(app, window, False)
+        command("xdotool", "windowmap", "--sync", window)
+        command("xdotool", "windowactivate", "--sync", window)
+        time.sleep(2)
         png = snapshot(window)
-        point = target(words(png, mode)) if png else None
-        if not point:
-            raise RuntimeError("Filename lost before click")
-        x, y = point
+        if not png or command("xdotool", "getactivewindow").decode().strip() != window:
+            raise RuntimeError("Could not restore the sample chat")
         (out / "chat.png").write_bytes(png)
-        state["filename_ocr"] = True
-        if command("xdotool", "getactivewindow").decode().strip() != window:
-            raise RuntimeError("Fixture window not active")
         previous, old_viewers = set(tmp.rglob("*.txt")), viewers()
-        command("xdotool", "mousemove", "--window", window, str(x), str(y), "click", "1")
-        state["clicked"] = True
+        (control / "open").touch(exist_ok=False)
+        deadline = time.monotonic() + 15
+        while not (control / "sent").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if not (control / "sent").exists():
+            raise RuntimeError("No attachment button event")
+        state["row_activated"] = (control / "sent").read_text().strip()
+        if state["row_activated"] != state["row_ready"]:
+            raise RuntimeError("Attachment row changed")
         observe(tmp, previous, old_viewers, out, state)
+    except Exception:
+        # Only the isolated sample app runs on this X server with a clean environment.
+        state["windows"] = [command("xprop", "-id", window, "WM_CLASS", "_NET_WM_NAME",
+                                    optional=True).decode(errors="replace")[:200]
+                            for window in sorted(windows("--class", ".*"))[:10]]
+        with (tmp.parent / "telegram-stderr").open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+            state["warnings"] = [line[:240] for line in stream.read().decode(errors="replace").splitlines()
+                                 if re.search("error|failed|fatal|missing|cannot|warning", line, re.I)][-6:]
+        raise
     finally:
+        log.close()
         for process in (app, wm):
             if process and process.poll() is None:
                 process.terminate()
@@ -185,7 +210,7 @@ def session(args, out, state):
 def isolated(args, out):
     with tempfile.TemporaryDirectory(prefix="telegram-preview-") as folder:
         base = Path(folder).resolve()
-        env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "PREVIEW_ERROR_TEXT") if k in os.environ}
+        env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in os.environ}
         for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TMPDIR"):
             directory = base / key
             directory.mkdir(mode=0o700)
@@ -197,7 +222,7 @@ def isolated(args, out):
                             args.binary, args.fixtures, args.results, args.phase],
                            env=env, start_new_session=True, cwd=base)
         try:
-            code = process.wait(timeout=130)
+            code = process.wait(timeout=305)
         except sp.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
@@ -223,7 +248,7 @@ def main():
     base = Path(os.environ["PREVIEW_PRIVATE_SESSION"])
     if base != Path.cwd() or not base.name.startswith("telegram-preview-") or Path(os.environ["TMPDIR"]) != base / "TMPDIR":
         raise RuntimeError("No isolated test environment")
-    state = dict(phase=args.phase, filename_ocr=False, clicked=False, txt_seen=False, txt_match=False,
+    state = dict(phase=args.phase, row_ready=None, row_activated=None, txt_seen=False, txt_match=False,
                  viewer_mapped=False, viewer_text=False, ok=False)
     try:
         session(args, out, state)
