@@ -284,10 +284,13 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
               let (typeset, _, start, _) = place(at: range.location) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
-        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
+        return LoomBidiLine(range: range, full: line.range, rightToLeftBase: typeset.isRightToLeft, rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
     }
 
-    func isRightToLeft(at index: Int) -> Bool { LoomWritingDirection.paragraphIsRightToLeft(storage, characters: characters, at: index) ?? false }
+    func isRightToLeft(at index: Int) -> Bool {
+        if !changesItself, index >= 0, index < storage.length, !entries.isEmpty, let known = entries[paragraph(at: index)].typeset { return known.isRightToLeft }
+        return LoomWritingDirection.paragraphIsRightToLeft(storage, characters: characters, at: index) ?? false
+    }
 
     func alignParagraphs(around range: NSRange, interfaceRightToLeft: Bool) {
         let first = min(range.location, storage.length)

@@ -76,7 +76,7 @@ final class TextEditorTypesetParagraph {
     let isFirst: Bool
     let hasSpaceBefore: Bool
     private let style: NSObject?
-    private let isRightToLeft: Bool
+    let isRightToLeft: Bool
 
     init(_ storage: NSMutableAttributedString, _ range: NSRange, isFirst: Bool, settings: TextEditorTypesetSettings, heights: TextEditorFontHeights,
          previous: (paragraph: TextEditorTypesetParagraph, edit: Edit)? = nil) {
