@@ -31,18 +31,20 @@ jobs:
       - name: Verify source and candidate
         env:
           MACHINE: ${{ runner.environment }}
-          CANDIDATE: 1150b3e6289b1dd9620ad880425a91ee31cd184b
+          CANDIDATE: 34ab4b9e52e9d2f546590958abe898eac4af7e15
         run: |
           set -euo pipefail
           test "$MACHINE" = github-hosted
           test "$(git rev-parse HEAD)" = "$BASE"
           git fetch -q --depth=2 --no-tags https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
           test "$(git rev-list -n1 --parents "$CANDIDATE")" = "$CANDIDATE $BASE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dc034f82a3530d279e6611d2e7b74fc457f45a1c"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "121abfce53beba8901927479e1a5a5c91cfd1129"
           git diff --check "$BASE" "$CANDIDATE"
           git diff --stat "$BASE" "$CANDIDATE"
           git diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
           git checkout --quiet --detach "$CANDIDATE"
+          grep -Fx 'import ChatHistoryModel' packages/FeatureScreensUI/Sources/FeatureScreensUI/AudioPlayerUI/AudioPlaylistPage.swift
+          git diff --exit-code "$BASE" "$CANDIDATE" -- packages/TelegramHost
           swift --version
           git diff --name-only "$BASE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
           if git grep -nF coverFileMediaReference -- '*.swift'; then exit 1; fi
@@ -89,7 +91,6 @@ jobs:
           results = finish({n: start(".", n) for n in names})
           failed = [n for n in names if results[n][1]]
           # A problem that loom already has is not this pull request's.
-          # Swift growth is reported but never fails (owner, 2026-12-21).
           if failed:
               base = "../loom-base"
               subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
@@ -108,9 +109,8 @@ jobs:
                   (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
                   fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
                   fresh += sorted(lines - old_lines)
-              if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
-                  print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
-                  continue
+              if name == "lint-swift-size":
+                  print("Swift size diagnostics", problems(before[name][0])[0], "on base and", problems(text)[0], "on patch")
               if fresh:
                   bad = True
                   print(f"FAILED {name}", *fresh, sep="\n  ")
