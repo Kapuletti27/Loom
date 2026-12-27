@@ -14,8 +14,8 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 5239acc2c7ccd24a4452221474e6fdbf142d9fa3
-  CANDIDATE: 6ee984771ad3731db7961d4cd44012cf77e9a4ce
+  BASE: ea2bbb5c0b037f15f34750dc999ac9a1ea299dfe
+  CANDIDATE: f98aee7ecbda2d74e6b68266fbbaaf91e67c7bd7
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -34,7 +34,7 @@ jobs:
           repository: Kapuletti27/Loom
           ref: ${{ env.CANDIDATE }}
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 2
       - name: Verify exact product candidate (no workflow changes)
         env:
           KIND: ${{ runner.environment }}
@@ -42,8 +42,8 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "5cefd8349acd0fd381d1a6a2ad18c1273bb9eebb"
-          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD^2)" = "6ee984771ad3731db7961d4cd44012cf77e9a4ce"
+          test "$(git rev-parse HEAD^1)" = "$BASE"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
           git diff --numstat "$BASE" HEAD | awk '{add+=$1; del+=$2} END {exit !(NR == 9 && del >= add)}'
