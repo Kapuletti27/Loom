@@ -1,0 +1,190 @@
+name: Test Left and Right in the full offline Telegram composer
+on:
+  push:
+    branches: [experiment/sample-visual-selection-3428]
+permissions:
+  contents: read
+env:
+  SOURCE: 5cefd8349acd0fd381d1a6a2ad18c1273bb9eebb
+  BASE: 5239acc2c7ccd24a4452221474e6fdbf142d9fa3
+  CLIENT: f97c35c4228d678b08b3a456acdde575a02f087f
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  sample:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/editor-visual-selection-27/sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          path: client
+          ref: ${{ env.CLIENT }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          path: client/packages/Loom
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact inputs and instrument the sample-only draft
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CLIENT"
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C packages/Loom rev-parse HEAD^)" = "$BASE"
+          git -C packages/Loom diff --check "$BASE" HEAD
+          git -C packages/Loom diff --stat "$BASE" HEAD
+          git -C packages/Loom diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/patch-paths"
+          test "$(wc -l < "$RUNNER_TEMP/patch-paths")" -eq 6
+          mkdir -p ../fixtures ../evidence
+          python3 -B ../experiments/editor-visual-selection-27/sample/seed.py
+          git diff -- packages/ChatInputPanel/Sources/ChatInputPanel/ChatInputView.swift
+          swiftc -frontend -parse packages/ChatInputPanel/Sources/ChatInputPanel/ChatInputView.swift
+          git diff --check
+          swift --version
+          cargo --version
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage the public engine with pinned submodules
+        working-directory: client
+        run: |
+          set -euo pipefail
+          pkg-config --print-errors --exists 'webkit2gtk-4.1 >= 2.40'
+          modules=(third-party/widget-sandbox third-party/twidget submodules/tlottie
+                   submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr)
+          git submodule update --init --depth 1 --jobs 4 -- "${modules[@]}"
+          for module in "${modules[@]}"; do
+            pin=$(git rev-parse "HEAD:$module")
+            if [[ "$(git -C "$module" rev-parse HEAD)" != "$pin" ]]; then
+              echo "::error::Expected $module at $pin"
+              exit 1
+            fi
+          done
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          for file in packages/Loom/Devkit/{gpui,webkit}/Cargo.toml third-party/{widget-sandbox,twidget}/Package.swift \
+                      submodules/{tlottie,tinyasr}/Cargo.toml submodules/libprisma/libprisma/grammars.dat \
+                      submodules/tg_owt/CMakeLists.txt submodules/telegram-ios/third-party/td/td/CMakeLists.txt \
+                      submodules/telegram-ios/third-party/mtproto-engine/{Cargo.toml,rust-toolchain.toml}; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+          test -d submodules/tgcalls/tgcalls
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Build both versions and press physical arrows under X11 in a sample chat
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          mapfile -t paths < "$RUNNER_TEMP/patch-paths"
+          status=0
+          for phase in before after; do
+            rev="$BASE"
+            if [[ "$phase" == after ]]; then rev="$SOURCE"; fi
+            git -C packages/Loom restore --source="$rev" --worktree -- "${paths[@]}"
+            git -C packages/Loom diff --exit-code "$rev" -- "${paths[@]}"
+            echo "Building $phase $rev with identical seed"
+            log="$RUNNER_TEMP/build-$phase.log"
+            if ! python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 > "$log" 2>&1; then
+              grep -Ei 'error:|fatal|no space left|missing:|not installed|not found' "$log" | head -15 || true
+              tail -25 "$log"
+              df -h .
+              exit 1
+            fi
+            tail -4 "$log"
+            app=$(tail -1 "$log")
+            test "$(basename "$app")" = Telegram
+            test -f "$app"
+            test -x "$app"
+            df -h .
+            if [[ "$phase" == before ]]; then
+              mock="$GITHUB_WORKSPACE/evidence/chat-drive.log"
+              rc=0
+              timeout -k 15s 900s bash -euo pipefail -c '
+                devkit="$PWD/packages/Loom/Devkit"
+                export LOOM_HOST_CAPTURE=1 LOOM_HOST_LIBRARY="$devkit/gpui/target/release"
+                echo "Reusing capture library from $LOOM_HOST_LIBRARY"
+                test -s "$LOOM_HOST_LIBRARY/libloom_gpui.so"
+                desktop="$devkit/desktop"
+                build=(swift build --package-path "$desktop" --scratch-path "$RUNNER_TEMP/chat-drive" -c debug)
+                bin=$("${build[@]}" --show-bin-path)
+                export LOOM_DESKTOP="$bin/LoomDesktop"
+                if [[ ! -x "$LOOM_DESKTOP" ]]; then
+                  "${build[@]}" --product LoomDesktop --jobs 4 -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig
+                fi
+                test -x "$LOOM_DESKTOP"
+                echo "tools/loom/loom drive chat.screen --json"
+                timeout -k 5s 90s xvfb-run -a dbus-run-session -- tools/loom/loom drive chat.screen --json > "$GITHUB_WORKSPACE/evidence/chat-drive.json"
+                test -s "$GITHUB_WORKSPACE/evidence/chat-drive.json"
+              ' > "$mock" 2>&1 || rc=$?
+              echo "chat.screen mock exit=$rc" | tee -a "$mock"
+              if (( rc != 0 )); then
+                tail -20 "$mock"
+                echo "::warning::Mock unavailable; continuing the full-client input checks"
+              fi
+            fi
+            timeout 330 python3 -u -B ../experiments/editor-visual-selection-27/sample/check_editor.py "$app" "$GITHUB_WORKSPACE/fixtures" "$GITHUB_WORKSPACE/evidence" "$phase" || status=1
+          done
+          git -C packages/Loom diff --exit-code HEAD -- "${paths[@]}"
+          exit "$status"
+      - name: Keep the offline sample windows and mock diagnostics
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sample-visual-caret
+          path: |
+            evidence/*/*.png
+            evidence/*/result.json
+            evidence/chat-drive.log
+            evidence/chat-drive.json
+          if-no-files-found: warn
+          retention-days: 7
