@@ -244,9 +244,9 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         let screen = try XCTUnwrap(page.surface as? Screen)
         let box = try XCTUnwrap(screen.painter.field.flatMap { screen.caret($0.session, 1..<1) })
         let token = CGPoint(x: box.minX, y: box.midY)
-        press(token, to: point(4)) {
-            XCTAssertEqual(self.editor.dropCaretIndex, 4)
-        }
+        hold(Screen.copy, { _ in XCTFail("Local drag tried to copy text"); return false }) { Screen.copy = $0 }
+        hold(Screen.dragBoard, ("drag", { _, _ in XCTFail("Local drag tried to write the drag board") })) { Screen.dragBoard = $0 }
+        press(token, to: point(4)) { XCTAssertEqual(self.editor.dropCaretIndex, 4) }
         XCTAssertNil(editor.dropCaretIndex)
         XCTAssertTrue(window.focusTarget === view)
         XCTAssertEqual(editor.string, "one []two\nthree four")
