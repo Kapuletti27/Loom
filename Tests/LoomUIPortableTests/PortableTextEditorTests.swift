@@ -428,6 +428,13 @@ final class PortableTextEditorTests: XCTestCase {
         }
     }
 
+    func testTheCaretAtTheEndOfAWrappedHebrewLineIsOnTheLeft() throws {
+        editor.setAttributedText(NSAttributedString(string: String(repeating: "א", count: 100), attributes: editor.typingAttributes))
+        let end = try XCTUnwrap(editor.editedText.lines.dropFirst().first?.range.location)
+        let letter = try XCTUnwrap(editor.lines.segments(of: NSRange(location: end - 1, length: 1)).first)
+        XCTAssertEqual(editor.caretRectInContainer(at: end, upstream: true).minX, letter.bounds.minX, accuracy: 0.01)
+    }
+
     func testVerticalMovementKeepsTheNearCaretWhereDirectionsMeet() {
         for (text, start, end, keys) in [("abc x\nabc שלום def", 4, 14, ["down", "pagedown"]), ("abc שלום def\nabc x", 17, 8, ["up", "pageup"])] {
             editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))

@@ -209,29 +209,24 @@ extension LoomTextEditor {
     }
 
     func caretRectInContainer(at proposed: Int, upstream: Bool = false) -> CGRect {
-        let length = self.length
         let index = min(max(0, proposed), length)
-        if upstream, isSoftLineStart(index) {
-            let line = lines.line(at: index - 1).rect
-            return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
-        }
-        if index == length, length == 0 || Self.breakLength(before: length, in: characters) > 0 {
+        guard let row = line(at: index, upstream: upstream) else {
             let line = lines.lastEmptyLine
             var empty = lines.emptyLine(typingAttributes)
             if line.width > 0 { empty.width = line.width }
             return CGRect(x: line.minX + empty.caretX(caretWidth: caretWidth), y: length == 0 ? 0 : line.minY,
                           width: caretWidth, height: lines.lineHeight(typingAttributes))
         }
-        let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
         let x: CGFloat
-        if let bidi = bidiLine(in: whole), bidi.holdsCaret(at: index) {
+        if upstream, index == NSMaxRange(row.range), index < length {
+            let edge = row.typeset.flatMap { $0.cell(at: NSMaxRange($0.range) - 1)?.end }
+            x = min(edge ?? lines.trailingX(at: index - 1), row.rect.maxX - caretWidth)
+        } else if let bidi = bidiLine(in: row), bidi.holdsCaret(at: index) {
             x = upstream ? bidi.caret(index).secondary : bidi.caret(index).primary
-        } else if index < length {
-            x = line.minX + lines.glyphOrigin(at: index).x
         } else {
-            x = lines.trailingX(at: index - 1)
+            x = index < length ? row.rect.minX + lines.glyphOrigin(at: index).x : lines.trailingX(at: index - 1)
         }
-        return CGRect(x: x, y: line.minY, width: caretWidth, height: line.height)
+        return CGRect(x: x, y: row.rect.minY, width: caretWidth, height: row.rect.height)
     }
 
     public func index(at point: CGPoint) -> Int {
@@ -279,10 +274,7 @@ extension LoomTextEditor {
     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {
         guard proposedRange.location != NSNotFound else { return nil }
         let range = clamp(proposedRange)
-        if range.length == 0 {
-            return (caretRect(at: range.location), range)
-        }
-        guard let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
+        guard range.length > 0, let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
             return (caretRect(at: range.location), NSRange(location: range.location, length: 0))
         }
         return (first.box.offsetBy(dx: textInset.width, dy: textOriginY), NSIntersectionRange(first.range, range))
