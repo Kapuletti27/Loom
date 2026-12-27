@@ -1136,7 +1136,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
-        Self.followsPresence
+        _ = (Self.followsPresence, Self.followsMemory)
     }
 
     deinit { panes.values.forEach { $0.unplace() } }
@@ -1174,6 +1174,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     private static var stages = LoomWeakSet<DesktopStage>()
     private static let followsPresence: Void = loom_host_presence { DesktopStage.followPresence(active: $0, visible: $1) }
+    private static let followsMemory: Void = loom_host_low_memory { LoomCaches.purge() }
     static func followPresence() {
         followPresence(active: RenderWindows.isActive, visible: stages.live.isEmpty || stages.live.contains { $0.window.isOccluded != true })
     }

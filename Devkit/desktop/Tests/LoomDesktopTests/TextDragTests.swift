@@ -18,8 +18,11 @@ final class TextDragTests: DesktopTextTestCase {
         """, held: true)
     }
 
-    private func note(_ options: String = "", text: String = "one two three", selecting range: Range<Int> = 0..<4) throws -> (Screen, Field) {
-        let screen = try open("TextField(\"Note\", text: $note)\(options).id(\"note\").fillWidth()", note: text)
+    private func note(_ options: String = "", text: String = "one two three", selecting range: Range<Int> = 0..<4,
+                      other: String? = nil) throws -> (Screen, Field) {
+        var body = "TextField(\"Note\", text: $note)\(options).id(\"note\").fillWidth()"
+        if let other { body += "\nTextField(\"Other\", text: $other)\(other).id(\"other\").fillWidth()" }
+        let screen = try open(body, note: text)
         XCTAssertTrue(screen.focus(on: "note"))
         let field = try XCTUnwrap(screen.painter.field)
         field.edit.select(range)
@@ -190,14 +193,7 @@ final class TextDragTests: DesktopTextTestCase {
     }
 
     private func dropInOther(_ options: String) throws -> (Screen, Field) {
-        let screen = try open("""
-        TextField("Note", text: $note).id("note").fillWidth()
-        TextField("Other", text: $other)\(options).id("other").fillWidth()
-        """)
-        XCTAssertTrue(screen.focus(on: "note"))
-        let field = try XCTUnwrap(screen.painter.field)
-        field.edit.select(4..<8)
-        screen.frame(size, scale: 1, time: 0)
+        let (screen, field) = try note(selecting: 4..<8, other: options)
         drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
         return (screen, field)
     }
