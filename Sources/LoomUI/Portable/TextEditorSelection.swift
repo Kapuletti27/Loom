@@ -30,14 +30,14 @@ extension LoomTextEditor {
             return Movement(vertical: true) { $0.verticalTarget(down: base.hasSuffix("Down:"), page: base.hasPrefix("page"), extending: name != base) }
         case "moveWordLeft:", "moveWordRight:":
             let right = base == "moveWordRight:"
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
+            return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.paragraphIsRightToLeft) }
         case "moveWordBackward:", "moveWordForward:":
             return Movement(vertical: false) { editor in editor.wordTarget(forward: base == "moveWordForward:") }
         case "moveToBeginningOfLine:", "moveToEndOfLine:":
             return Movement(vertical: false) { editor in editor.lineTarget(end: base == "moveToEndOfLine:") }
         case "moveToLeftEndOfLine:", "moveToRightEndOfLine:":
             let right = base == "moveToRightEndOfLine:"
-            return Movement(vertical: false) { editor in editor.lineTarget(end: right != editor.isRightToLeftParagraph(at: editor.head)) }
+            return Movement(vertical: false) { editor in editor.lineTarget(end: right != editor.paragraphIsRightToLeft) }
         case "moveToBeginningOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
         case "moveToEndOfParagraph:":
@@ -67,11 +67,14 @@ extension LoomTextEditor {
     }
 
     func visualTarget(right: Bool, extending: Bool) -> Int {
-        let range = selection
-        let rightToLeft = isRightToLeftParagraph(at: head)
-        if !extending, range.length > 0 { return LoomWritingDirection.edge(of: range, right: right, rightToLeft: rightToLeft) }
-        guard let line = bidiLine(at: head, upstream: isUpstream(at: head)), line.holdsCaret(at: head) else {
-            return horizontalTarget(forward: right != rightToLeft, extending: true)
+        let current = line(at: head, upstream: caretIsUpstream)
+        guard let line = current.flatMap(bidiLine), line.holdsCaret(at: head) else {
+            return horizontalTarget(forward: right != (current?.typeset?.isRightToLeft ?? paragraphIsRightToLeft), extending: extending)
+        }
+        if !extending, head != anchor {
+            let range = selection, end = NSMaxRange(range)
+            let delta = line.holdsCaret(at: anchor) && (end == length || end < NSMaxRange(line.full)) ? line.caret(range.location) - line.caret(end) : 0
+            return LoomFieldCaret.edge(of: range, right: right, rightToLeft: line.rightToLeftBase, delta: delta)
         }
         let target = line.target(from: head, right: right, text: characters)
         if target.upstream { pendingUpstream = true }
@@ -111,13 +114,8 @@ extension LoomTextEditor {
         return index
     }
 
-    func move(_ target: Int, extending: Bool, vertical: Bool) {
+    func move(_ index: Int, extending: Bool, vertical: Bool = false) {
         let goal = verticalGoal
-        moveHead(to: target, extending: extending)
-        if vertical { verticalGoal = goal }
-    }
-
-    func moveHead(to index: Int, extending: Bool) {
         let clamped = min(max(0, index), length)
         upstreamIndex = pendingUpstream ? clamped : nil
         pendingUpstream = false
@@ -125,6 +123,7 @@ extension LoomTextEditor {
         if !extending { anchor = clamped }
         head = clamped
         finishSelection(from: current, user: true)
+        if vertical { verticalGoal = goal }
     }
 
     func setSelection(_ range: NSRange, user: Bool) {
@@ -136,7 +135,7 @@ extension LoomTextEditor {
         finishSelection(from: current, user: user)
     }
 
-    private func finishSelection(from current: NSRange, user: Bool) {
+    func finishSelection(from current: NSRange, user: Bool) {
         if user { applySelectionFilter(from: current) }
         verticalGoal = nil
         if user {
@@ -146,7 +145,7 @@ extension LoomTextEditor {
         selectionDidChange()
     }
 
-    func applySelectionFilter(from current: NSRange) {
+    private func applySelectionFilter(from current: NSRange) {
         guard let selectionFilter, composition == nil else { return }
         let proposed = selection
         let filtered = clamp(selectionFilter(proposed, current))
@@ -191,17 +190,11 @@ extension LoomTextEditor {
         return lines.word(at: min(index, length - 1))
     }
 
-    func isRightToLeftParagraph(at index: Int) -> Bool {
-        lines.isRightToLeft(at: min(index, length))
-    }
-
-    func bidiLine(at index: Int, upstream: Bool) -> LoomBidiLine? {
-        line(at: index, upstream: upstream).flatMap(bidiLine)
-    }
+    private var paragraphIsRightToLeft: Bool { lines.isRightToLeft(at: min(head, length)) }
 
     private func bidiLine(in line: TextEditorLine) -> LoomBidiLine? {
         var range = line.range
-        range.length -= min(range.length, breakLength(before: NSMaxRange(range)))
+        range.length = line.typeset?.visible.length ?? max(0, range.length - breakLength(before: NSMaxRange(range)))
         return lines.bidiLine(range, in: line)
     }
 
@@ -253,15 +246,12 @@ extension LoomTextEditor {
         guard hit.character < length else { return length }
         let text = characters
         if text.character(at: hit.character) == 10 { return hit.character }
-        if let bidi = bidiIndex(at: point, character: hit.character) { return bidi }
+        let line = lines.line(at: hit.character)
+        if let bidi = bidiLine(in: line), let index = bidi.index(at: point.x, from: line.used.minX, to: line.used.maxX, text: text, frame: lines.frame) {
+            return index
+        }
         let composed = text.rangeOfComposedCharacterSequence(at: hit.character)
         return hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
-    }
-
-    private func bidiIndex(at point: CGPoint, character: Int) -> Int? {
-        guard let line = bidiLine(at: character, upstream: false) else { return nil }
-        let used = lines.line(at: line.range.location).used
-        return line.index(at: point.x, from: used.minX, to: used.maxX, text: characters, frame: lines.frame)
     }
 
     func characterIndex(at point: CGPoint) -> Int {
@@ -302,7 +292,7 @@ extension LoomTextEditor {
 
     func rightToLeftRanges(in lines: [NSRange]) -> [NSRange] {
         guard string.unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript) else { return [] }
-        return lines.flatMap { $0.length == 0 ? [] : bidiLine(at: $0.location, upstream: false)?.rightToLeftRuns ?? [] }
+        return lines.flatMap { $0.length == 0 ? [] : bidiLine(in: self.lines.line(at: $0.location))?.rightToLeftRuns ?? [] }
     }
 
     public func accessibilityRange(at point: CGPoint) -> NSRange {
@@ -327,7 +317,7 @@ extension LoomTextEditor {
             let (bounds, line) = (segment.bounds, segment.line)
             if segment.continues, segment.range.location >= paragraphEnd {
                 paragraphEnd = NSMaxRange(text.paragraphRange(for: NSRange(location: segment.range.location, length: 0)))
-                rightToLeft = isRightToLeftParagraph(at: segment.range.location)
+                rightToLeft = lines.isRightToLeft(at: min(segment.range.location, length))
             }
             let minX = segment.continues && rightToLeft ? min(bounds.minX, line.minX) : bounds.minX
             let maxX = segment.continues && !rightToLeft ? line.maxX : bounds.maxX

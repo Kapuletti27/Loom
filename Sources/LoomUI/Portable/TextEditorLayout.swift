@@ -4,6 +4,7 @@ struct TextEditorLine {
     let range: NSRange
     let rect: CGRect
     let used: CGRect
+    var typeset: TextEditorTypesetLine? = nil
 }
 
 struct TextEditorSegment {
