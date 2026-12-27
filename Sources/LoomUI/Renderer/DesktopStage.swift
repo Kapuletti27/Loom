@@ -197,6 +197,25 @@ extension Screen: LoomViewSurface {
 
     var hostingView: LoomView? { host as? LoomView }
 
+    func keepLeavingVideos(_ update: UpdateResult) {
+        guard !painter.swappingNodes.isEmpty, !reducesMotion, let view = hostingView else { return }
+        for left in update.formerChildren {
+            guard let host = left.parent.kind.isTransparent ? left.parent.layoutParent : left.parent,
+                  let swap = (host.renderObject as? Look)?.children, !protects(around: host) else { continue }
+            func keep(_ e: Element) {
+                guard !e.style.preventsCapture, !e.style.secure else { return }
+                if e.kind == .media {
+                    view.withVideoPicture(of: e) { image in
+                        if image == nil || !drawsLayer(of: e) { swap.range = nil }
+                        if let image { swap.videos[ObjectIdentifier(e)] = FlightPicture(image) }
+                    }
+                }
+                for child in e.children { keep(child) }
+            }
+            for child in left.children where child.parent == nil { keep(child) }
+        }
+    }
+
     public func routeTextDrag(at point: CGPoint?, text: String? = nil) -> Bool? {
         guard let view = hostingView, let stage = DesktopStage.holding(view), stage.window === view.window else { return nil }
         return stage.routeLocalText(from: view, at: point.map { view.convert($0, to: nil) }, text: text)
@@ -1148,6 +1167,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
+        LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
     }
@@ -1867,7 +1887,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func isOccluded(_: LoomViewWindow) -> Bool? { host.flatMap { $0.isOccluded ? true : nil } }
     public func perform(in _: LoomViewWindow, _ work: () -> Void) { if let host { host.perform(work) } else { work() } }
-    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
+    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { host?.visibleScreenFrame }
     public func isFullScreen(_: LoomViewWindow) -> Bool? { host?.isFullScreen }
     public func isOpen(_: LoomViewWindow) -> Bool { host != nil }
     public func hasSheetOrMenu(_: LoomViewWindow) -> Bool { screen.top.showsMenu }
@@ -2084,6 +2104,12 @@ public final class DesktopStage: LoomWindowSystem {
         if let edited = edited(asked) { return edited.input.rect(for: range.map { NSRange($0) } ?? edited.input.selection).map { edited.view.convert($0.rect, to: nil) } }
         guard asked != 0, asked == session, let (pane, text) = typing else { return nil }
         return pane.convert(text.caret, to: nil)
+    }
+
+    public func fieldFrame(_ asked: UInt32) -> CGRect? {
+        if let view = edited(asked)?.view { return view.convert(view.bounds, to: nil) }
+        guard asked != 0, asked == session, let pane = typing?.pane else { return nil }
+        return pane.convert(pane.bounds, to: nil)
     }
 
     public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {

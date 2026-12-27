@@ -12,7 +12,7 @@ import PlatformServices
 #endif
 import XCTest
 
-final class DesktopStageTests: DesktopStageTextTestCase {
+final class DesktopStageTests: LayerWindowTestCase {
     func testPictureCacheReleasesDetachedSource() throws {
         final class Source: LoomImageSource {
             var requests = 0
@@ -76,13 +76,6 @@ final class DesktopStageTests: DesktopStageTextTestCase {
 
     private typealias Click = DesktopInputEvent
 
-    private final class Slot: LoomNativeControl {
-        let view = LoomHostView(frame: .zero)
-        var mountHost: LoomHost { view }
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-        func frame(for slot: CGRect) -> CGRect { slot }
-    }
-
     private func makeStage(_ source: String, size: CGSize, title: String, frame: CGRect? = nil) throws -> (window: LoomViewWindow, view: LoomView, stage: DesktopStage) {
         let window = LoomViewWindow(size: size)
         let view = try hosted(source, frame ?? window.root.bounds)
@@ -90,8 +83,8 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         return (window, view, try DesktopStage(window, title: title))
     }
 
-    private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: Slot) {
-        let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = Slot()
+    private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: LoomViewSlot) {
+        let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = LoomViewSlot(LoomHostView(frame: .zero))
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
         window.root.addSubview(view)
@@ -235,7 +228,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         let source = "ScrollView { List { for i in range(200) key i { Media(\"row\").frame(width: 20, height: 20).id(\"r\\(i)\") } } }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in Slot() }, trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }, trust: .app)
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "List")
         drawFrames(of: stage)
@@ -551,9 +544,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = TestSheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50)), picture = loom_image_create()
         sheet.picture = picture
         addTeardownBlock { loom_image_close(picture) }
-        window.root.addSubview(sheet)
-        let stage = try DesktopStage(window, title: "Sheet")
-        stage.show()
+        try openWindow("Sheet", with: sheet, in: window)
         stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
         return (window, sheet, stage)
     }
@@ -631,6 +622,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         let session = Screen.nextSession() - 1
         XCTAssertEqual(stage.caret(session), CGRect(x: 15, y: 30, width: 1, height: 16))
         XCTAssertNil(stage.caret(session + 1))
+        XCTAssertEqual(stage.fieldFrame(session), sheet.convert(sheet.bounds, to: nil))
         XCTAssertFalse(stage.takesText(0, session: session + 1, text: "a"))
         XCTAssertTrue(stage.takesText(1, session: session, text: "に"))
         show("に")
@@ -665,13 +657,11 @@ final class DesktopStageTests: DesktopStageTextTestCase {
     """
     private static let detail = "VStack { Rect().fill(\"#ff0000\").fillWidth().fillHeight().id(\"body\") }"
 
-    private var window: LoomViewWindow!
     private var navigation: LoomNavigationHost!
-    private var stage: DesktopStage!
-    private var size = CGSize(width: 400, height: 600)
 
     override func setUp() {
         super.setUp()
+        size = CGSize(width: 400, height: 600)
         HeldClock.catchUp()
     }
 
@@ -679,7 +669,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         NavigationBarStyle.skinned = nil
-        (window, navigation, stage) = (nil, nil, nil)
+        navigation = nil
         super.tearDown()
     }
 
@@ -1419,7 +1409,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
     func testAPressScalesTheWholeHostUntilItsActionRan() throws {
         _ = try startList()
         let source = "ZStack { Rect().fill(.accent).fillWidth().fillHeight() Media(\"slot\").frame(width: 20, height: 10) }.fillWidth().fillHeight().pressScale(0.5).onTap { emit(\"open\") }.id(\"avatar\")"
-        let rest = CGRect(x: 100, y: 200, width: 40, height: 40), slot = Slot()
+        let rest = CGRect(x: 100, y: 200, width: 40, height: 40), slot = LoomViewSlot(LoomHostView(frame: .zero))
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: rest, media: { _, _ in slot }, trust: .app)
         slot.view.backgroundColor = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
         window.root.addSubview(view)
@@ -1473,19 +1463,8 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         XCTAssertEqual(scales, [1, 0.5, 1, 1])
     }
 
-    private func shown(_ key: String) -> [LoomRecord] {
-        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
-        return items.compactMap { item in
-            guard case let .record(record) = item, record[key] != .string("") else { return nil }
-            return record
-        }
-    }
-
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try openWindow("Loom", with: view)
         settle()
     }
 
@@ -1810,7 +1789,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         for (role, quiet, reading) in [("group", ["amber leaf"], ["amber leaf"]), ("sensitive", [], ["amber leaf"]), ("none", [], [])] {
             let host = LoomLayerHost(document: try LoomCompiler.compile("Text(\"amber leaf\")"), size: CGSize(width: 60, height: 40), trust: .app)
             let view = LoomView(document: try LoomCompiler.compile("VStack { Media(\"layer\").frame(width: 60, height: 40) }.accessibility(role: \"\(role == "group" ? "groupWithChildren" : role)\")"),
-                                context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), layers: { _ in Video(host.layer) }, trust: .app)
+                                context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), layers: { _ in LoomHostedArtwork(host.layer) }, trust: .app)
             try show(view)
             XCTAssertEqual(read(), quiet, role)
             XCTAssertEqual(read(sensitive: true), reading, role)
@@ -2899,13 +2878,6 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         XCTAssertEqual(heard, ["header", "history", "field"])
     }
 
-    private final class Wash: LoomHostedArtwork {
-        init() {
-            super.init()
-            (nativeContent as? SimpleLayer)?.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
-        }
-    }
-
     private enum Hosting: CaseIterable { case view, layer, document }
 
     private func isBlue<Part: BinaryInteger>(_ color: some Collection<Part>) -> Bool {
@@ -2916,10 +2888,13 @@ final class DesktopStageTests: DesktopStageTextTestCase {
     private func blue(_ source: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app), wash = Wash()
+        let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
         switch hosting {
         case .view: view.media = { _, _ in LoomViewSlot(content) }
-        case .layer: view.hostedLayers = { $0.kind == .media ? wash : nil }
+        case .layer:
+            let wash = LoomHostedArtwork()
+            wash.layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+            view.hostedLayers = { $0.kind == .media ? wash : nil }
         case .document:
             let host = LoomLayerHost(document: content.runtime.document, trust: .app)
             if overflows { (host.view.masksToBounds, host.view.backgroundColor) = (false, LoomColor(red: 0, green: 0, blue: 1, alpha: 1)) }
@@ -3625,7 +3600,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         let film = SimpleLayer(), page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
         film.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 0.5)
         page.backgroundColor = .white
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), layers: { $0.kind == .media ? Video(film) : nil }, trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), layers: { $0.kind == .media ? LoomHostedArtwork(film) : nil }, trust: .app)
         page.addSubview(view)
         try show(page)
         settle()
@@ -4115,6 +4090,72 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         XCTAssertEqual([mirrored["turn"], mirrored["mirrorX"], mirrored["x"]], [.double(30), .double(-1), .double(60)])
     }
 
+    func testVideoLeavesWithItsPage() throws {
+        size = CGSize(width: 100, height: 60)
+        let nested = ["subview", "wrapped", "protectedVideo", "protectedView", "hidden", "transparent"]
+        for path in ["commands", "raster", "nativeCommands", "nativeRaster", "layer", "hostedLayer", "protected", "hiddenVideo", "hiddenLayer"] + nested {
+            let visible = !["hidden", "transparent"].contains(path), protected = ["protected", "hiddenVideo", "hiddenLayer", "protectedVideo", "protectedView"].contains(path)
+            let background = ["raster", "nativeRaster"].contains(path) ? #"Rect().gradient(colors: ["accent", "card"])"# : "Rect().fill(.white)"
+            let source = """
+            state next = false
+            ZStack { ZStack {
+                if next { Rect().fill(.blue) } else { ZStack {
+                    \(background)
+                    Media("video").frame(width: 100, height: 60).playback(["clock": false])\(path == "protected" ? ".preventsCapture()" : "")
+                    Rect().fill(.black).frame(width: 4, height: 4).aboveNatives()
+                }.clip() }
+            }.contentTransition("pushFromRight").id("swap") }.frame(width: 100, height: 60)\(["layer", "hostedLayer"].contains(path) ? ".opacity(0.9)" : "")
+            """
+            for steps in 1...3 {
+                let video = LoomEffects.videoLayer(), view = try hosted(source)
+                weak var player: AnyObject?
+                func track<T: AnyObject>(_ item: T) -> T { player = item; return item }
+                video.contents = picture(50)
+                video.preventsCapture = ["hiddenVideo", "hiddenLayer", "protectedVideo"].contains(path)
+                if ["commands", "raster", "hostedLayer", "hiddenLayer"].contains(path) {
+                    view.hostedLayers = { _ in track(LoomHostedArtwork(video)) }
+                } else {
+                    let host = LoomHostView(frame: view.bounds)
+                    video.frame = view.bounds
+                    if nested.contains(path) {
+                        let parent = path == "subview" ? host : LoomHostView(frame: view.bounds)
+                        if parent !== host { host.addSubview(parent) }
+                        host.backgroundColor = .white
+                        parent.preventsCapture = path == "protectedView"
+                        (parent.isHidden, parent.alphaValue) = (path == "hidden", path == "transparent" ? 0 : 1)
+                        parent.addSubview(LoomLayerView(video))
+                    } else {
+                        let surface = SimpleLayer(frame: view.bounds)
+                        surface.addSublayer(video)
+                        host.layer?.addSublayer(surface)
+                    }
+                    view.media = { _, _ in track(LoomViewSlot(host)) }
+                }
+                try show(view)
+                let swap = try XCTUnwrap((view.element(id: "swap")?.renderObject as? Look)?.children)
+                let shot = try captureData(size, frame: { _ in self.draw() }) { step in
+                    guard step < steps else { return false }
+                    if step == 0 { video.contents = self.picture(210) }
+                    if step == 1 {
+                        XCTAssertNotNil(player)
+                        XCTAssertEqual(swap.range == nil, ["layer", "hostedLayer", "protected"].contains(path), path)
+                        view.runtime.set("next", .bool(true))
+                        view.updateNow()
+                        XCTAssertNil(player, path)
+                        if nested.contains(path) {
+                            XCTAssertEqual(swap.range == nil, visible, path)
+                            XCTAssertEqual(swap.videos.isEmpty, protected || !visible, path)
+                        }
+                    }
+                    Desktop.ahead += 0.06
+                    return true
+                }
+                let pixel = try XCTUnwrap(TestPNG.decode(shot)).rgb(20, 30)
+                XCTAssertEqual(pixel.r - pixel.g > 160, visible && (steps == 1 || !protected), "\(path) \(steps) \(pixel)")
+            }
+        }
+    }
+
     func testAProtectedVideoOfADocumentIsNotInItsSnapshot() throws {
         for (protection, isProtected) in [("", false), (".preventsCapture()", true)] {
             let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 80, height: 60)), slot = LoomHostView(frame: .zero), video = LoomEffects.videoLayer()
@@ -4123,7 +4164,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
             video.contents = LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: (0..<4).flatMap { _ in [0, 255, 0, 255] as [UInt8] })
             let source = "HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 20, height: 60) Media(\"view\").frame(width: 30, height: 60)\(protection) Media(\"layer\").frame(width: 30, height: 60)\(protection) }"
             let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: page.bounds, media: { element, _ in element.style.image == "view" ? LoomViewSlot(slot) : nil },
-                                layers: { $0.style.image == "layer" ? Video(video) : nil }, trust: .app, rendersInitially: false)
+                                layers: { $0.style.image == "layer" ? LoomHostedArtwork(video) : nil }, trust: .app, rendersInitially: false)
             view.hostedLayerFilter = { $0.style.image == "layer" }
             view.backgroundToken = "clear"
             page.addSubview(view)
@@ -4133,13 +4174,6 @@ final class DesktopStageTests: DesktopStageTextTestCase {
             let white: [UInt8] = [255, 255, 255, 255]
             XCTAssertEqual(shown, [[0, 0, 255, 255]] + (isProtected ? [white, white] : [[255, 0, 0, 255], [0, 255, 0, 255]]))
         }
-    }
-
-    private final class Video: LoomHostedLayer {
-        let mountLayer: LoomHostLayer
-        init(_ layer: SimpleLayer) { mountLayer = layer }
-        func mount(in host: LoomHost?) {}
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
     }
 
     func testAnOverlayCountsTheDrawnFramesOfItsShader() throws {
@@ -4310,6 +4344,8 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
         XCTAssertFalse(window.isPressingText)
         XCTAssertEqual(stage.index(session, point(3)), 3)
+        XCTAssertEqual(stage.fieldFrame(session), plain.convert(plain.bounds, to: nil))
+        XCTAssertNil(stage.fieldFrame(session + 1))
         XCTAssertTrue(stage.publishText(on: stage.screen))
         window.makeFirstResponder(nil)
         settle()
@@ -5282,6 +5318,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
     func testTheWindowOnlySaysWhatTheSystemKnows() throws {
         try show(LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)))
         XCTAssertNil(window.isOccluded)
+        Desktop.main.workArea = .zero
         XCTAssertNil(window.visibleScreenFrame)
         for area in [CGRect(x: 0, y: 0, width: 10, height: 10), nil] {
             #if os(Windows)
@@ -5960,8 +5997,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
         }
         views[1].addSubview(sheet)
         hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
-        let stage = try DesktopStage(window, title: "Pane")
-        stage.show()
+        try openWindow("Pane", in: window)
         stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
         for x: Float in [100, 20, 30] { mouse(0, x, 30, 0, 0, 0) }
         XCTAssertEqual(sheet.log, ["mouse 0 10,10", "mouse 0 20,10"])
@@ -6465,7 +6501,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
             let layer = SimpleLayer()
             layer.backgroundColor = .loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
             let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: frame,
-                                layers: { $0.kind == .media ? Video(layer) : nil }, trust: .app, usesContextInk: true)
+                                layers: { $0.kind == .media ? LoomHostedArtwork(layer) : nil }, trust: .app, usesContextInk: true)
             view.setContextualPaint(.fill(.rect(CGRect(x: 80, y: 59, width: 55, height: 24)), .coreGraphics(.black)))
             try show(view)
             XCTAssertTrue(view.scroll(id: "list", toOffset: 17, animated: false))
@@ -6964,8 +7000,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
             window.root.addSubview(view)
             views[document.stops[0]] = view
         }
-        let stage = try DesktopStage(window, title: "Walk")
-        stage.show()
+        try openWindow("Walk", in: window)
         let (drew, screen, shown) = (Desktop.drawsFrames, Desktop.screen, Desktop.stage)
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
@@ -7069,11 +7104,7 @@ final class DesktopStageTests: DesktopStageTextTestCase {
                                  frame: CGRect(x: 20, y: 20, width: 200, height: 40), trust: .app)
         let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"),
                                   frame: CGRect(x: 20, y: 100, width: 200, height: 80), trust: .app)
-        let window = LoomViewWindow(size: size)
-        window.root.addSubview(fieldView)
-        window.root.addSubview(editorView)
-        let stage = try DesktopStage(window, title: "IME")
-        stage.show()
+        try openWindow("IME", with: fieldView, editorView, in: LoomViewWindow(size: size))
         defer { Desktop.leaveStage() }
         let editor = LoomTypesetEditor()
         editor.caretBlinkInterval = 0

@@ -67,6 +67,17 @@ class ScreenTestCase: XCTestCase {
     }
 }
 
+class SceneTestCase: ScreenTestCase {
+    override var holdsClock: Bool { true }
+
+    override func setUp() {
+        super.setUp()
+        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
+        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
+        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
+    }
+}
+
 class DesktopTextTestCase: ScreenTestCase {
     override class func setUp() {
         super.setUp()
@@ -84,6 +95,19 @@ class DesktopStageTestCase: XCTestCase {
         Desktop.leaveStage()
         super.tearDown()
     }
+}
+
+class LayerWindowTestCase: OpenStageTestCase {
+    var size = CGSize(width: 400, height: 300)
+
+    func openWindow(_ title: String, with views: LoomHostView..., in existingWindow: LoomViewWindow? = nil) throws {
+        window = existingWindow ?? LoomViewWindow(size: size)
+        for view in views { window.root.addSubview(view) }
+        stage = try DesktopStage(window, title: title)
+        stage.show()
+    }
+
+    func shown(_ key: String) -> [LoomRecord] { stage.shown(key) }
 }
 
 class DesktopStageTextTestCase: DesktopStageTestCase {
@@ -185,6 +209,14 @@ class HostedEditorTestCase: OpenStageTestCase {
 }
 
 extension DesktopStage {
+    func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+
     func draw(in size: CGSize, at time: Double = 0) {
         arrange(in: size, scale: 1, time: time)
         screen.frame(size, scale: 1, time: time)
@@ -228,10 +260,12 @@ func typesetter() throws -> Typesetter {
     try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
 }
 
-func pictureData(_ screen: Screen, _ options: [String] = []) throws -> Data {
+func pictureData(_ screen: Screen, _ options: [String] = [], steps: [Options.Step] = []) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: file) }
-    XCTAssertTrue(try Desktop.run(screen, Options(["page.loom"] + options + ["--shot", file.path])))
+    var request = try Options(["page.loom"] + options + ["--shot", file.path])
+    request.steps += steps
+    XCTAssertTrue(try Desktop.run(screen, request))
     return try Data(contentsOf: file)
 }
 
@@ -257,6 +291,18 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
 
 func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }
 
+func capturedPixels(_ picture: Data, byteCount: Int, draw: (@escaping () -> Void) throws -> Void) throws -> [UInt8] {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try picture.write(to: file)
+    let id = loom_image_open(file.path)
+    defer { loom_image_close(id) }
+    var bytes = [UInt8](repeating: 0, count: byteCount), read = false
+    try draw { if !read { read = loom_image_copy(id, &bytes, byteCount) } }
+    XCTAssertTrue(read)
+    return bytes
+}
+
 func film(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, rate: Double = 60, _ act: @escaping (Int) -> Void) throws -> Data {
     var time = 0.0
     screen.clock.uptime = { time }
@@ -269,6 +315,13 @@ func film(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, rate: D
 }
 
 extension XCTestCase {
+    func picturePixel(_ picture: FlightPicture?, _ x: Int, _ y: Int) throws -> [UInt8] {
+        let id = try XCTUnwrap(picture).id, width = Int(loom_image_width(id)), count = width * Int(loom_image_height(id)) * 4
+        var bgra = [UInt8](repeating: 0, count: count)
+        XCTAssertTrue(loom_image_copy(id, &bgra, count))
+        return Array(bgra[((y * width + x) * 4)...].prefix(4))
+    }
+
     func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
         write(new)
         addTeardownBlock { write(old) }
