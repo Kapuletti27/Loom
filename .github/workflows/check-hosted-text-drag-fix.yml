@@ -1,4 +1,4 @@
-name: Verify mounted text transfers, clipboard isolation and renderer limits (Loom 3576)
+name: Check hosted transfers with X11 selection and both Swift test targets (Loom 3576)
 on:
   push:
     branches: [experiment/check-hosted-text-drag-fix]
@@ -14,8 +14,8 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 443b902cb0dc10ab3f39f6d8c3e04b3fa1bcacfb
-  CANDIDATE: 4170fe7f36d81711e9cbf432bb9f9f410bf57712
+  BASE: f9c166b9c17762559b01bbba52b94a2e5620b3b2
+  CANDIDATE: 39eefdd2902241db4020c6f76e27684c03d1d5d2
   PREVIOUS: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
 jobs:
   verify:
@@ -33,9 +33,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 4170fe7f36d81711e9cbf432bb9f9f410bf57712
+          ref: 39eefdd2902241db4020c6f76e27684c03d1d5d2
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify exact product candidate (no workflow changes)
         env:
           KIND: ${{ runner.environment }}
@@ -43,16 +43,16 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "b550740c842fb8e054b436a5d39ae1bb7d2fcb8c"
-          test "$(git rev-parse HEAD^1^1)" = "$PREVIOUS"
-          test "$(git rev-parse HEAD^1^2)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = "4170fe7f36d81711e9cbf432bb9f9f410bf57712"
+          test "$(git rev-parse HEAD^1^1^1)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^2)" = "$BASE"
           git merge-base --is-ancestor "$BASE" HEAD
           test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 15
           test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
           git diff --shortstat "$BASE"...HEAD -- '*.swift'
-          git diff --numstat "$BASE"...HEAD -- '*.swift' | awk '{ add += $1; del += $2 } END { exit !(add == 439 && del == 441 && del >= add) }'
+          git diff --numstat "$BASE"...HEAD -- '*.swift' | awk '{ add += $1; del += $2 } END { exit !(add == 439 && del == 444 && del >= add) }'
           bash scripts/unsafe-diff.sh "$BASE" HEAD
       - if: runner.os == 'Linux'
         run: |
@@ -83,7 +83,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
           fi
-      - name: Check the renderer file and line limits and the shared editor fixtures
+      - name: Check 17 portable suites and both renderer limits
         id: portable
         run: |
           set -euo pipefail
@@ -94,13 +94,19 @@ jobs:
             run+=(-Xlinker /STACK:8388608)
           fi
           log="$RUNNER_TEMP/portable-editor.log"
-          "${run[@]}" --filter 'LoomUIPortableTests[.](TextEditorTests|PortableTextEditorTests)/|LoomTests[.]OneImplementationRatchetTests/' > "$log" 2>&1 || {
+          "${run[@]}" --filter 'LoomUIPortableTests[.](DocumentTextInputPolicyTests|DocumentTokenStateTests|DropReceiverTests|FieldLimitTests|HostedFieldEditingTests|PortableTextEditorScrollTests|PortableTextEditorTests|PortableTextInputTests|SecretFieldPortableTests|TextDropTests|TextEditorSharedHostTests|TextEditorTests|TextFieldRulesTests|TextInteractionRulesTests|TokenCaretTests|TokenPointerTests|TokenSelectionTests)/|LoomTests[.]OneImplementationRatchetTests/' > "$log" 2>&1 || {
             grep -iE 'error:|failed' "$log" | tail -20
             tail -12 "$log"
             exit 1
           }
-          grep -E 'OneImplementationRatchetTests[.]test.*passed|Executed (2|25|27|54) tests,' "$log"
-          for n in 2 25 27 54; do grep -Fq "Executed $n tests, with 0 failures (0 unexpected)" "$log"; done
+          grep -E 'OneImplementationRatchetTests[.]test.*passed|Executed [1-9][0-9]* tests?,' "$log"
+          for suite in DocumentTextInputPolicyTests DocumentTokenStateTests DropReceiverTests FieldLimitTests HostedFieldEditingTests PortableTextEditorScrollTests PortableTextEditorTests PortableTextInputTests SecretFieldPortableTests TextDropTests TextEditorSharedHostTests TextEditorTests TextFieldRulesTests TextInteractionRulesTests TokenCaretTests TokenPointerTests TokenSelectionTests OneImplementationRatchetTests; do
+            grep -Eq "${suite}[.]test.*' passed" "$log" || { echo "Missing results from $suite"; exit 1; }
+          done
+          for n in 2 136; do
+            grep -Fq "Executed $n tests, with 0 failures (0 unexpected)" "$log" || { echo "Missing summary for $n tests"; exit 1; }
+          done
+          git diff --exit-code -- Sources Devkit Tests
       - name: Match both original drop failures including the multiline editor output
         if: "!cancelled() && steps.host.outcome == 'success'"
         id: repro
@@ -143,8 +149,8 @@ jobs:
                   left, right = matches[0].split(" is not equal to ", 1)
                   if actual not in left or expected not in right or expected in left:
                       raise ValueError(f"unexpected values in diagnostic on line {line}")
-              at(252, '"one two\nthree four"', '"one []two\nthree four"')
-              at(267, 'string("[]")', 'string("[two]")')
+              at(283, '"one two\nthree four"', '"one []two\nthree four"')
+              at(298, 'string("[]")', 'string("[two]")')
               if not re.search(r"Executed 1 tests?, with [1-9]\d* failures? \(0 unexpected\)", text):
                   raise ValueError("expected exactly one test with known assertion failures")
               if not re.search(r"Test Case '[^'\n]*" + re.escape(case) + r"' failed", text):
@@ -177,13 +183,13 @@ jobs:
             grep -E 'Executed [0-9]+ tests,|Test skipped|testRegisteredEditorAndTokenFieldCopySelectionsAndCancelOnReadOnly.*passed' "$log"
           }
           execute form 'HostedPrimarySelectionTests|TextDragTests'
-          grep -Fq 'Executed 27 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/form.log"
+          grep -Fq 'Executed 28 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/form.log"
           execute fields 'FieldTests|TextQueriesTests|PrimarySelectionTests'
-          grep -Fq 'Executed 116 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/fields.log"
+          grep -Fq 'Executed 114 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/fields.log"
           execute slots 'NativeControlStageTests|HostedFileDragTests|FileDragTests'
           grep -Fq 'Executed 22 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/slots.log"
           execute stage DesktopStageTests
-          grep -Eq 'Executed (285|288) tests, with 2 tests skipped and 0 failures' "$RUNNER_TEMP/stage.log"
+          grep -Eq 'Executed (287|290) tests, with 2 tests skipped and 0 failures' "$RUNNER_TEMP/stage.log"
           grep -Fq 'DesktopStageTests.testReadingAHundredRowsIsShort : Test skipped - only with LOOM_BENCH' "$RUNNER_TEMP/stage.log"
           grep -Fq 'DesktopStageTests.testTheSettingsScreenOfTelegramOpensThePeerPage : Test skipped - assets come from a Telegram checkout' "$RUNNER_TEMP/stage.log"
       - name: Exercise the larger routing suite on exactly the same product code
