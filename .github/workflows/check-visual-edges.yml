@@ -14,8 +14,8 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 4758aed92d6f25df0423bbd23851265fe1420fac
-  CANDIDATE: 4dafb1902604fd6aac9606a4820be155760d7252
+  BASE: 378686fa5420fe05ebefbed6c2d457448a632698
+  CANDIDATE: 590a5e89c516b710754ec06f824c96686c8afad6
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^2)" = "f98aee7ecbda2d74e6b68266fbbaaf91e67c7bd7"
+          test "$(git rev-parse HEAD^2)" = "4dafb1902604fd6aac9606a4820be155760d7252"
           test "$(git rev-parse HEAD^1)" = "$BASE"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
