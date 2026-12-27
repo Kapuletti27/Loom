@@ -429,7 +429,7 @@ final class PortableTextEditorTests: XCTestCase {
     }
 
     func testVerticalMovementKeepsTheNearCaretWhereDirectionsMeet() {
-        for (text, start, end, keys) in [("abc x\nabc שלום def", 4, 14, ["down", "pageDown"]), ("abc שלום def\nabc x", 17, 8, ["up", "pageUp"])] {
+        for (text, start, end, keys) in [("abc x\nabc שלום def", 4, 14, ["down", "pagedown"]), ("abc שלום def\nabc x", 17, 8, ["up", "pageup"])] {
             editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
             let letter = editor.lines.segments(of: NSRange(location: end - 1, length: 1))[0].bounds
             for name in keys {

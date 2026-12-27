@@ -104,8 +104,7 @@ extension LoomTextEditor {
     }
 
     func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {
-        let range = selection
-        let origin = extending || range.length == 0 ? head : (down ? NSMaxRange(range) : range.location)
+        let origin = extending ? head : (down ? max(anchor, head) : min(anchor, head))
         let caret = caretRectInContainer(at: origin, upstream: isUpstream(at: origin))
         let next = down ? caret.maxY + 1 : caret.minY - 1
         var point = CGPoint(x: verticalGoal?.x ?? caret.minX, y: next)
@@ -118,8 +117,8 @@ extension LoomTextEditor {
             point.y = down ? min(lines.used.maxY - 1, max(next, start + distance)) : max(0, min(next, start - distance))
         }
         verticalGoal = point
-        let index = indexInContainer(at: point)
-        pendingUpstream = isSoftLineStart(index) && point.y < caretRectInContainer(at: index).minY
+        let (index, bidi) = hitInContainer(at: point)
+        pendingUpstream = hitIsUpstream(inContainer: point, at: index, bidi: bidi)
         return index
     }
 
@@ -236,29 +235,28 @@ extension LoomTextEditor {
     }
 
     public func index(at point: CGPoint) -> Int {
-        indexInContainer(at: inContainer(point))
+        hitInContainer(at: inContainer(point)).index
     }
 
     private func inContainer(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x - textInset.width, y: point.y - textOriginY)
     }
 
-    func indexInContainer(at point: CGPoint) -> Int {
-        guard length > 0 else { return 0 }
-        if point.y < 0 { return 0 }
-        if point.y >= lines.used.maxY { return length }
+    private func hitInContainer(at point: CGPoint) -> (index: Int, bidi: LoomBidiLine?) {
+        guard length > 0, point.y >= 0 else { return (0, nil) }
+        if point.y >= lines.used.maxY { return (length, nil) }
         let empty = lines.lastEmptyLine
-        if !empty.isEmpty, point.y >= empty.minY { return length }
+        if !empty.isEmpty, point.y >= empty.minY { return (length, nil) }
         let hit = lines.hit(point)
-        guard hit.character < length else { return length }
+        guard hit.character < length else { return (length, nil) }
         let text = characters
-        if text.character(at: hit.character) == 10 { return hit.character }
+        if text.character(at: hit.character) == 10 { return (hit.character, nil) }
         let line = lines.line(at: hit.character)
         if let bidi = bidiLine(in: line), let index = bidi.index(at: point.x, from: line.used.minX, to: line.used.maxX, text: text, frame: lines.frame) {
-            return index
+            return (index, bidi)
         }
         let composed = text.rangeOfComposedCharacterSequence(at: hit.character)
-        return hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
+        return (hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location, nil)
     }
 
     func characterIndex(at point: CGPoint) -> Int {
@@ -268,8 +266,14 @@ extension LoomTextEditor {
     }
 
     func hitIsUpstream(_ point: CGPoint, _ index: Int) -> Bool {
-        let at = inContainer(point), caret = caretRectInContainer(at: index), other = caretRectInContainer(at: index, upstream: true)
-        return isSoftLineStart(index) ? at.y < caret.minY : abs(at.x - other.minX) < abs(at.x - caret.minX)
+        hitIsUpstream(inContainer: inContainer(point), at: index, bidi: line(at: index, upstream: false).flatMap(bidiLine))
+    }
+
+    private func hitIsUpstream(inContainer point: CGPoint, at index: Int, bidi: LoomBidiLine?) -> Bool {
+        if isSoftLineStart(index) { return point.y < lines.line(at: index).rect.minY }
+        guard let bidi, bidi.holdsCaret(at: index) else { return false }
+        let caret = bidi.caret(index)
+        return abs(point.x - caret.secondary) < abs(point.x - caret.primary)
     }
 
     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {
