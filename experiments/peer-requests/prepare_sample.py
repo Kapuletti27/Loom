@@ -13,14 +13,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
-BASE = "e7e8b35a8445e7735cb6c249dcc08bdb493f7a71"
-LOOM = "411869a86767ef95c17ab6398cb04ed27016e7f1"
+BASE = "72ce832a78ddba28615602cba51a75eb59f9aa93"
+LOOM = "8b1e4142494e75168c4ed4ce01cc195707738e2b"
 HOST = "packages/TelegramHost/"
 INPUTS = {
-    HOST + "Package.swift": "8f0336c0cb8c7a8435cd956e05fa83ac351a7e83",
-    HOST + "Sources/TelegramStart/StartAccounts.swift": "77d6dbb18ec45847c01a2a1fa2d4261ebdc6d901",
+    HOST + "Package.swift": "4286359ecc877d0554193b845b84f1af81afa683",
+    HOST + "Sources/TelegramStart/StartAccounts.swift": "031dcc226661b220eaa3bf7592acbf9415b37b28",
     HOST + "Sources/TelegramStart/StartPages.swift": "03fd7343314f15be393a87ba3adb5ee416b4f229",
 }
 FLAGS = {
@@ -154,6 +155,32 @@ def unique(pairs):
     return result
 
 
+def trace(log):
+    # Never echo arbitrary application messages, user data or serialized frames.
+    labels = set.union(*FLAGS.values()) | {
+        "owner", "wrong-account", "edit-attempt", "edit-matched", "edit-refused", "list",
+        "rank-mismatch", "rank-duplicate", "other-mutation", "lookup-mismatch", "channel-mismatch", "other-filter",
+        "lookup", "contacts", "recent", "banned", "member", "timeout", "actionError",
+        "editError", "pickError", "inputError", "submitError", "unexpectedStage"
+    }
+    known = {"page-ready", "page-opens", "page-closed", "page-end", "page-effect", "page-press",
+             "page-refused", "page-action", "sample-mutation-refused", "sample-invalid-page"}
+    events = []
+    for line in log.splitlines():
+        if line.startswith("fixture3885-"):
+            label = line.removeprefix("fixture3885-")
+            if label in labels or re.fullmatch(r"wait-\d-\d{1,4}", label):
+                events.append(label)
+        elif line.startswith(MARK):
+            events.append("observation")
+        elif line.startswith(("page-", "sample-")):
+            event, _, value = line.partition(" ")
+            events.append((event if event in known else "unknown") + ("-" + value if value in FLAGS else ""))
+        elif "OfflineAccountSeed: switched to the offline account" in line:
+            events.append("offline")
+    return events[:90] + (["..."] + events[-20:] if len(events) > 90 else [])
+
+
 def observations(log, revision):
     events = [s for s in log.splitlines() if s.startswith(("page-", "sample-"))]
     require(len(events) == 8 and events[0].startswith("page-ready ") and events[-1] == "page-end",
@@ -219,6 +246,15 @@ def run(client, revision):
     app = client / HOST / ".build/debug/Telegram"
     require(app.is_file() and app.resolve().is_relative_to((client / HOST / ".build").resolve()),
             "missing local Debug Telegram")
+    available = set()
+    for bundle in app.resolve().parent.iterdir():
+        if bundle.suffix in (".bundle", ".resources"):
+            for name in ("Contents/Resources/Loom/screens.json", "Loom/screens.json"):
+                if (bundle / name).is_file():
+                    available.update(entry["id"] for entry in json.loads((bundle / name).read_text()))
+                    break
+    for name in (*FLAGS, "channel.participant"):
+        print(name, "in registry", name in available, flush=True)
     with tempfile.TemporaryDirectory(prefix="rights3885-") as tmp:
         home = Path(tmp)
         for name in ("profile", "fixtures", "runtime"):
@@ -227,16 +263,37 @@ def run(client, revision):
         pages.write_text("".join(json.dumps({"id": name}) + "\n" for name in FLAGS))
         cmd = [str(app.resolve()), "--root", str(home / "profile"), "--sample", str(home / "fixtures"),
                "--pages", str(pages), "--day", "--size", "1200x780", "--shot", str(home / "shot.png")]
-        cmd += ["--wait", "0.05"] * 1600
+        cmd += ["--wait", "0.05"] * 2400
         env = {k: v for k, v in os.environ.items() if k in {
             "PATH", "DISPLAY", "XAUTHORITY", "LD_LIBRARY_PATH", "LIBGL_ALWAYS_SOFTWARE", "GDK_BACKEND", "XDG_SESSION_TYPE"
         }}
         env.update(TG_ISOLATED_PROFILE=home.name, TG_SAMPLE_REVISION_3885=revision, LANG="C.UTF-8", HOME=str(home),
                    XDG_CONFIG_HOME=str(home / "config"), XDG_CACHE_HOME=str(home / "cache"),
                    XDG_DATA_HOME=str(home / "data"), XDG_STATE_HOME=str(home / "state"), XDG_RUNTIME_DIR=str(home / "runtime"))
-        proc = subprocess.run(cmd, cwd=app.resolve().parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, env=env, preexec_fn=isolate, timeout=180, check=True)
-        result = observations(proc.stderr.decode("utf-8", errors="replace"), revision)
+        started = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, cwd=app.resolve().parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, env=env, preexec_fn=isolate, timeout=180)
+        except subprocess.TimeoutExpired as exc:
+            print("events at timeout", trace((exc.stderr or b"").decode("utf-8", errors="replace")), flush=True)
+            raise
+        log = proc.stderr.decode("utf-8", errors="replace")
+        print("events", trace(log), "exit", proc.returncode, "seconds", round(time.monotonic() - started, 1), flush=True)
+        proc.check_returncode()
+        try:
+            result = observations(log, revision)
+        except ValueError:
+            # Diagnose an extra event separately from a screen or transport failure.
+            # The strict result above is still required, for both versions.
+            sequence = "\n".join(line for line in log.splitlines()
+                                 if line.startswith(("page-ready ", "page-opens ", MARK, "page-closed ", "page-end")))
+            try:
+                observations(sequence, revision)
+            except ValueError:
+                print("required page evidence missing or out of order")
+            else:
+                print("required page evidence present but unexpected events detected")
+            raise
         print(json.dumps({"client": revision, "loom": LOOM, "observations": result}, sort_keys=True))
 
 

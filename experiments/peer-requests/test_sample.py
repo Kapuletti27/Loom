@@ -38,6 +38,15 @@ class SampleTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 sample.observations(case, sample.BASE)
 
+    def test_trace_never_prints_fields_or_changes_acceptance(self):
+        prefix = "fixture3885-wait-3-108\nfixture3885-seeded\nfixture3885-private\n"
+        private = "page-action private\nsample-private\nsample-mutation-refused\n"
+        self.assertEqual(sample.trace(prefix + private),
+                         ["wait-3-108", "seeded", "page-action", "unknown", "sample-mutation-refused"])
+        self.assertEqual(sample.observations(prefix + log(), sample.BASE), sample.observations(log(), sample.BASE))
+        with self.assertRaises(ValueError):
+            sample.observations(prefix + private + log(), sample.BASE)
+
     def test_tl_layout(self):
         wire = sample.wire()
         self.assertEqual(struct.unpack("<IIqq", wire["INPUT_CHANNEL"]), (0x77CED9D0, 0xF35AEC28, 7770350, 7770350))

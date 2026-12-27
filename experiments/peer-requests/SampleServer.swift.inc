@@ -1,5 +1,8 @@
 // Built only in the disposable Debug checkout. There is no upstream engine.
 final class ModerationSampleServer: OfflineServer {
+    static func trace(_ label: String) {
+        FileHandle.standardError.write(Data(("fixture3885-" + label + "\n").utf8))
+    }
     static let shared = ModerationSampleServer()
     static let channel = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(7_770_350))
     static let member = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(7_770_351))
@@ -13,6 +16,7 @@ final class ModerationSampleServer: OfflineServer {
 
     func refuseRankChange() -> Bool {
         guard let request = pending.swap(nil) else { return false }
+        Self.trace("edit-refused")
         request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "RANK_CHANGE_FORBIDDEN"),
                                          info: .init(timestamp: 0, networkType: 0, duration: 0))))
         return true
@@ -20,27 +24,38 @@ final class ModerationSampleServer: OfflineServer {
 
     override func add(_ request: NetworkEngineRequest) -> Disposable {
         let name = request.shortMetadata.description
-        if name.contains("messages.editChatParticipantRank"), request.payload == Data([__EDIT_RANK__]),
-           attempts.modify({ $0 + 1 }) == 1 {
-            _ = pending.swap(request)
-            return ActionDisposable { [pending] in _ = pending.modify { $0 === request ? nil : $0 } }
-        }
-        if ["channels.edit", "channels.toggle", "channels.invite", "messages.editChat", "messages.toggle", "messages.send"].contains(where: { name.contains($0) }) {
+        func refuse(_ label: String) -> Disposable {
+            Self.trace(label)
             FileHandle.standardError.write(Data("sample-mutation-refused\n".utf8))
             return EmptyDisposable
         }
+        if name == "messages.editChatParticipantRank" {
+            Self.trace("edit-attempt")
+            guard request.payload == Data([__EDIT_RANK__]) else { return refuse("rank-mismatch") }
+            guard attempts.modify({ $0 + 1 }) == 1 else { return refuse("rank-duplicate") }
+            Self.trace("edit-matched")
+            _ = pending.swap(request)
+            return ActionDisposable { [pending] in _ = pending.modify { $0 === request ? nil : $0 } }
+        }
+        if ["channels.edit", "channels.toggle", "channels.invite", "messages.editChat", "messages.toggle", "messages.send",
+            "channels.setBoostsToUnblockRestrictions", "channels.updatePaidMessagesPrice", "messages.migrateChat"].contains(where: { name.contains($0) }) {
+            return refuse("other-mutation")
+        }
         let kind: String, reply: Data
-        if name.contains("channels.getParticipant"), request.payload == Data([__LOOKUP_MEMBER__]) {
+        if name == "channels.getParticipant" {
+            Self.trace("lookup")
+            guard request.payload == Data([__LOOKUP_MEMBER__]) else { Self.trace("lookup-mismatch"); return EmptyDisposable }
             kind = "member"
             reply = Data([__SINGLE_MEMBER__])
         } else {
-            guard name.contains("channels.getParticipants"),
-                  request.payload.starts(with: [__INPUT_CHANNEL__]) else { return EmptyDisposable }
+            guard name == "channels.getParticipants" else { return EmptyDisposable }
+            Self.trace("list")
+            guard request.payload.starts(with: [__INPUT_CHANNEL__]) else { Self.trace("channel-mismatch"); return EmptyDisposable }
             switch Array(request.payload.dropFirst(24).prefix(4)) {
             case [__RECENT__]: kind = "recent"
             case [__CONTACTS__]: kind = "contacts"
             case [__BANNED__]: kind = "banned"
-            default: return EmptyDisposable
+            default: Self.trace("other-filter"); return EmptyDisposable
             }
             reply = kind == "recent" ? Data([__MEMBER_PAGE__]) : Data([__EMPTY_PAGE__])
         }
@@ -52,6 +67,7 @@ final class ModerationSampleServer: OfflineServer {
         let cancelled = Atomic(value: false)
         Queue.mainQueue().async { [self] in
             guard !cancelled.with({ $0 }) else { return }
+            Self.trace(kind)
             _ = answers.modify { $0.union([kind]) }
             request.completed(.success(.init(result: result, info: .init(timestamp: 0, networkType: 0, duration: 0))))
         }

@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE: 9c279b63721d41f99034dee16f18dcc2ed872365
-  GITLINK: 411869a86767ef95c17ab6398cb04ed27016e7f1
-  CANDIDATE: 7d98195d07b178c8805339a12fcfe26f768025d4
+  SOURCE: 72ce832a78ddba28615602cba51a75eb59f9aa93
+  GITLINK: 8b1e4142494e75168c4ed4ce01cc195707738e2b
+  CANDIDATE: 093f421c5734a28f02a5e9334c973c0cedbd67ca
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
   CARGO_NET_RETRY: '4'
@@ -44,13 +44,15 @@ jobs:
           test "$MACHINE" = github-hosted
           test "$(git rev-parse HEAD)" = "$SOURCE"
           git status --porcelain
+          bash -n ../experiments/peer-requests/sample.sh
+          python3 -B -c 'import ast, pathlib; [ast.parse(f.read_bytes()) for f in pathlib.Path("../experiments/peer-requests").glob("*.py")]'
           git ls-tree HEAD packages/Loom submodules/telegram-ios
           swift --version
           rustc --version
           git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-          git merge-base --is-ancestor "$SOURCE" "$CANDIDATE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "c917be9ce2d54362338a239b5bf492f9e0081755"
+          test "$(git rev-list --parents -n 1 "$CANDIDATE")" = "$CANDIDATE $SOURCE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "88ed71b33efe276a7f134f1b8ee22cbdcaf88c70"
           git diff --check "$SOURCE" "$CANDIDATE"
           git diff --stat "$SOURCE" "$CANDIDATE"
           git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
@@ -181,6 +183,11 @@ jobs:
           git -C client diff --quiet --ignore-submodules=all
           git -C client checkout -q --detach "$SOURCE"
           bash experiments/peer-requests/sample.sh exercise
+      - name: Compare all PageWiringTests on the original source including the custom reaction
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test "$(git -C client rev-parse HEAD)" = "$SOURCE"
+          bash experiments/peer-requests/sample.sh tests AppWiring
       - name: Test PeerModerationUI with TelegramEngine
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

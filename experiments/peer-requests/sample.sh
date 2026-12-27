@@ -33,7 +33,8 @@ case "$1" in
             python3 -B "$fixture" run "$PWD" --revision "$rev"
         ;;
     tests)
-        test "$rev" = "$CANDIDATE"
+        test "$rev" = "$CANDIDATE" || { test "$rev" = "$SOURCE" && test "$2" = "AppWiring"; }
+        printf 'Test %s %s\n' "$2" "$rev"
         python3 -B "$scripts/packages.py" "$engine" "$RUNNER_TEMP" "$2"
         ;;
     *) exit 2 ;;
