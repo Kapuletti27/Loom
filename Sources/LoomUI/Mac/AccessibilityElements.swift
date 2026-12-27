@@ -11,8 +11,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
         super.init()
     }
 
-    private var segments: LoomSegmentAccessibility? { element.map { LoomSegmentAccessibility(of: $0) } }
-    var index: Int? { segments?.index(of: id) }
+    var index: Int? { element.flatMap { LoomSegmentOption.index(of: id, in: $0.style.steps) } }
 
     override func isAccessibilityElement() -> Bool {
         guard let view, let element else { return false }
@@ -21,7 +20,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
 
     override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
 
-    override func accessibilityLabel() -> String? { segments?.items.first(where: { $0.id == id })?.title }
+    override func accessibilityLabel() -> String? { element.flatMap { LoomSegmentOption.read($0.style.steps).first(where: { $0.id == id })?.title } }
 
     override func isAccessibilityEnabled() -> Bool { element?.style.disabled == false && isAccessibilityElement() }
 

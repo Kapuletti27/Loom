@@ -503,16 +503,18 @@ final class AccessTests: ScreenTestCase {
 
     func testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle() throws {
         let screen = try open("""
-        state first = "all"
-        state second = "media"
-        Segments(titles: [["id": first, "title": "All"], ["id": second, "title": "Items"]], selected: 0)
+        state ids = ["all", "media"]
+        Segments(titles: [["id": ids[0], "title": "All"], ["id": ids[1], "title": "Items"]], selected: 0)
             .onChange { emit("tab", newValue) }.onMenu { emit("menu", segment) }
         """)
+        func updateIDs(_ ids: [String], time: Double) {
+            screen.change(0) { $0.set("ids", .list(ids.map { .string($0) })) }
+            screen.frame(size, scale: 1, time: time)
+        }
         let all = try node(screen, "All"), old = try node(screen, "Items")
         let key = (old.id, old.part)
         XCTAssertEqual(LoomSegmentOption.read(old.element.style.steps).last?.id, "media")
-        screen.change(0) { $0.set("second", .string("files")) }
-        screen.frame(size, scale: 1, time: 1)
+        updateIDs(["all", "files"], time: 1)
         let fresh = try node(screen, "Items")
         XCTAssertTrue(old.element === fresh.element)
         XCTAssertEqual(LoomSegmentOption.read(fresh.element.style.steps).last?.id, "files")
@@ -527,11 +529,7 @@ final class AccessTests: ScreenTestCase {
         XCTAssertEqual(events, ["menu 0", "menu 1", "tab 1"])
 
         events.removeAll()
-        screen.change(0) { state in
-            state.set("first", .string("files"))
-            state.set("second", .string("all"))
-        }
-        screen.frame(size, scale: 1, time: 2)
+        updateIDs(["files", "all"], time: 2)
         let moved = screen.accessNodes()
         XCTAssertEqual(moved.map(\.part), [fresh.part, all.part])
         screen.described = Dictionary(moved.map { (Screen.Described(id: $0.id, part: $0.part), $0) }, uniquingKeysWith: { first, _ in first })
