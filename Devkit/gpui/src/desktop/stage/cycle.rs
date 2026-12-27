@@ -528,9 +528,14 @@ impl Render for Still {
     }
 }
 
+struct Rest {
+    still: Entity<Still>,
+    edge: Range<usize>,
+}
+
 pub struct Steps {
     stills: Vec<Entity<Still>>,
-    resting: Vec<Option<Entity<Still>>>,
+    resting: Vec<Option<Rest>>,
     turning: Vec<Range<usize>>,
     painted: Cell<Vec<Bounds<Pixels>>>,
 }
@@ -558,7 +563,7 @@ impl Steps {
         Some(steps)
     }
 
-    fn cached(&self, at: usize) -> Option<&Entity<Still>> {
+    fn cached(&self, at: usize) -> Option<&Rest> {
         self.resting.get(at)?.as_ref()
     }
 
@@ -573,22 +578,28 @@ impl Steps {
                 && !scene.parts.iter().any(|part| part.items.start >= items.start && part.items.end <= items.end);
             if rests {
                 self.resting.resize_with(at + 1, || None);
-                if let Some((_, before, still, diff)) = old
-                    && (before.start == 0) == (items.start == 0)
-                    && diff.slice_eq(before.clone(), items.clone())
-                {
-                    still.update(cx, |value, _| {
-                        value.scene.frame = scene.frame.clone();
-                        value.items = items.clone();
-                    });
-                    self.resting[at] = Some(still.clone());
-                    continue;
+                if let Some((_, before, cached, diff)) = old {
+                    let end = items.start + (cached.edge.start - before.start);
+                    // Paint a single trailing quad directly instead of rebuilding the cache for a blinking caret.
+                    let fits = end == items.end || end + 1 == items.end && matches!(diff.new[end].shape, Shape::Quad(..));
+                    if fits && (before.start == 0) == (items.start == 0)
+                        && diff.slice_eq(before.start..cached.edge.start, items.start..end)
+                        && diff.lookahead_ok(before.start, cached.edge.start, end)
+                    {
+                        cached.still.update(cx, |value, _| {
+                            value.scene.frame = scene.frame.clone();
+                            value.items = items.start..end;
+                        });
+                        self.resting[at] = Some(Rest { still: cached.still.clone(), edge: end..items.end });
+                        continue;
+                    }
                 }
-                self.resting[at] = Some(cx.new(|_| Still {
+                let still = cx.new(|_| Still {
                     scene: Scene { frame: scene.frame.clone(), cursor: scene.cursor, time: scene.time, parts: Vec::new() },
                     items: items.clone(),
                     resting: true,
-                }));
+                });
+                self.resting[at] = Some(Rest { still, edge: items.end..items.end });
                 if previous.is_some() && damage::SHOWS_DAMAGE.get() {
                     self.painted.get_mut().extend(scene.places(items.clone()));
                 }
@@ -602,12 +613,15 @@ impl Steps {
     fn around(turning: Vec<Range<usize>>, scene: &Scene, cx: &mut App) -> Self {
         let starts = std::iter::once(0).chain(turning.iter().map(|items| items.end));
         let ends = turning.iter().map(|items| items.start).chain([scene.items().len()]);
-        let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end, resting: false })).collect();
+        let count = turning.len() + usize::from(turning.last().is_none_or(|items| items.end < scene.items().len()));
+        let stills = starts.zip(ends).take(count)
+            .map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end, resting: false }))
+            .collect();
         Self { stills, resting: Vec::new(), turning, painted: Cell::default() }
     }
 
     pub fn prepaint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-        let prepaint = |still: &Entity<Still>| {
+        let mut prepaint = |still: &Entity<Still>| {
             let mut element = still.clone().cached(StyleRefinement::default().size_full()).into_any_element();
             element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
             element
@@ -615,7 +629,14 @@ impl Steps {
         if self.resting.is_empty() {
             return self.stills.iter().map(prepaint).collect();
         }
-        self.stills.iter().enumerate().flat_map(|(at, still)| std::iter::once(still).chain(self.cached(at))).map(prepaint).collect()
+        let mut elements = Vec::with_capacity(self.stills.len() + self.resting.len());
+        for (at, still) in self.stills.iter().enumerate() {
+            elements.push(prepaint(still));
+            if let Some(rest) = self.cached(at) {
+                elements.push(prepaint(&rest.still));
+            }
+        }
+        elements
     }
 
     pub fn paint(&self, scene: &Scene, stills: Vec<AnyElement>, window: &mut Window, cx: &mut App) {
@@ -625,13 +646,19 @@ impl Steps {
         while let Some(mut still) = stills.next() {
             still.paint(window, cx);
             let Some((at, items)) = turning.next() else { break };
-            if self.cached(at).is_some() && let Some(mut resting) = stills.next() {
+            if let Some(rest) = self.cached(at) && let Some(mut resting) = stills.next() {
                 resting.paint(window, cx);
+                if !rest.edge.is_empty() {
+                    scene.paint_items(rest.edge.clone(), window, cx);
+                }
             } else {
                 scene.paint_items(items.clone(), window, cx);
             }
         }
-        let active = self.turning.iter().enumerate().filter_map(|(at, items)| self.cached(at).is_none().then_some(items));
+        let active = self.turning.iter().enumerate().filter_map(|(at, items)| match self.cached(at) {
+            Some(rest) => (!rest.edge.is_empty()).then_some(&rest.edge),
+            None => Some(items),
+        });
         scene.mark_parts(active, &self.painted, window);
     }
 }
