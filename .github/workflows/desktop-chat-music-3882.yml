@@ -14,9 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
-  CANDIDATE: 49224b536ff1dde5f7c6118e6b192bbad93af822
-  LOOM: 8b1e4142494e75168c4ed4ce01cc195707738e2b
+  BASE: 5d81076a4c42f0aa2485510ab457bab97ab5198c
+  CANDIDATE: 1150b3e6289b1dd9620ad880425a91ee31cd184b
+  LOOM: 352b934c7837bc68d828ea7ca05b403dfac044e1
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -53,7 +53,7 @@ jobs:
           test "$(git rev-parse HEAD:packages/Loom)" = "$LOOM"
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$BASE"
-          test "$(git rev-parse 'HEAD^{tree}')" = "e68a354c6a988626a969f547f24983389459da3e"
+          test "$(git rev-parse 'HEAD^{tree}')" = "dc034f82a3530d279e6611d2e7b74fc457f45a1c"
           git diff --check HEAD^ HEAD
           test -f packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
           test -f Telegram-Mac/en.lproj/Localizable.strings
