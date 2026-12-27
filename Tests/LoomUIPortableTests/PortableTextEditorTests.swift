@@ -54,6 +54,17 @@ final class PortableTextEditorTests: XCTestCase {
 
     private let main = LoomModifierFlags.command
 
+    func testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun() {
+        for (text, end, left, right) in [("A אבגד B", 5, 5, 3), ("א abcd ב", 5, 3, 5),
+                                       ("A אבגד B", 6, 3, 6), ("א abcd ב", 6, 6, 3)] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            for (keyName, edge) in [("left", left), ("right", right)] {
+                editor.select(NSRange(location: 3, length: end - 3))
+                XCTAssertTrue(key(keyName, expecting: .selection(NSRange(location: edge, length: 0))))
+            }
+        }
+    }
+
     func testKeysReachTheFocusedEditor() {
         editor.insert("one two", replacing: NSRange(location: NSNotFound, length: 0))
         XCTAssertTrue(key("left"))
