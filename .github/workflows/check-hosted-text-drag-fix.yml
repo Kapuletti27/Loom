@@ -1,4 +1,4 @@
-name: Check local text transfer with the shared window fixture and video snapshots (Loom 3576)
+name: Check local text transfer after the native slot lifecycle change (Loom 3576)
 on:
   push:
     branches: [experiment/check-hosted-text-drag-fix]
@@ -14,8 +14,8 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
-  BASE: 640cd126afb6fcd9e5d808cb22297f39ff927278
-  CANDIDATE: 15dd7fab3063427f6f8c0ece10e31655884a75bc
+  BASE: 4886ac050e0b34fd4f9fb5040371710e9ef4af21
+  CANDIDATE: e5a4542d8b7b809c7a81fba98254c5d7ce02adc6
   PREVIOUS: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
 jobs:
   verify:
@@ -33,9 +33,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: 15dd7fab3063427f6f8c0ece10e31655884a75bc
+          ref: e5a4542d8b7b809c7a81fba98254c5d7ce02adc6
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Verify exact product candidate (no workflow changes)
         env:
           KIND: ${{ runner.environment }}
@@ -43,8 +43,8 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "39eefdd2902241db4020c6f76e27684c03d1d5d2"
-          test "$(git rev-parse HEAD^1^1^1^1)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^)" = "15dd7fab3063427f6f8c0ece10e31655884a75bc"
+          test "$(git rev-parse HEAD^1^1^1^1^1)" = "$PREVIOUS"
           test "$(git rev-parse HEAD^2)" = "$BASE"
           git merge-base --is-ancestor "$BASE" HEAD
           test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 15
@@ -52,7 +52,7 @@ jobs:
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
           git diff --shortstat "$BASE"...HEAD -- '*.swift'
-          git diff --numstat "$BASE"...HEAD -- '*.swift' | awk '{ add += $1; del += $2 } END { exit !(add == 437 && del == 441 && del >= add) }'
+          git diff --numstat "$BASE"...HEAD -- '*.swift' | awk '{ add += $1; del += $2 } END { exit !(add == 449 && del == 453 && del >= add) }'
           bash scripts/unsafe-diff.sh "$BASE" HEAD
       - if: runner.os == 'Linux'
         run: |
@@ -187,7 +187,8 @@ jobs:
           execute fields 'FieldTests|TextQueriesTests|PrimarySelectionTests'
           grep -Fq 'Executed 114 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/fields.log"
           execute slots 'NativeControlStageTests|HostedFileDragTests|FileDragTests'
-          grep -Fq 'Executed 22 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/slots.log"
+          grep -Fq 'Executed 23 tests, with 0 failures (0 unexpected)' "$RUNNER_TEMP/slots.log"
+          grep -Fq "testAPageInASlotKeepsTheCaretWhenThePageAroundItChanges' passed" "$RUNNER_TEMP/slots.log"
           execute stage DesktopStageTests
           grep -Fq "testVideoLeavesWithItsPage' passed" "$RUNNER_TEMP/stage.log"
           grep -Eq 'Executed (288|291) tests, with 2 tests skipped and 0 failures' "$RUNNER_TEMP/stage.log"
