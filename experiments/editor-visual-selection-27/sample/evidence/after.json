@@ -1,0 +1,93 @@
+{
+  "phase": "after",
+  "cases": {
+    "ltr-Left": {
+      "selection": {
+        "text": "A אבגד B",
+        "position": 3,
+        "length": 2
+      },
+      "caret": {
+        "position": 5,
+        "text": "A אבגד B",
+        "length": 0
+      },
+      "typed": {
+        "length": 0,
+        "text": "A אבגxד B",
+        "position": 6
+      },
+      "expected_position": 5,
+      "ok": true
+    },
+    "ltr-Right": {
+      "selection": {
+        "length": 2,
+        "text": "A אבגד B",
+        "position": 3
+      },
+      "caret": {
+        "length": 0,
+        "text": "A אבגד B",
+        "position": 3
+      },
+      "typed": {
+        "length": 0,
+        "text": "A אxבגד B",
+        "position": 4
+      },
+      "expected_position": 3,
+      "ok": true
+    },
+    "rtl-Left": {
+      "selection": {
+        "text": "א abcd ב",
+        "length": 2,
+        "position": 3
+      },
+      "caret": {
+        "position": 3,
+        "text": "א abcd ב",
+        "length": 0
+      },
+      "typed": {
+        "text": "א axbcd ב",
+        "length": 0,
+        "position": 4
+      },
+      "expected_position": 3,
+      "ok": true
+    },
+    "rtl-Right": {
+      "selection": {
+        "position": 3,
+        "text": "א abcd ב",
+        "length": 2
+      },
+      "caret": {
+        "position": 5,
+        "text": "א abcd ב",
+        "length": 0
+      },
+      "typed": {
+        "length": 0,
+        "text": "א abcxd ב",
+        "position": 6
+      },
+      "expected_position": 5,
+      "ok": true
+    }
+  },
+  "ok": true,
+  "ready": "composer",
+  "idle_chat": {
+    "elapsed_s": 60.002,
+    "cpu_s": 43.44,
+    "cpu_percent_one_core": 72.397
+  },
+  "idle_minimized": {
+    "elapsed_s": 60.002,
+    "cpu_s": 2.98,
+    "cpu_percent_one_core": 4.966
+  }
+}

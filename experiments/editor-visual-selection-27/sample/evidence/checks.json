@@ -1,0 +1,63 @@
+{
+  "parent": "4758aed92d6f25df0423bbd23851265fe1420fac",
+  "head": "4dafb1902604fd6aac9606a4820be155760d7252",
+  "jobs": [
+    {
+      "url": "https://github.com/Kapuletti27/Loom/actions/runs/52082474077/job/161042246267",
+      "kind": "portable",
+      "platform": "windows",
+      "lines": [
+        "Swift version 6.4.4 (swift-6.4.4-RELEASE)",
+        "Executed 1 test, with 4 failures (0 unexpected) in 0.024 (0.024) seconds",
+        "Test Case 'PortableTextEditorTests.testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun' passed (0.005 seconds)",
+        "Executed 10 tests, with 0 failures (0 unexpected) in 3.012 (3.012) seconds",
+        "Executed 106 tests, with 0 failures (0 unexpected) in 6.013 (6.013) seconds",
+        "Executed 10 tests, with 0 failures (0 unexpected) in 5.754 (5.754) seconds"
+      ]
+    },
+    {
+      "url": "https://github.com/Kapuletti27/Loom/actions/runs/52082474077/job/161042246016",
+      "kind": "portable",
+      "platform": "linux",
+      "lines": [
+        "Swift version 6.4.3 (swift-6.4.3-RELEASE)",
+        "Executed 1 test, with 4 failures (0 unexpected) in 0.093 (0.093) seconds",
+        "Test Case 'PortableTextEditorTests.testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun' passed (0.005 seconds)",
+        "Executed 10 tests, with 0 failures (0 unexpected) in 1.658 (1.658) seconds",
+        "Executed 106 tests, with 0 failures (0 unexpected) in 4.171 (4.171) seconds",
+        "Executed 10 tests, with 0 failures (0 unexpected) in 2.668 (2.668) seconds"
+      ]
+    },
+    {
+      "url": "https://github.com/Kapuletti27/Loom/actions/runs/52082484572/job/161042278982",
+      "kind": "desktop",
+      "platform": "windows",
+      "lines": [
+        "Swift version 6.4.4 (swift-6.4.4-RELEASE)",
+        "EDGE_TIMING after=false case=rtl-run positions=31.18603515625,18.07177734375 median_us=235.00000000012733 values=[310.00000000062755, 235.00000000012733, 234.99999999899046, 235.00000000012733, 235.00000000012733, 310.00000000062755, 235.00000000012733]",
+        "EDGE_TIMING after=false case=ltr-run positions=17.58935546875,31.23681640625 median_us=235.00000000012733 values=[310.00000000062755, 314.99999999937245, 154.99999999974534, 235.00000000012733, 154.99999999974534, 235.00000000012733, 310.00000000062755]",
+        "EDGE_TIMING after=false case=latin positions=18.560546875,32.2080078125 median_us=235.00000000012733 values=[235.00000000012733, 154.99999999974534, 235.00000000012733, 154.99999999974534, 310.00000000062755, 159.9999999996271, 235.00000000012733]",
+        "EDGE_TIMING after=true case=rtl-run positions=31.18603515625,18.07177734375 median_us=159.9999999996271 values=[230.00000000024556, 235.00000000012733, 159.9999999996271, 154.99999999974534, 235.00000000012733, 154.99999999974534, 155.0000000008822]",
+        "EDGE_TIMING after=true case=ltr-run positions=17.58935546875,31.23681640625 median_us=234.99999999899046 values=[235.00000000012733, 235.00000000012733, 234.99999999899046, 155.0000000008822, 235.00000000012733, 234.99999999899046, 155.0000000008822]",
+        "EDGE_TIMING after=true case=latin positions=18.560546875,32.2080078125 median_us=155.0000000008822 values=[154.99999999974534, 159.9999999996271, 154.99999999974534, 235.00000000012733, 154.99999999974534, 155.0000000008822, 159.9999999996271]",
+        "Executed 10 tests, with 0 failures (0 unexpected) in 1.201 (1.201) seconds",
+        "Executed 154 tests, with 0 failures (0 unexpected) in 81.373 (81.373) seconds"
+      ]
+    },
+    {
+      "url": "https://github.com/Kapuletti27/Loom/actions/runs/52082484572/job/161042278738",
+      "kind": "desktop",
+      "platform": "linux",
+      "lines": [
+        "Swift version 6.4.3 (swift-6.4.3-RELEASE)",
+        "EDGE_TIMING after=false case=rtl-run positions=31.370725631713867,18.497678756713867 median_us=117.30851000038456 values=[115.19037499965634, 115.26894499866103, 114.03981500052396, 117.72849999942991, 117.49745500083009, 118.37655500130495, 117.30851000038456]",
+        "EDGE_TIMING after=false case=ltr-run positions=17.525624752044678,31.526625633239746 median_us=113.71037999879263 values=[113.27271500022107, 111.96419000043534, 113.71037999879263, 114.12673499989978, 114.04143999925509, 114.71363500049847, 112.54009000140286]",
+        "EDGE_TIMING after=false case=latin positions=18.342998504638672,32.343997955322266 median_us=89.22015500047564 values=[88.59910499950274, 88.6598000010963, 89.22760999894308, 88.69582499983153, 89.2587350017493, 89.27326500042909, 89.22015500047564]",
+        "EDGE_TIMING after=true case=rtl-run positions=31.370725631713867,18.497678756713867 median_us=83.65509999975984 values=[82.42220000056477, 77.95940500045617, 83.26931500050705, 83.94898000005924, 83.990305001862, 83.65509999975984, 83.8464000003114]",
+        "EDGE_TIMING after=true case=ltr-run positions=17.525624752044678,31.526625633239746 median_us=83.87533500126665 values=[84.32807999952274, 84.35164000047735, 83.87533500126665, 84.01503999948545, 83.73333000008643, 83.39454499946442, 83.31716999919081]",
+        "EDGE_TIMING after=true case=latin positions=18.342998504638672,32.343997955322266 median_us=76.03107000022646 values=[75.70854000050531, 75.88537499941594, 76.03107000022646, 75.67779500050165, 76.25537999956578, 76.08684500155505, 76.3839450019077]",
+        "Executed 155 tests, with 0 failures (0 unexpected) in 47.194 (47.194) seconds"
+      ]
+    }
+  ]
+}
