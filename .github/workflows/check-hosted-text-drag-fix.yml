@@ -1,4 +1,4 @@
-name: Verify the mounted text transfer and Swift test fixtures (Loom 3576)
+name: Verify mounted text transfers, clipboard isolation and renderer limits (Loom 3576)
 on:
   push:
     branches: [experiment/check-hosted-text-drag-fix]
@@ -15,7 +15,7 @@ env:
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
   BASE: 443b902cb0dc10ab3f39f6d8c3e04b3fa1bcacfb
-  CANDIDATE: b550740c842fb8e054b436a5d39ae1bb7d2fcb8c
+  CANDIDATE: 4170fe7f36d81711e9cbf432bb9f9f410bf57712
   PREVIOUS: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
 jobs:
   verify:
@@ -33,9 +33,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: b550740c842fb8e054b436a5d39ae1bb7d2fcb8c
+          ref: 4170fe7f36d81711e9cbf432bb9f9f410bf57712
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Verify exact product candidate (no workflow changes)
         env:
           KIND: ${{ runner.environment }}
@@ -43,8 +43,9 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$PREVIOUS"
-          test "$(git rev-parse HEAD^2)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = "b550740c842fb8e054b436a5d39ae1bb7d2fcb8c"
+          test "$(git rev-parse HEAD^1^1)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^1^2)" = "$BASE"
           git merge-base --is-ancestor "$BASE" HEAD
           test "$(git diff --name-only "$BASE" HEAD | wc -l)" -eq 15
           test -z "$(git diff --name-only "$BASE" HEAD | grep -v '\.swift$' || true)"
@@ -82,7 +83,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
           fi
-      - name: Test shared and portable editor event expectations
+      - name: Check the renderer file and line limits and the shared editor fixtures
         id: portable
         run: |
           set -euo pipefail
@@ -93,14 +94,14 @@ jobs:
             run+=(-Xlinker /STACK:8388608)
           fi
           log="$RUNNER_TEMP/portable-editor.log"
-          "${run[@]}" --filter 'LoomUIPortableTests[.](TextEditorTests|PortableTextEditorTests)/' > "$log" 2>&1 || {
+          "${run[@]}" --filter 'LoomUIPortableTests[.](TextEditorTests|PortableTextEditorTests)/|LoomTests[.]OneImplementationRatchetTests/' > "$log" 2>&1 || {
             grep -iE 'error:|failed' "$log" | tail -20
             tail -12 "$log"
             exit 1
           }
-          tail -8 "$log"
-          for n in 25 27 52; do grep -Fq "Executed $n tests, with 0 failures (0 unexpected)" "$log"; done
-      - name: Confirm both directions fail with the original sources
+          grep -E 'OneImplementationRatchetTests[.]test.*passed|Executed (2|25|27|54) tests,' "$log"
+          for n in 2 25 27 54; do grep -Fq "Executed $n tests, with 0 failures (0 unexpected)" "$log"; done
+      - name: Match both original drop failures including the multiline editor output
         if: "!cancelled() && steps.host.outcome == 'success'"
         id: repro
         run: |
@@ -125,10 +126,34 @@ jobs:
           git diff --exit-code -- Sources Devkit Tests
           tail -25 "$log"
           test "$rc" -eq 1
-          grep -Eq 'Executed 1 tests?, with [1-9][0-9]* failures? \(0 unexpected\)' "$log"
-          for anchor in 'one []two' '[two]'; do
-            grep -F "$case_name" "$log" | grep -F 'XCTAssertEqual failed' | grep -F "$anchor"
-          done
+          python - "$log" "$case_name" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          def verify(text, case):
+              text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n\n", "\n")
+              diagnostics = re.split(r"(?m)(?=^[^\n]*(?:\.swift[:(]\d+|Test Case '|Test Suite '|Executed \d+ test))", text)
+              def at(line, actual, expected):
+                  matches = [part for part in diagnostics
+                             if f"HostedPrimarySelectionTests.swift:{line}:" in part and
+                             f"HostedPrimarySelectionTests.{case} : XCTAssertEqual failed:" in part]
+                  if len(matches) != 1 or " is not equal to " not in matches[0]:
+                      raise ValueError(f"missing or ambiguous XCTest diagnostic on line {line}")
+                  left, right = matches[0].split(" is not equal to ", 1)
+                  if actual not in left or expected not in right or expected in left:
+                      raise ValueError(f"unexpected values in diagnostic on line {line}")
+              at(252, '"one two\nthree four"', '"one []two\nthree four"')
+              at(267, 'string("[]")', 'string("[two]")')
+              if not re.search(r"Executed 1 tests?, with [1-9]\d* failures? \(0 unexpected\)", text):
+                  raise ValueError("expected exactly one test with known assertion failures")
+              if not re.search(r"Test Case '[^'\n]*" + re.escape(case) + r"' failed", text):
+                  raise ValueError("the named case did not fail")
+              print("Both original failures matched the source and the destination, including both lines of the caption")
+
+          if __name__ == "__main__":
+              verify(Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace"), sys.argv[2])
+          PY
       - name: Verify all touched desktop suites with the candidate
         if: "!cancelled() && steps.host.outcome == 'success'"
         id: candidate
