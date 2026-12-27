@@ -31,27 +31,29 @@ jobs:
       - name: Verify source and candidate
         env:
           MACHINE: ${{ runner.environment }}
-          CANDIDATE: 49224b536ff1dde5f7c6118e6b192bbad93af822
+          CANDIDATE: dbf834e909d3fc68cea1e2adb493031beea48e07
         run: |
           set -euo pipefail
           test "$MACHINE" = github-hosted
           test "$(git rev-parse HEAD)" = "$BASE"
           git fetch -q --depth=2 --no-tags https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
           test "$(git rev-list -n1 --parents "$CANDIDATE")" = "$CANDIDATE $BASE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "e68a354c6a988626a969f547f24983389459da3e"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dec54e025687db75666c4abdf0aaec7381164076"
           git diff --check "$BASE" "$CANDIDATE"
           git diff --stat "$BASE" "$CANDIDATE"
           git diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
           git checkout --quiet --detach "$CANDIDATE"
           swift --version
           git diff --name-only "$BASE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
+          if git grep -nF coverFileMediaReference -- '*.swift'; then exit 1; fi
           git grep -nE 'audioPlaylist\.play\(|audioNotQueued|media\.playOrPause|case let \.playlist\(|coverFileMediaReference|APPlaylistSource\.queues' -- '*.swift' '*.loom' | cut -c1-170
-      - name: Queue reducer with test doubles for the engine
+      - name: Queue reducer and pending selection with controlled history and engine
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/queue"
           sed -e '/^import Postbox$/d' -e '/^import MediaPlayerCore$/d' packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayback.swift > "$RUNNER_TEMP/queue/AudioPlayback.swift"
           cp ../experiments/chat-music/main.swift "$RUNNER_TEMP/queue"
+          python3 -B ../experiments/chat-music/controller.py packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayerController.swift "$RUNNER_TEMP/queue/main.swift"
           cd "$RUNNER_TEMP/queue"
           swiftc main.swift AudioPlayback.swift -o check
           ./check
