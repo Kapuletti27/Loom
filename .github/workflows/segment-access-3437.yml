@@ -14,10 +14,11 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
+  LAST_TESTED: c88ee22c08f6f5e6d11ffc28ddf9159b256a97f0
   PREVIOUS: efff5aa4896e2a9932abc1218fd7af5877053f83
   DIAGNOSTIC: b985e242c31e25638bd3019b5590579574d0d518
   BASE: 640cd126afb6fcd9e5d808cb22297f39ff927278
-  CANDIDATE: c88ee22c08f6f5e6d11ffc28ddf9159b256a97f0
+  CANDIDATE: c8fef94fd9c6a54fb305f84708280a664407d01a
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -34,9 +35,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: c88ee22c08f6f5e6d11ffc28ddf9159b256a97f0
+          ref: c8fef94fd9c6a54fb305f84708280a664407d01a
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify the source, regression tests and changed paths
         env:
           KIND: ${{ runner.environment }}
@@ -44,11 +45,12 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$PREVIOUS"
-          test "$(git rev-parse HEAD^^)" = "$DIAGNOSTIC"
-          test "$(git rev-parse HEAD^^^)" = "$BASE"
-          test "$(git diff --name-only "$PREVIOUS" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift')"
-          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SpokenView.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift')"
+          test "$(git rev-parse HEAD^)" = "$LAST_TESTED"
+          test "$(git rev-parse HEAD^^)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^^^)" = "$DIAGNOSTIC"
+          test "$(git rev-parse HEAD^^^^)" = "$BASE"
+          test "$(git diff --name-only "$LAST_TESTED" HEAD)" = "$(printf '%s\n' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift' 'Sources/LoomUI/Renderer/Segments.swift')"
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SpokenView.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift' 'Sources/LoomUI/Renderer/Segments.swift')"
           test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "1a006140549ac872d9663d261161b2c31a3e7e27"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
