@@ -77,6 +77,23 @@ jobs:
           $swift = [IO.Path]::GetFullPath("$bin/../../../..")
           $runtime = "$swift/Runtimes/6.4.4/usr/bin"
           if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build and check Loom's Rust bridge on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bash Scripts/build-rust.sh
+          test -s rust/target/release/libloom_bridge.a
+          bash Scripts/build-rust.sh --check
+      - name: Build Loom's Rust bridge on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Scripts/build-rust.ps1
+      - name: Check the Windows static library
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((Get-Item -ErrorAction Stop rust/target/release/loom_bridge.lib).Length -eq 0) { throw "Missing library" }
+          ./Scripts/build-rust.ps1 -Check
       - name: Build the pinned desktop host with capture
         id: host
         working-directory: Devkit/gpui
