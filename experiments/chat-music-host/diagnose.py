@@ -1,26 +1,27 @@
+from collections import deque
 import re
-from pathlib import Path
 import sys
 
 def report(path):
-    places, hints = set(), set()
-    with open(path, errors="replace") as lines:
-        for s in lines:
-            m = re.search(r"/([A-Za-z0-9_.+-]{1,85}\.swift):(\d+):(\d+): error: (.*)",s)
-            if m:
-                msg = m[4]
-                kind = next((k for k in ("cannot find", "has no member", "cannot convert", "inaccessible", "ambiguous", "must be", "no exact matches", "missing argument", "extra argument", "conform", "cannot infer", "not in scope", "expected", "does not match") if k in msg), "other")
-                names = [n for n in re.findall(r"'([A-Za-z][A-Za-z0-9_.]{0,55})'", msg) if not any(p in n.lower() for p in ("token", "secret", "password"))]
-                places.add((m[1],m[2],m[3],kind,tuple(names[:3])))
-            for clue in ["No space left", "not found", "not installed", "killed", "link command failed", "failed to clone", "undefined symbol", "signal 9", "cannot open shared object", "missing required module", "failed to resolve", "Traceback", "requirements", "fatal error"]:
-                if clue in s:
-                    hints.add(clue)
-            m = re.search(r"\b(test[A-Za-z0-9_]{5,100})[^\n]* failed",s)
-            if m:
-                hints.add(m[1])
-    print("diagnostics:", *sorted(hints)[:20])
-    for item in sorted(places)[:20]:
-        print(*item)
+    tail, matches, seen = deque(maxlen=18), [], set()
+    pattern = re.compile(r"error:|fatal:|error\[|exception|not found|Traceback|\.py.*, line [0-9]+|failed to|No such file|No space|missing|cannot |undefined |cannot find|requires |not installed|killed|signal [0-9]+|^error\b|returned non-zero|^Caused by:|EnvironmentError|^panic", re.I)
+    with open(path, errors="replace") as log:
+        for line in log:
+            line = re.sub(r"\x1b\[[0-9;]*[mK]", "", line.strip())
+            if not line or re.search(r"(?i)token[=:]|password|secret|cookie|authorization|://[^/ ]+@|credential|[Aa]ccess[_ -]?key|github_pat_|gh[pousr]_", line):
+                continue
+            line = re.sub(r"[^\x20-\x7e]", " ", line)
+            line = re.sub(r"/home/runner/work/Loom/Loom/(client/)?", "", line)
+            line = re.sub(r"[a-zA-Z0-9+/=_-]{65,}", "[long value]", line)
+            if len(line)>580:
+                line = line[:430] + " ... " + line[-130:]
+            if pattern.search(line) and line not in seen and len(matches) < 50:
+                matches.append(line)
+                seen.add(line)
+            tail.append(line)
+    for title, lines in [("diagnostic",matches),("build tail",tail)]:
+        for line in lines:
+            print(title, "|", line.replace("::",": :"))
 
 if __name__ == "__main__":
-    report(Path(sys.argv[1]))
+    report(sys.argv[1])

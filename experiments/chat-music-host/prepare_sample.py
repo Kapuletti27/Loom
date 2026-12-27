@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 BASE = "df496ef8ed1bc176fb0adbba0bb16048abdee7c2"
 LOOM = "8b1e4142494e75168c4ed4ce01cc195707738e2b"
 HOST = "packages/TelegramHost/"
-CANDIDATE = "49224b536ff1dde5f7c6118e6b192bbad93af822"
+CANDIDATE = "dbf834e909d3fc68cea1e2adb493031beea48e07"
 INPUTS = {
     "packages/TelegramHost/Package.swift": "4286359ecc877d0554193b845b84f1af81afa683",
     "packages/TelegramHost/Sources/TelegramStart/StartAccounts.swift": "031dcc226661b220eaa3bf7592acbf9415b37b28",
@@ -45,7 +45,7 @@ def patched(package, accounts, pages, main, revision):
     package = once(package, anchor, anchor + '\n            .product(name: "AccountTestSupport", package: "TelegramContext"),')
     accounts = once(accounts, "import Foundation\n", "import Foundation\nimport AccountTestSupport\n")
     accounts = once(accounts, "SystemProxyEngineFactory(RustNetworkEngineFactory(), follower: systemProxy)", "OfflineServer()")
-    pages = once(pages, "import Foundation\n", "import Foundation\nimport TelegramMedia\nimport TelegramMediaImages\n")
+    pages = once(pages, "import Foundation\n", "import Foundation\nimport Glibc\nimport TelegramMedia\nimport TelegramMediaImages\n")
     anchor = 'extension TelegramStart {'
     pages = once(pages, anchor, anchor + '\n    public static var musicTap: ((CGPoint) -> Void)?')
     anchor = '        runPages = { try $0.openEveryPage(of: URL(fileURLWithPath: pages)) }'
@@ -139,7 +139,7 @@ def trace(log):
     for line in log.splitlines():
         if re.fullmatch(r"queue-test (?:stage-\d|pressed-\d{1,3})", line):
             labels.append(line)
-        elif line in ("queue-test seeding", "queue-test starting"):
+        elif line in ("queue-test seeding", "queue-test starting", "queue-test paused", "queue-test idle-start", "queue-test idle-end"):
             labels.append(line)
         elif line.startswith(MARK):
             labels.append("observation")
@@ -159,12 +159,17 @@ def observations(log, revision):
     require(len(events) == 5 and events[0].startswith("page-ready ") and events[1] == "page-opens " + PAGE
             and events[2].startswith(prefix) and events[3:] == ["page-closed " + PAGE, "page-end"], "page event order")
     result = json.loads(events[2][len(prefix):], object_pairs_hook=unique)
-    require(type(result) is dict and set(result) == {"result","stage","pages","started","outside","played"}, "fields")
+    require(type(result) is dict and set(result) == {"result","stage","pages","started","outside","played","idleSeconds","cpuSeconds"}, "fields")
     require(type(result["pages"]) is int and 2 <= result["pages"] <= 10 and result["outside"] is True
             and type(result["started"]) is int and 2 <= result["started"] < 281, "queue boundaries")
     require([v for v in trace(log) if v.startswith("queue-test pressed-")] == ["queue-test pressed-320","queue-test pressed-41"], "real row clicks")
     expected = ("still-playing-nearby", 3, [321,320]) if revision == BASE else ("selected-and-advanced", 4, [321,320,41,42])
     require((result["result"],result["stage"],result["played"]) == expected, "unexpected selection outcome")
+    idle, cpu = result["idleSeconds"], result["cpuSeconds"]
+    require(type(idle) in (float, int) and 59.9 <= idle <= 70 and type(cpu) in (float, int) and 0 <= cpu <= idle * (os.cpu_count() or 1), "invalid CPU interval")
+    events = [s for s in log.splitlines() if s.startswith(("queue-test paused", "queue-test idle-", MARK))]
+    require(len(events) == 4 and events[:3] == ["queue-test paused","queue-test idle-start","queue-test idle-end"] and events[-1].startswith(prefix), "invalid pause sample")
+    result["idlePercentOfOneCore"] = round(100.0 * cpu / idle, 3)
     return result
 
 
@@ -236,21 +241,31 @@ def run(client, revision):
         pages = home / "pages.jsonl"
         pages.write_text(json.dumps({"id": PAGE}) + "\n")
         cmd = [str(app.resolve()), "--root", str(home / "profile"), "--sample", str(home / "fixtures"),
-               "--pages", str(pages), "--day", "--size", "1200x780", "--shot", str(home / "shot.png")]
-        cmd += ["--wait", "0.05"] * 2400
+               "--pages", str(pages), "--day", "--size", "1200x780"]
         env = {k: v for k, v in os.environ.items() if k in {
             "PATH", "DISPLAY", "XAUTHORITY", "LD_LIBRARY_PATH", "LIBGL_ALWAYS_SOFTWARE", "GDK_BACKEND", "XDG_SESSION_TYPE"
         }}
         env.update(TG_ISOLATED_PROFILE=home.name, TG_SAMPLE_REVISION_3882=revision, TG_MUSIC_FIXTURES=str(fixtures), LANG="C.UTF-8", HOME=str(home),
                    XDG_CONFIG_HOME=str(home / "config"), XDG_CACHE_HOME=str(home / "cache"),
                    XDG_DATA_HOME=str(home / "data"), XDG_STATE_HOME=str(home / "state"), XDG_RUNTIME_DIR=str(home / "runtime"))
+        wm = subprocess.Popen(["openbox","--sm-disable"], cwd=home, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, preexec_fn=isolate)
         started = time.monotonic()
         try:
+            time.sleep(1)
+            require(wm.poll() is None, "window manager stopped")
             proc = subprocess.run(cmd, cwd=app.resolve().parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, env=env, preexec_fn=isolate, timeout=180)
+                                  stderr=subprocess.PIPE, env=env, preexec_fn=isolate, timeout=270)
         except subprocess.TimeoutExpired as exc:
             print("events at timeout", trace((exc.stderr or b"").decode("utf-8", errors="replace")), flush=True)
             raise
+        finally:
+            wm.terminate()
+            try:
+                wm.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                wm.kill()
+                wm.wait()
         log = proc.stderr.decode("utf-8", errors="replace")
         print("events", trace(log), "exit", proc.returncode, "seconds", round(time.monotonic() - started, 1), flush=True)
         proc.check_returncode()

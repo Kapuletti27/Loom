@@ -13,10 +13,20 @@ test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
 test -z "$(git diff --name-only --ignore-submodules=all)"
 build() {
     local log="$RUNNER_TEMP/$1-$rev.log"
-    if ! python3 -u -B packages/TelegramHost/build.py --engine "$engine" --jobs 4 --configuration debug > "$log" 2>&1; then
+    local jobs=3
+    for try in 1 2; do
+        if python3 -u -B packages/TelegramHost/build.py --engine "$engine" --jobs "$jobs" --configuration debug > "$log" 2>&1; then
+            break
+        fi
+        df -h .
+        free -h
         python3 -B "$scripts/diagnose.py" "$log"
-        return 1
-    fi
+        if [ "$try" = 2 ] || ! grep -Eiq 'signal 9|out of memory|[Kk]illed|connection reset|HTTP [45]0[23849]|timed out|connection timeout|temporary failure' "$log"; then
+            return 1
+        fi
+        echo 'Recover an interrupted build from its existing products with one worker'
+        jobs=1
+    done
     test -x packages/TelegramHost/.build/debug/Telegram
     printf '%s %s\n' "$1" "$rev"
     df -h .

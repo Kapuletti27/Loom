@@ -96,8 +96,39 @@
             musicTrace("stage-\(stage)")
         }
         func finish(_ result: String) {
-            reportAndClose(page, ["result": result, "pages": pageCount, "started": initial.count,
-                                  "outside": !initial.contains(musicId(41)), "played": played, "stage": phase])
+            let fields: [String: Any] = ["result": result, "pages": pageCount, "started": initial.count,
+                                         "outside": !initial.contains(musicId(41)), "played": played, "stage": phase]
+            guard result == "selected-and-advanced" || result == "still-playing-nearby",
+                  let current = self.player, let number = played.last, current.pause() else {
+                return reportAndClose(page, fields)
+            }
+            timer?.invalidate()
+            func stillPaused() -> Bool {
+                guard APController.current(current.context) === current, current.state.status == .paused,
+                      case let .song(message)? = current.currentSong?.entry, message.id == self.musicId(number) else { return false }
+                return true
+            }
+            func cpuTime() -> Double {
+                var time = timespec()
+                guard clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) == 0 else { return -1 }
+                return Double(time.tv_sec) + Double(time.tv_nsec) * 1e-9
+            }
+            musicTrace("paused")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [self] in
+                let wall = ProcessInfo.processInfo.systemUptime, cpu = cpuTime()
+                guard stillPaused(), cpu >= 0 else { return start.warn("page-refused unstable-pause") }
+                musicTrace("idle-start")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [self] in
+                    let used = cpuTime() - cpu, elapsed = ProcessInfo.processInfo.systemUptime - wall
+                    guard stillPaused(), used >= 0 else { return start.warn("page-refused unstable-end") }
+                    musicTrace("idle-end")
+                    var report = fields
+                    report["idleSeconds"] = elapsed
+                    report["cpuSeconds"] = used
+                    reportAndClose(page, report)
+                    advance()
+                }
+            }
         }
         let ticks = page.steps - lastStep
         guard ticks < 300 else { return finish("timeout") }

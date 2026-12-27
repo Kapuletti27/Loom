@@ -7,7 +7,7 @@ permissions:
 env:
   SOURCE: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
   GITLINK: 8b1e4142494e75168c4ed4ce01cc195707738e2b
-  CANDIDATE: 49224b536ff1dde5f7c6118e6b192bbad93af822
+  CANDIDATE: dbf834e909d3fc68cea1e2adb493031beea48e07
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
   CARGO_NET_RETRY: '4'
@@ -23,7 +23,7 @@ jobs:
   compare:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 325
+    timeout-minutes: 346
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,7 +52,7 @@ jobs:
           git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
           test "$(git rev-list --parents -n 1 "$CANDIDATE")" = "$CANDIDATE $SOURCE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "e68a354c6a988626a969f547f24983389459da3e"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dec54e025687db75666c4abdf0aaec7381164076"
           git diff --check "$SOURCE" "$CANDIDATE"
           git diff --stat "$SOURCE" "$CANDIDATE"
           git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
@@ -96,7 +96,7 @@ jobs:
           sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
             libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
             libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
-            ffmpeg xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+            ffmpeg openbox xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
       - name: Stage public engine and all required Linux dependencies
         working-directory: client
         run: |
@@ -118,11 +118,13 @@ jobs:
         id: build
         run: |
           python3 -B experiments/chat-music-host/prepare_sample.py check "$PWD/client" --revision "$CANDIDATE"
+          free -h
+          df -h .
           bash experiments/chat-music-host/sample.sh plain
-      - name: Select a nearby and a distant row, then advance from that track
+      - name: Select both tracks, advance and measure process CPU at rest for a minute
         id: probe
         run: bash experiments/chat-music-host/sample.sh exercise
-      - name: Run the same offline scenario on the original client
+      - name: Measure the original with the same window, presses and idle interval
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           set -euo pipefail
