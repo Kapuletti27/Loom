@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: 9c279b63721d41f99034dee16f18dcc2ed872365
+  BASE: c9d51eb33f1ae954e1a278824c0721c7234d69b8
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
   GIT_CONFIG_VALUE_0: 'git@github.com:'
@@ -55,6 +55,9 @@ jobs:
           print('peer.permissions → peers.moderation → native')
           PY
           swift --version
+          git grep -Fn 'public extension LoomPageBackend' -- packages/TelegramCoreBackend
+          git grep -Fn '"peer.permissions", .setMemberRights' -- packages/AppWiring/Tests
+          git grep -Fn '"peer.permissions", .setSlowMode' -- packages/AppWiring/Tests
           git diff --cached --name-only -- '*.swift' | xargs -n1 swiftc -frontend -parse
           if git grep -nE 'PeerModerationTagRankType|peers.memberRankParticipant|LoomAppDataRecords\.moderation\(|\.pendingUpgrade\(|var pendingUpgrade:' -- '*.swift'; then exit 1; fi
       - name: Loom and Dictator sources

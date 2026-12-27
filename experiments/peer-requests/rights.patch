@@ -1,23 +1,3 @@
---- a/packages/AppWiring/Tests/AppWiringTests/PageWiringTests.swift
-+++ b/packages/AppWiring/Tests/AppWiringTests/PageWiringTests.swift
-@@ -41,7 +41,7 @@
- import XCTest
- 
- final class PageWiringTests: WiringTestCase {
--    func testStatisticsRequestsStayWithTheOpeningPageAndAccount() throws {
-+    func testStatisticsAndPermissionsStayWithTheOpeningPageAndAccount() throws {
-         AppHooks.install { nil }
-         let first = try account(), other = PortableWindow(size: CGSize(width: 900, height: 640))
-         let second = WiredAccount(try OfflineAccount.open(at: folder().path), window: other, environment: environment, navigation: LoomNavigationHost(LoomScreenHost(frame: .zero), other))
-@@ -56,7 +56,7 @@
-         })
-         let backend = LoomAppDataAccountBackend(engine: first.engine, hooks: hooks)
-         for (name, read) in [("channel.statistics", LoomAppDataRead.channelStats), ("statistics.groups", .groupStats), ("statistics.message", .postStats),
--                             ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
-+                             ("peer.permissions", .moderation), ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
-                              ("monetization.revenue", .monetizationAdControls), ("monetization.withdraw", .starsRevenue)] {
-             func page() throws -> any LoomScreenLibrary & LoomPageBackend {
-                 try XCTUnwrap(LoomScreens.configuration(name, account: first, state: state)?.hosts.first as? any LoomScreenLibrary & LoomPageBackend, name)
 --- a/packages/AppWiring/Sources/AppWiring/ChatWiring.swift
 +++ b/packages/AppWiring/Sources/AppWiring/ChatWiring.swift
 @@ -42,7 +42,8 @@
@@ -44,6 +24,87 @@
              }
              let message = Message(stableId: 0, stableVersion: 0, id: MessageId(peerId: groupPeerId, namespace: 0, id: 0), globallyUniqueId: 0, groupingKey: 0, groupInfo: nil, threadId: nil, timestamp: 60 * 22 + 60 * 60 * 18, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: fromUser, text: previewMessage, attributes: [], media: [], peers: SimpleDictionary([fromUser.id: fromUser, groupPeerId: groupPeer]), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
  
+--- a/packages/AppWiring/Tests/AppWiringTests/PageWiringTests.swift
++++ b/packages/AppWiring/Tests/AppWiringTests/PageWiringTests.swift
+@@ -43,7 +43,7 @@
+ import XCTest
+ 
+ final class PageWiringTests: WiringTestCase {
+-    func testStatisticsRequestsStayWithTheOpeningPageAndAccount() throws {
++    func testStatisticsAndPermissionsStayWithTheOpeningPageAndAccount() throws {
+         AppHooks.install { nil }
+         let first = try account(), other = PortableWindow(size: CGSize(width: 900, height: 640))
+         let second = WiredAccount(try OfflineAccount.open(at: folder().path), window: other, environment: environment, navigation: LoomNavigationHost(LoomScreenHost(frame: .zero), other))
+@@ -58,7 +58,7 @@
+         })
+         let backend = LoomAppDataAccountBackend(engine: first.engine, hooks: hooks)
+         for (name, read) in [("channel.statistics", LoomAppDataRead.channelStats), ("statistics.groups", .groupStats), ("statistics.message", .postStats),
+-                             ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
++                             ("peer.permissions", .moderation), ("channel.booststats", .channelBoosts), ("monetization.stars", .starMonetization), ("monetization.revenue", .monetizationRevenue),
+                              ("monetization.revenue", .monetizationAdControls), ("monetization.withdraw", .starsRevenue)] {
+             func page() throws -> any LoomScreenLibrary & LoomPageBackend {
+                 try XCTUnwrap(LoomScreens.configuration(name, account: first, state: state)?.hosts.first as? any LoomScreenLibrary & LoomPageBackend, name)
+@@ -88,32 +88,37 @@
+         waitUntil("The second ads request replaced the first") { server.requestCount == 2 && server.cancellations.with { $0 } == 1 }
+     }
+ 
+-    private func channelAccount(_ id: PeerId, server: OfflineServer) throws -> WiredAccount {
++    private func channelAccount(_ id: PeerId, server: OfflineServer, defaults: TelegramChatBannedRights? = nil) throws -> WiredAccount {
+         let offline = try OfflineAccount.open(at: folder().path, server: server) { transaction in
+-            transaction.updatePeersInternal([TelegramChannel(id: id, accessHash: .genericPublic(1), title: "Channel", username: nil, photo: [], creationDate: 0, version: 0, participationStatus: .member, info: .broadcast(.init(flags: [])), flags: [.isCreator], restrictionInfo: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil, subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil)]) { $1 }
++            transaction.updatePeersInternal([TelegramChannel(id: id, accessHash: .genericPublic(1), title: "Channel", username: nil, photo: [], creationDate: 0, version: 0, participationStatus: .member, info: .broadcast(.init(flags: [])), flags: [.isCreator], restrictionInfo: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: defaults, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil, subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil)]) { $1 }
++            if defaults != nil { transaction.updatePeerCachedData(peerIds: [id]) { _, _ in CachedChannelData() } }
+         }
+         return WiredAccount(offline, window: window, environment: environment, navigation: navigation)
+     }
+ 
+     func testTheSettingsOfAHiddenChannelStayClosed() throws {
+         AppHooks.install { nil }
+-        let id = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(2)), key = Value.peerKey(id), context = try channelAccount(id, server: PendingPageServer(""))
++        let id = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(2)), key = Value.peerKey(id), context = try channelAccount(id, server: PendingPageServer(""), defaults: TelegramChatBannedRights(flags: [.banSendMedia], untilDate: .max))
+         defer { context.cleanup() }
+-        var shown: [Value] = [.null, .null], errors: [Value] = [], stops: [() -> Void] = []
++        var shown: [Value] = [.null, .null, .null], errors: [Int: Value] = [:], stops: [() -> Void] = []
+         let writes: [(String, LoomAppDataWrite, [Value])] = [("channel.visibility", .setVisibility, [key, ["approve": true]]), ("channel.discussion", .setDiscussionLink, [key, "", false]),
++                                                             ("peer.permissions", .setSlowMode, [key, 10]), ("peer.permissions", .setMemberRights, [key, Value.peerKey(context.peerId), 0, 0]),
+                                                              ("channel.reactions", .setReactions, [key, ["allowed": "all"]]), ("forum.topic", .createForumTopic, [key, "Plans", .null, .null])]
+         let pages = try writes.map { try XCTUnwrap(LoomScreens.configuration($0.0, account: context, state: ["peerId": key, "peer": key, "threadId": "1"])?.hosts.first as? any LoomPageBackend, $0.0) }
+-        for (index, read) in [LoomAppDataRead.visibility, .discussionLink].enumerated() {
++        for (index, read) in [LoomAppDataRead.visibility, .discussionLink, .moderation].enumerated() {
+             stops.append(try XCTUnwrap(pages[index].observe(try XCTUnwrap(LoomReadRequest(read, [key])), LoomCall(trust: .app) { _, _ in }, context.loomAppData) { shown[index] = $0.value }))
+         }
+-        waitUntil("Both pages show the channel") { (try? LoomRecordFields(shown[0]))?["kind"] == "broadcast" && (try? LoomRecordFields(shown[1]))?["mainCanPin"] == true }
++        waitUntil("All three pages show the channel") {
++            (try? LoomRecordFields(shown[2]))?["defaultFlags"] == .integer(TelegramChatBannedRightsFlags.banSendMedia.rawValue) &&
++            (try? LoomRecordFields(shown[0]))?["kind"] == "broadcast" && (try? LoomRecordFields(shown[1]))?["mainCanPin"] == true
++        }
+         _ = HiddenChatsStorage.update(postbox: context.account.postbox, userId: context.peerId) { $0.adding([id]) }.start()
+-        waitUntil("A hidden channel shows nothing") { shown == [.null, .null] }
+-        for (page, write) in zip(pages, writes) {
+-            let token = LoomCallToken { if case let .failure(error) = $0 { errors.append(error.value) } }
+-            XCTAssertTrue(page.write(try XCTUnwrap(LoomWriteRequest(write.1, write.2)), LoomCall(trust: .app, token: token) { _, _ in }, context.loomAppData), write.0)
+-        }
+-        waitUntil("A hidden channel can't be changed") { errors == ["hidden", "hidden", "hidden", "hidden"] }
++        waitUntil("A hidden channel shows nothing") { shown == [.null, .null, .null] }
++        for (index, write) in writes.enumerated() {
++            let token = LoomCallToken { if case let .failure(error) = $0 { errors[index] = error.value } }
++            XCTAssertTrue(pages[index].write(try XCTUnwrap(LoomWriteRequest(write.1, write.2)), LoomCall(trust: .app, token: token) { _, _ in }, context.loomAppData), write.0)
++        }
++        waitUntil("A hidden channel can't be changed") { errors == [0: "hidden", 1: "hidden", 2: "failed", 3: "failed", 4: "hidden", 5: "hidden"] }
+         stops.forEach { $0() }
+     }
+ 
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json
+@@ -751,7 +751,7 @@
+       {"name": "leaveChannels","parameters": ["ids"],"parameterTypes": ["list"],"kind": "async","access": "app","example": "await peers.leaveChannels(ids)","summary": "Leaves the channels and groups with these ids from the last peers.inactiveChannels list (other ids are ignored), in the calling screen's analytics context; fails with failed when none of them was listed. Ask first with ui.confirmDestructive.","appData": "leaveChannels","rules": {"ids": "peerIds:1000:nonEmpty:keepDupes"}},
+       {"name": "joinInvite","parameters": ["hash"],"parameterTypes": ["string"],"kind": "async","access": "app","returnType": "record","example": "let result = await peers.joinInvite(hash)","summary": "Joins the group or channel of a t.me/+ invite hash in the calling screen's analytics context and resolves to {status, peer, webView}: status is joined (peer is the packed id of the joined chat, or nil), webView (webView is {bot, url, queryId, peer} for a bot that has to confirm the join), requestSent, tooMuchJoined, tooMuchUsers, flood, generic or empty. Fails with invalid for an empty hash.","appData": "joinInvite","rules": {"hash": "text:256:nonEmpty"}},
+       {"name": "permissions","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","returnType": "record","example": "state chat = nil from peers.permissions(peerId)","summary": "Live member permissions of a group or channel: {defaults (the banned rights flags every member gets, nil when unknown or for other peers), isForum, isGroup (basic group or supergroup), isChannel (supergroup or channel rather than a basic group), canBan (the account may remove members)}. nil while the peer is unknown. TDLib getChat (chat.permissions).","appData": "permissions","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
+-      {"name": "moderation","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","summary": "Live group permissions, limits, slow mode, paid message settings, booster exemption and removed member count.","returnType": "record","appData": "moderation","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
++      {"name": "moderation","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","summary": "Live group permissions, limits, slow mode, paid message settings, booster exemption and removed member count.","returnType": "record","appData": "moderation","route": "native","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
+       {"name": "restricted","parameters": ["id","limit"],"parameterTypes": ["string","int"],"kind": "source","access": "app","summary": "Live restricted members up to limit with peer and ban (flags, until, by, at), loading and more.","returnType": "record","appData": "restricted","coercions": {"id": "decimalID"},"rules": {"id": "peerId","limit": "clamp:1:5000"}},
+       {"name": "setDefaultRights","parameters": ["id","flags"],"parameterTypes": ["string","int"],"kind": "action","access": "app","summary": "Set the default banned rights mask.","appData": "setDefaultRights","coercions": {"id": "decimalID"},"rules": {"id": "peerId","flags": "int:0:i32"}},
+       {"name": "setBoostsToUnrestrict","parameters": ["id","boosts"],"parameterTypes": ["string","int?"],"kind": "action","access": "app","summary": "Set the boost threshold or nil to disable it.","appData": "setBoostsToUnrestrict","coercions": {"id": "decimalID"},"rules": {"id": "peerId","boosts": "nullable:int:0:i32"}},
 --- a/packages/PeerModerationUI/Package.swift
 +++ b/packages/PeerModerationUI/Package.swift
 @@ -49,6 +49,7 @@
@@ -54,6 +115,110 @@
                  .product(name: "TelegramScreenBackend", package: "TelegramCoreBackend"),
                  "ModerationRules",
                  .product(name: "LoomCore", package: "Loom"),
+--- a/packages/PeerModerationUI/Sources/ModerationRules/ModerationRules.swift
++++ b/packages/PeerModerationUI/Sources/ModerationRules/ModerationRules.swift
+@@ -2,6 +2,14 @@
+     case creator
+     case member
+     case administrator(canEdit: Bool, promotedByAccount: Bool)
++
++    package func allowsModeration(accountIsCreator: Bool) -> Bool {
++        switch self {
++        case .creator: false
++        case .member: true
++        case let .administrator(canEdit, promotedByAccount): accountIsCreator || canEdit || promotedByAccount
++        }
++    }
+ }
+ 
+ public struct ModerationEligibility {
+@@ -22,15 +30,7 @@
+     }
+ 
+     public func mayModerate(_ role: ModerationParticipantRole, accountIsCreator: Bool) -> Bool {
+-        guard mayOffer else { return false }
+-        switch role {
+-        case .creator:
+-            return false
+-        case .member:
+-            return true
+-        case let .administrator(canEdit, promotedByAccount):
+-            return accountIsCreator || canEdit || promotedByAccount
+-        }
++        mayOffer && role.allowsModeration(accountIsCreator: accountIsCreator)
+     }
+ }
+ 
+--- a/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantModerationMenu.swift
++++ b/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantModerationMenu.swift
+@@ -10,43 +10,30 @@
+ import InputDataUI
+ import ModerationRules
+ 
+-private func moderationEligibility(channel: TelegramChannel, accountPeerId: PeerId, member: Peer) -> ModerationEligibility {
+-    ModerationEligibility(isChannel: channel.isChannel, canBanMembers: channel.hasPermission(.banMembers), isSelf: member.id == accountPeerId, isUserOrBot: member.isUser || member.isBot)
+-}
+-
+-private func canModerateChannelParticipant(channel: TelegramChannel, accountPeerId: PeerId, member: Peer, participant: ChannelParticipant?) -> Bool {
+-    let eligibility = moderationEligibility(channel: channel, accountPeerId: accountPeerId, member: member)
+-    guard eligibility.mayOffer, let participant, participant.peerId == member.id else { return false }
+-    let role: ModerationParticipantRole
++func moderationRole(_ participant: ChannelParticipant, accountPeerId: PeerId) -> ModerationParticipantRole {
+     switch participant {
+-    case .creator:
+-        role = .creator
+-    case let .member(_, _, adminInfo, _, _, _):
+-        if let adminInfo {
+-            role = .administrator(canEdit: adminInfo.canBeEditedByAccountPeer, promotedByAccount: adminInfo.promotedBy == accountPeerId)
+-        } else {
+-            role = .member
+-        }
++    case .creator: .creator
++    case let .member(_, _, admin?, _, _, _): .administrator(canEdit: admin.canBeEditedByAccountPeer, promotedByAccount: admin.promotedBy == accountPeerId)
++    case .member: .member
+     }
+-    return eligibility.mayModerate(role, accountIsCreator: channel.flags.contains(.isCreator))
+ }
+ 
+ final class ChannelParticipantModerationMenu {
+     let authorizedParticipant: Signal<ChannelParticipant?, NoError>
+-    private let accountPeerId: PeerId
+-    private let member: Peer
++    private let mayOffer: (TelegramChannel, ChannelParticipant?) -> Bool
+     private let disposable = MetaDisposable()
+     private(set) var isAuthorized = false
+ 
+     init(accountPeerId: PeerId, member: Peer, participant: Signal<(TelegramChannel?, ChannelParticipant?), NoError>) {
+-        self.accountPeerId = accountPeerId
+-        self.member = member
++        let mayOffer = { (channel: TelegramChannel, participant: ChannelParticipant?) -> Bool in
++            let eligibility = ModerationEligibility(isChannel: channel.isChannel, canBanMembers: channel.hasPermission(.banMembers), isSelf: member.id == accountPeerId, isUserOrBot: member.isUser || member.isBot)
++            guard let participant else { return eligibility.mayOffer }
++            return participant.peerId == member.id && eligibility.mayModerate(moderationRole(participant, accountPeerId: accountPeerId), accountIsCreator: channel.flags.contains(.isCreator))
++        }
++        self.mayOffer = mayOffer
+         self.authorizedParticipant = participant
+         |> map { channel, participant -> ChannelParticipant? in
+-            guard let channel, canModerateChannelParticipant(channel: channel, accountPeerId: accountPeerId, member: member, participant: participant) else {
+-                return nil
+-            }
+-            return participant
++            channel.flatMap { mayOffer($0, participant) ? participant : nil }
+         }
+         |> then(.single(nil))
+         |> take(1)
+@@ -55,10 +42,7 @@
+     }
+ 
+     func items(channel: TelegramChannel, participant: ChannelParticipant?, restrict: @escaping () -> Void, ban: @escaping () -> Void) -> [ContextMenuItem] {
+-        guard moderationEligibility(channel: channel, accountPeerId: accountPeerId, member: member).mayOffer else {
+-            return []
+-        }
+-        if let participant, !canModerateChannelParticipant(channel: channel, accountPeerId: accountPeerId, member: member, participant: participant) {
++        guard mayOffer(channel, participant) else {
+             return []
+         }
+         let restrict = ChannelParticipantModerationMenuItem(L.chat.contextRestrict, authorization: self, handler: restrict, itemImage: "menu_restrict")
 --- a/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantTagPreview.swift
 +++ b/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantTagPreview.swift
 @@ -5,33 +5,21 @@
@@ -112,15 +277,13 @@
          screen.state.merge([
              "memberId": peer.id.loomValue, "initialTag": .string(participant.participant.rank ?? ""),
              "memberName": .string(peer.compactDisplayTitle), "isSelf": .bool(peer.id == context?.peerId),
-@@ -73,7 +62,26 @@
+@@ -73,7 +62,24 @@
  
      func attach(_ screen: LoomScreenController) {
          screen.analyticsContext = origin
 -        _ = screen.hostObject("peers.memberRankParticipant") { [participant] in Atomic(value: participant) }
 +    }
 +
-+    func observe(_ read: LoomReadRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> (() -> Void)? { nil }
-+    func perform(_ action: LoomActionRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool { false }
 +    func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
 +        guard context?.account === backend.engine.account, case let .setMemberRank(key, user, tag) = write.fields else { return false }
 +        guard let id = backend.peerId(key), id == group else { call.fail("invalid"); return true }
@@ -140,7 +303,7 @@
      }
  
      private func message(source: String, width: CGFloat) -> TagPreviewMessage? {
-@@ -87,11 +95,10 @@
+@@ -87,11 +93,10 @@
          if let cachedMessage, cachedMessage.tag == tag, cachedMessage.width == width, cachedMessage.presentation === presentation {
              return cachedMessage
          }
@@ -167,7 +330,7 @@
  meta measureOutsideScrollState = "deferChanges"
 --- a/packages/PeerModerationUI/Sources/PeerModerationUI/PeerModerationLoomScreens.swift
 +++ b/packages/PeerModerationUI/Sources/PeerModerationUI/PeerModerationLoomScreens.swift
-@@ -6,46 +6,136 @@
+@@ -6,53 +6,149 @@
  import LoomCore
  import LoomTelegram
  import LoomTelegramAPI
@@ -215,6 +378,7 @@
 +    private weak var context: (any AccountContextProtocol)?
 +    private let peerId: PeerId
 +    private let subscriptions = DisposableSet()
++    private var upgradedPeerId: PeerId?
 +
 +    init?(_ arguments: LoomScreenArguments) {
 +        guard let context = arguments.context, let id = arguments.peer() else { return nil }
@@ -266,17 +430,14 @@
 +        guard context?.account === backend.engine.account else { return false }
 +        let peers = backend.engine.peers
 +        func update(_ key: String, _ run: @escaping (PeerId) -> Void) {
-+            if let id = backend.peerId(key) { backend.whenVisible(id) { run(id) } }
++            guard let id = backend.peerId(key), id == peerId || id == upgradedPeerId else { return }
++            backend.whenVisible(id) { run(id) }
 +        }
 +        switch action.fields {
 +        case let .setDefaultRights(key, mask):
-+            if let flags = Int32(exactly: mask) {
-+                let rights = TelegramChatBannedRights(flags: .init(rawValue: flags), untilDate: .max)
-+                update(key) { _ = peers.updateDefaultChannelMemberBannedRights(peerId: $0, rights: rights).startStandalone() }
-             }
--            if !canDemote {
--                LoomAppUI.info(L.channel.blacklistDemoteAdminError, for: context.hostWindow)
--                return .single(false)
++            guard let flags = Int32(exactly: mask) else { return true }
++            let rights = TelegramChatBannedRights(flags: .init(rawValue: flags), untilDate: .max)
++            update(key) { _ = peers.updateDefaultChannelMemberBannedRights(peerId: $0, rights: rights).startStandalone() }
 +        case let .setBoostsToUnrestrict(key, boosts):
 +            update(key) { _ = peers.updateChannelBoostsToUnlockRestrictions(peerId: $0, boosts: Int32(boosts ?? 0)).startStandalone() }
 +        case let .setPaidMessagePrice(key, price):
@@ -301,6 +462,10 @@
 +                let signal = context?.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(peerId: target, memberId: member, bannedRights: rights)
 +                return (signal ?? .complete()) |> castError(ConvertGroupToSupergroupError.self)
              }
+-            if !canDemote {
+-                LoomAppUI.info(L.channel.blacklistDemoteAdminError, for: context.hostWindow)
+-                return .single(false)
+-            }
 -        }
 -        return .single(true)
 -    }
@@ -315,8 +480,11 @@
 +            : operation(peerId) |> map { _ in nil }
 +        let signal = write.operation == .setMemberRights ? pendingToast(upgrade, for: context.hostWindow) : upgrade
 +        call.waiveTimeout()
-+        backend.whenVisible(peerId, otherwise: { call.fail("failed") }) { [weak backend] in
-+            backend?.complete(call, signal, value: { $0.map { .peerKey($0) } ?? .null }, error: { $0 == .tooManyChannels ? "tooManyChannels" : "failed" })
++        backend.whenVisible(peerId, otherwise: { call.fail("failed") }) { [weak self, weak backend] in
++            backend?.complete(call, signal, value: { [weak self] id in
++                self?.upgradedPeerId = id
++                return id.map { .peerKey($0) } ?? .null
++            }, error: { $0 == .tooManyChannels ? "tooManyChannels" : "failed" })
 +        }
 +        return true
 +    }
@@ -324,17 +492,23 @@
 +
 +final class PeerMembersSession: LoomBoundLibrary, LoomAppDataHost, LoomPageBackend {
      private let peerId: PeerId
++    private weak var account: Account?
      private var participants: [PeerId: RenderedChannelParticipant] = [:]
      private var control: PeerChannelMemberCategoryControl?
-@@ -107,6 +197,17 @@
+ 
+     init?(_ arguments: LoomScreenArguments) {
+         guard let peerId = arguments.peer() else { return nil }
+         self.peerId = peerId
++        account = arguments.context?.account
+     }
+ 
+     func bind(_ screen: inout LoomScreenConfiguration) {
+@@ -107,6 +203,14 @@
          }
      }
  
-+    func observe(_ read: LoomReadRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> (() -> Void)? { nil }
-+    func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool { false }
 +    func perform(_ action: LoomActionRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
-+        guard case let .setMembersHidden(key, hidden) = action.fields, backend.peerId(key) == peerId,
-+              (call.ownerScreen?.account as? any AccountContextProtocol)?.account === backend.engine.account else { return false }
++        guard case let .setMembersHidden(key, hidden) = action.fields, backend.peerId(key) == peerId, account === backend.engine.account else { return false }
 +        backend.whenVisible(peerId) { [engine = backend.engine, peerId] in
 +            _ = engine.peers.updateChannelMembersHidden(peerId: peerId, value: hidden).startStandalone()
 +        }
@@ -344,158 +518,6 @@
      func perform(_ request: LoomActionRequest, call: LoomCall) {
          guard case let .moreChannelMembers(peer) = request.fields, let raw = Int64(peer), let control,
                let context = call.ownerScreen?.account as? any AccountContextProtocol else { return }
---- a/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
-+++ b/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
-@@ -30,7 +30,6 @@
-     func transferOwnership(peerId: PeerId, memberId: PeerId, password: String) -> Signal<Void, ChatOwnershipTransferError>
-     func updateMemberBannedRights(peerId: PeerId, memberId: PeerId, bannedRights: TelegramChatBannedRights?) -> Signal<Void, NoError>
-     func updateMemberAdminRights(peerId: PeerId, memberId: PeerId, adminRights: TelegramChatAdminRights?, rank: String?, guardBotId: PeerId?) -> Signal<PeerId, UpdateChannelAdminRightsError>
--    func updateChatRank(peerId: PeerId, memberId: PeerId, rank: String?, participant: RenderedChannelParticipant) -> Signal<Void, UpdateChatRankError>
-     func recentOnline(peerId: PeerId) -> Signal<Int32, NoError>
-     func recentOnlineSmallCounts(peerId: PeerId) -> Signal<(total: Int32, recent: Int32), NoError>
- }
-@@ -192,7 +191,6 @@
-     package var forumTopics: (Account, PeerId) -> Signal<EngineChatList, NoError> = { _, _ in .never() }
-     package var hostObject: (String, LoomCall) -> AnyObject? = { _, _ in nil }
-     package var secretText: (String, LoomCall) -> String = { _, _ in "" }
--    package var pendingUpgrade: (Signal<PeerId?, ConvertGroupToSupergroupError>) -> Signal<PeerId?, ConvertGroupToSupergroupError> = { $0 }
-     public var pending: (Signal<Value?, NoError>, LoomCall) -> Signal<Value?, NoError> = { signal, _ in signal }
-     package var openPrivacyLimited: (PeerId, [PeerId], [TelegramForbiddenInvitePeer]) -> Void = { _, _, _ in Self.unset("openPrivacyLimited", nil) }
-     public var requestPassword: (String, String, LoomCall, @escaping (String) -> Signal<Never, LoomPasswordCheckError>) -> Void = { _, _, call, _ in Self.unset("requestPassword", call) }
-@@ -886,14 +884,6 @@
-             return visible(id, combineLatest(members(id, read == .restricted ? .restricted : .banned(query), limit), hooks.visibility)
-             |> map { page, visibility in LoomAppDataUpdate(records.banned(page, limit: limit, visible: visibility.isVisible)) }
-             |> distinctUntilChanged(isEqual: { $0.value == $1.value }))
--        case .moderation(let inputId): return visiblePeer(inputId) { id in
--            engine.data.subscribe(EngineItem.Peer.Peer(id: id), EngineItem.Peer.CachedData(id: id),
--                EngineItem.Configuration.Limits(), EngineItem.Configuration.App()) |> map { peer, cached, limits, config in
--                let paid = { (key: String, fallback: Int) in (config.data?[key] as? Double).flatMap(Int.init(exactly:)) ?? fallback }
--                return LoomAppDataUpdate(LoomAppDataRecords.moderation(peer?._asPeer(), cachedData: cached, maxMembers: Int(limits.maxSupergroupMemberCount),
--                    maxStars: paid("stars_paid_message_amount_max", 10000), commissionPermille: paid("stars_paid_message_commission_permille", 850)))
--            } |> distinctUntilChanged(isEqual: { $0.value == $1.value })
--        }
-         case .forum(let inputId), .permissions(let inputId): return visiblePeer(inputId) { id in
-             let record = read == .forum ? LoomAppDataRecords.forum : LoomAppDataRecords.permissions
-             return engine.data.subscribe(EngineItem.Peer.Peer(id: id)) |> map { LoomAppDataUpdate(record($0)) } |> distinctUntilChanged(isEqual: { $0.value == $1.value })
-@@ -1803,10 +1793,6 @@
-         case .loadCommonGroups(let inputPeerId): if let id = peerId(inputPeerId) { commonGroups[id]?.loadMore() }
-         case .createDiscussionGroup(let event, let inputTitle):
-             hooks.createSupergroup(inputTitle, call) { call.send(event, [.peerKey($0)]) }
--        case .setMembersHidden(let inputId, let inputHidden):
--            if let id = peerId(inputId) {
--                whenVisible(id) { [engine] in _ = engine.peers.updateChannelMembersHidden(peerId: id, value: inputHidden).startStandalone() }
--            }
-         case .loadPollTimeline(let inputPeerId, let id): if let peerId = peerId(inputPeerId) { pollStats[cloudMessage(peerId, id)]?.loadVotesGraph() }
-         case .newConference: newConference()
-         case .deleteRecentCalls(let inputMessageIds, let inputForEveryone):
-@@ -1946,7 +1932,7 @@
-         case .setNewsTranslation(let inputLanguage, let inputExceptions):
-             _ = engine.feed.setForYouTranslation(toLanguage: inputLanguage, doNotTranslateLanguages: inputExceptions.compactMap(\.asString)).startStandalone()
-         case .setNewsInterests(let inputIds): _ = engine.feed.setInterestCategories(ids: inputIds.map(Int32.init(clamping:))).startStandalone()
--        case .toggleManagingBot(let inputId), .removeManagingBot(let inputId), .setDefaultRights(let inputId, _), .setBoostsToUnrestrict(let inputId, _), .setPaidMessagePrice(let inputId, _), .moreCommunityRequests(let inputId), .reviewCommunityRequest(let inputId, _, _), .reviewAllCommunityRequests(let inputId, _), .moreAffiliatePrograms(let inputId, _), .leaveAffiliateProgram(let inputId, _), .setStarRefProgram(let inputId, _, _), .openPeer(let inputId), .openBotApp(let inputId), .openMessage(let inputId, _), .mute(let inputId, _), .archive(let inputId, _), .pin(let inputId, _), .markRead(let inputId), .block(let inputId, _):
-+        case .toggleManagingBot(let inputId), .removeManagingBot(let inputId), .moreCommunityRequests(let inputId), .reviewCommunityRequest(let inputId, _, _), .reviewAllCommunityRequests(let inputId, _), .moreAffiliatePrograms(let inputId, _), .leaveAffiliateProgram(let inputId, _), .setStarRefProgram(let inputId, _, _), .openPeer(let inputId), .openBotApp(let inputId), .openMessage(let inputId, _), .mute(let inputId, _), .archive(let inputId, _), .pin(let inputId, _), .markRead(let inputId), .block(let inputId, _):
-             if let id = peerId(inputId) { whenVisible(id) { [weak self] in self?.perform(on: id, requestAction, call) } }
-         default: break
-         }
-@@ -2154,28 +2140,6 @@
-             let signal = write == .addMember ? manager?.addMember(peerId: id, memberId: member) : manager?.updateMemberBannedRights(peerId: id, memberId: member, bannedRights: rights)
-             call.waiveTimeout()
-             whenVisible(id, otherwise: { call.fail("failed") }) { [weak self] in self?.complete(call, signal ?? .complete()) }
--        case .setSlowMode(let key, _), .setMemberRights(let key, _, _, _):
--            guard let id = peerId(.string(key)) else { return call.fail("failed") }
--            let operation: (PeerId) -> Signal<Void, ConvertGroupToSupergroupError>
--            if case .setSlowMode(_, let timeout) = requestWrite.fields {
--                let seconds = Int32(clamping: timeout)
--                operation = { [engine] target in engine.peers.updateChannelSlowModeInteractively(peerId: target, timeout: seconds) |> mapError { _ in .generic } }
--            } else {
--                guard case let .setMemberRights(_, user, flags, until) = requestWrite.fields, let member = peerId(.string(user)) else { return call.fail("failed") }
--                let rights = TelegramChatBannedRights(flags: TelegramChatBannedRightsFlags(rawValue: Int32(clamping: flags)), untilDate: Int32(clamping: until))
--                operation = { [weak context = hooks.context] target in
--                    let signal = context?.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(peerId: target, memberId: member, bannedRights: rights)
--                    return (signal ?? .complete()) |> castError(ConvertGroupToSupergroupError.self)
--                }
--            }
--            let upgrade: Signal<PeerId?, ConvertGroupToSupergroupError> = id.namespace == Namespaces.Peer.CloudGroup
--                ? engine.peers.convertGroupToSupergroup(peerId: id) |> mapToSignal { upgraded in operation(upgraded) |> mapToSignal { _ in .complete() } |> then(.single(Optional(upgraded))) }
--                : operation(id) |> map { _ in nil }
--            let signal = write == .setMemberRights ? hooks.pendingUpgrade(upgrade) : upgrade
--            call.waiveTimeout()
--            whenVisible(id, otherwise: { call.fail("failed") }) { [weak self] in
--                self?.complete(call, signal, value: { $0.map { .peerKey($0) } ?? .null }, error: { $0 == .tooManyChannels ? "tooManyChannels" : "failed" })
--            }
-         case .applyTimer(let inputSeconds):
-             guard let seconds = Int32(Value.int(inputSeconds).text) else { return call.reply(false) }
-             call.waiveTimeout()
-@@ -2321,7 +2285,7 @@
-             guard let id = peerId(inputAdminId) else { return call.fail("invalid") }
-             complete(call, engine.peers.checkOwnershipTranfserAvailability(memberId: id), error: Self.ownershipTransferErrorCode)
-         case .aiAcceptPairing, .aiProfileAddAgent, .aiProfileRemoveAgent: call.fail("unsupported")
--        case .toggleAntispam(let inputPeerId, _), .unblock(let inputPeerId), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .linkCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setDiscussionLink(let inputPeerId, _, _), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .createForumTopic(let inputPeerId, _, _, _), .editForumTopic(let inputPeerId, _, _, _, _), .setVisibility(let inputPeerId, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .setMemberRank(let inputPeerId, _, _), .addMembers(let inputPeerId, _), .setReactions(let inputPeerId, _):
-+        case .toggleAntispam(let inputPeerId, _), .unblock(let inputPeerId), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .linkCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setDiscussionLink(let inputPeerId, _, _), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .createForumTopic(let inputPeerId, _, _, _), .editForumTopic(let inputPeerId, _, _, _, _), .setVisibility(let inputPeerId, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .addMembers(let inputPeerId, _), .setReactions(let inputPeerId, _):
-             guard let id = peerId(inputPeerId) else { return call.fail("invalid") }
-             call.waiveTimeout()
-             whenVisible(id, otherwise: { call.fail("hidden") }) { [weak self] in self?.write(on: id, requestWrite, call) }
-@@ -2469,15 +2433,6 @@
-             complete(call, edit |> then(visibility), error: { "\($0)" })
-         case .setVisibility(_, let inputSettings):
-             setPeerVisibility(id, inputSettings, call)
--        case .setMemberRank(_, let inputMember, let inputRank):
--            guard let member = peerId(inputMember) else { return call.fail("invalid") }
--            let rank = inputRank.isEmpty ? nil : inputRank
--            whenVisible(member, otherwise: { call.fail("hidden") }) { [weak self] in
--                guard let self else { return }
--                let participant = (self.hooks.hostObject("peers.memberRankParticipant", call) as? Atomic<RenderedChannelParticipant>)?.with { $0 }
--                let request = participant.flatMap { self.hooks.context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: $0) } ?? (self.engine.peers.updateChatRank(peerId: id, userId: member, rank: rank) |> map { _ in () })
--                self.complete(call, request)
--            }
-         case .setReactions(_, let fields):
-             let allowed: PeerAllowedReactions
-             switch fields["allowed"] {
-@@ -2593,13 +2548,6 @@
-         switch requestAction.fields {
-         case .toggleManagingBot: engine.peers.toggleChatManagingBotIsPaused(chatId: id)
-         case .removeManagingBot: engine.peers.removeChatManagingBot(chatId: id)
--        case .setDefaultRights(_, let inputFlags):
--            guard let flags = Int32(exactly: inputFlags) else { return }
--            _ = engine.peers.updateDefaultChannelMemberBannedRights(peerId: id, rights: TelegramChatBannedRights(flags: .init(rawValue: flags), untilDate: .max)).startStandalone()
--        case .setBoostsToUnrestrict(_, let inputBoosts): _ = engine.peers.updateChannelBoostsToUnlockRestrictions(peerId: id, boosts: Int32(inputBoosts ?? 0)).startStandalone()
--        case .setPaidMessagePrice(_, let inputStars):
--            let stars = inputStars.map { StarsAmount(value: Int64($0), nanos: 0) }
--            _ = engine.peers.updateChannelPaidMessagesStars(peerId: id, stars: stars, broadcastMessagesAllowed: false).startStandalone()
-         case .moreAffiliatePrograms(_, let inputSort): moreAffiliatePrograms(id, sort: inputSort)
-         case .leaveAffiliateProgram(_, let inputUrl): leaveAffiliateProgram(id, url: inputUrl)
-         case .setStarRefProgram: setStarRefProgram(id, requestAction)
---- a/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataRecords.swift
-+++ b/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataRecords.swift
-@@ -164,28 +164,6 @@
-         }
-         return [ "defaults": defaults.map { .integer($0.flags.rawValue) } ?? .null,
-             "isForum": .bool(isForum), "isGroup": .bool(isGroup), "isChannel": .bool(isChannel), "canBan": .bool(canBan)]
--    }
--    static func moderation(_ peer: Peer?, cachedData: CachedPeerData?, maxMembers: Int, maxStars: Int, commissionPermille: Int) -> Value {
--        let channel = peer as? TelegramChannel, defaults: TelegramChatBannedRights?
--        if let channel, cachedData is CachedChannelData { defaults = channel.defaultBannedRights } else if let group = peer as? TelegramGroup, cachedData is CachedGroupData {
--            defaults = group.defaultBannedRights
--        } else { defaults = nil }
--        guard let peer, let defaults else { return .null }
--        var fields: [String: Value] = ["kind": .string(channel != nil ? "channel" : "group"), "isForum": .bool(channel?.flags.contains(.isForum) == true),
--            "isPublic": .bool(peer.addressName != nil), "defaultFlags": .integer(defaults.flags.rawValue),
--            "maxStars": .int(maxStars), "commissionPermille": .int(commissionPermille)]
--        if let channel, let cached = cachedData as? CachedChannelData {
--            fields["gigagroup"] = .bool(channel.flags.contains(.isGigagroup))
--            fields["isCreator"] = .bool(channel.flags.contains(.isCreator))
--            fields["memberCount"] = .optionalInt(cached.participantsSummary.memberCount)
--            fields["maxSupergroupMembers"] = .int(maxMembers)
--            fields["paidMessagesAvailable"] = .bool(cached.flags.contains(.paidMessagesAvailable))
--            fields["price"] = channel.sendPaidMessageStars.map { .integer($0.value) } ?? .null
--            fields["slowMode"] = .int(Int(cached.slowModeTimeout ?? 0))
--            fields["boosters"] = .optionalInt(cached.boostsToUnrestrict)
--            fields["kickedCount"] = .optionalInt(cached.participantsSummary.kickedCount)
--        }
--        return .record(fields)
-     }
-     static func usernameItems(_ names: [TelegramPeerUsername]) -> Value {
-         .list(names.map { item in
 --- a/packages/PeerModerationUI/Tests/ModerationRulesTests/ModerationRulesTests.swift
 +++ b/packages/PeerModerationUI/Tests/ModerationRulesTests/ModerationRulesTests.swift
 @@ -2,20 +2,6 @@
@@ -597,6 +619,158 @@
              }
          }
          XCTAssertEqual(comparisons, 25760)
+--- a/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
++++ b/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataAccountBackend.swift
+@@ -30,7 +30,6 @@
+     func transferOwnership(peerId: PeerId, memberId: PeerId, password: String) -> Signal<Void, ChatOwnershipTransferError>
+     func updateMemberBannedRights(peerId: PeerId, memberId: PeerId, bannedRights: TelegramChatBannedRights?) -> Signal<Void, NoError>
+     func updateMemberAdminRights(peerId: PeerId, memberId: PeerId, adminRights: TelegramChatAdminRights?, rank: String?, guardBotId: PeerId?) -> Signal<PeerId, UpdateChannelAdminRightsError>
+-    func updateChatRank(peerId: PeerId, memberId: PeerId, rank: String?, participant: RenderedChannelParticipant) -> Signal<Void, UpdateChatRankError>
+     func recentOnline(peerId: PeerId) -> Signal<Int32, NoError>
+     func recentOnlineSmallCounts(peerId: PeerId) -> Signal<(total: Int32, recent: Int32), NoError>
+ }
+@@ -190,7 +189,6 @@
+     package var forumTopics: (Account, PeerId) -> Signal<EngineChatList, NoError> = { _, _ in .never() }
+     package var hostObject: (String, LoomCall) -> AnyObject? = { _, _ in nil }
+     package var secretText: (String, LoomCall) -> String = { _, _ in "" }
+-    package var pendingUpgrade: (Signal<PeerId?, ConvertGroupToSupergroupError>) -> Signal<PeerId?, ConvertGroupToSupergroupError> = { $0 }
+     public var pending: (Signal<Value?, NoError>, LoomCall) -> Signal<Value?, NoError> = { signal, _ in signal }
+     package var openPrivacyLimited: (PeerId, [PeerId], [TelegramForbiddenInvitePeer]) -> Void = { _, _, _ in Self.unset("openPrivacyLimited", nil) }
+     public var requestPassword: (String, String, LoomCall, @escaping (String) -> Signal<Never, LoomPasswordCheckError>) -> Void = { _, _, call, _ in Self.unset("requestPassword", call) }
+@@ -881,14 +879,6 @@
+             return visible(id, combineLatest(members(id, read == .restricted ? .restricted : .banned(query), limit), hooks.visibility)
+             |> map { page, visibility in LoomAppDataUpdate(records.banned(page, limit: limit, visible: visibility.isVisible)) }
+             |> distinctUntilChanged(isEqual: { $0.value == $1.value }))
+-        case .moderation(let inputId): return visiblePeer(inputId) { id in
+-            engine.data.subscribe(EngineItem.Peer.Peer(id: id), EngineItem.Peer.CachedData(id: id),
+-                EngineItem.Configuration.Limits(), EngineItem.Configuration.App()) |> map { peer, cached, limits, config in
+-                let paid = { (key: String, fallback: Int) in (config.data?[key] as? Double).flatMap(Int.init(exactly:)) ?? fallback }
+-                return LoomAppDataUpdate(LoomAppDataRecords.moderation(peer?._asPeer(), cachedData: cached, maxMembers: Int(limits.maxSupergroupMemberCount),
+-                    maxStars: paid("stars_paid_message_amount_max", 10000), commissionPermille: paid("stars_paid_message_commission_permille", 850)))
+-            } |> distinctUntilChanged(isEqual: { $0.value == $1.value })
+-        }
+         case .forum(let inputId), .permissions(let inputId): return visiblePeer(inputId) { id in
+             let record = read == .forum ? LoomAppDataRecords.forum : LoomAppDataRecords.permissions
+             return engine.data.subscribe(EngineItem.Peer.Peer(id: id)) |> map { LoomAppDataUpdate(record($0)) } |> distinctUntilChanged(isEqual: { $0.value == $1.value })
+@@ -1741,10 +1731,6 @@
+         case .loadCommonGroups(let inputPeerId): if let id = peerId(inputPeerId) { commonGroups[id]?.loadMore() }
+         case .createDiscussionGroup(let event, let inputTitle):
+             hooks.createSupergroup(inputTitle, call) { call.send(event, [.peerKey($0)]) }
+-        case .setMembersHidden(let inputId, let inputHidden):
+-            if let id = peerId(inputId) {
+-                whenVisible(id) { [engine] in _ = engine.peers.updateChannelMembersHidden(peerId: id, value: inputHidden).startStandalone() }
+-            }
+         case .loadPollTimeline(let inputPeerId, let id): if let peerId = peerId(inputPeerId) { pollStats[cloudMessage(peerId, id)]?.loadVotesGraph() }
+         case .authorizeLink(let inputSource, let inputRequest): linkAuthorizations[inputSource]?.start(inputRequest)
+         case .shareGameScore(let inputSource): gameSources[inputSource]?.shareScore()
+@@ -1854,7 +1840,7 @@
+         case .setNewsTranslation(let inputLanguage, let inputExceptions):
+             _ = engine.feed.setForYouTranslation(toLanguage: inputLanguage, doNotTranslateLanguages: inputExceptions.compactMap(\.asString)).startStandalone()
+         case .setNewsInterests(let inputIds): _ = engine.feed.setInterestCategories(ids: inputIds.map(Int32.init(clamping:))).startStandalone()
+-        case .toggleManagingBot(let inputId), .removeManagingBot(let inputId), .setDefaultRights(let inputId, _), .setBoostsToUnrestrict(let inputId, _), .setPaidMessagePrice(let inputId, _), .moreCommunityRequests(let inputId), .reviewCommunityRequest(let inputId, _, _), .reviewAllCommunityRequests(let inputId, _), .moreAffiliatePrograms(let inputId, _), .leaveAffiliateProgram(let inputId, _), .setStarRefProgram(let inputId, _, _), .openPeer(let inputId), .openBotApp(let inputId), .openMessage(let inputId, _), .mute(let inputId, _), .archive(let inputId, _), .pin(let inputId, _), .markRead(let inputId), .block(let inputId, _):
++        case .toggleManagingBot(let inputId), .removeManagingBot(let inputId), .moreCommunityRequests(let inputId), .reviewCommunityRequest(let inputId, _, _), .reviewAllCommunityRequests(let inputId, _), .moreAffiliatePrograms(let inputId, _), .leaveAffiliateProgram(let inputId, _), .setStarRefProgram(let inputId, _, _), .openPeer(let inputId), .openBotApp(let inputId), .openMessage(let inputId, _), .mute(let inputId, _), .archive(let inputId, _), .pin(let inputId, _), .markRead(let inputId), .block(let inputId, _):
+             if let id = peerId(inputId) { whenVisible(id) { [weak self] in self?.perform(on: id, requestAction, call) } }
+         default: break
+         }
+@@ -2055,28 +2041,6 @@
+             let signal = write == .addMember ? manager?.addMember(peerId: id, memberId: member) : manager?.updateMemberBannedRights(peerId: id, memberId: member, bannedRights: rights)
+             call.waiveTimeout()
+             whenVisible(id, otherwise: { call.fail("failed") }) { [weak self] in self?.complete(call, signal ?? .complete()) }
+-        case .setSlowMode(let key, _), .setMemberRights(let key, _, _, _):
+-            guard let id = peerId(.string(key)) else { return call.fail("failed") }
+-            let operation: (PeerId) -> Signal<Void, ConvertGroupToSupergroupError>
+-            if case .setSlowMode(_, let timeout) = requestWrite.fields {
+-                let seconds = Int32(clamping: timeout)
+-                operation = { [engine] target in engine.peers.updateChannelSlowModeInteractively(peerId: target, timeout: seconds) |> mapError { _ in .generic } }
+-            } else {
+-                guard case let .setMemberRights(_, user, flags, until) = requestWrite.fields, let member = peerId(.string(user)) else { return call.fail("failed") }
+-                let rights = TelegramChatBannedRights(flags: TelegramChatBannedRightsFlags(rawValue: Int32(clamping: flags)), untilDate: Int32(clamping: until))
+-                operation = { [weak context = hooks.context] target in
+-                    let signal = context?.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(peerId: target, memberId: member, bannedRights: rights)
+-                    return (signal ?? .complete()) |> castError(ConvertGroupToSupergroupError.self)
+-                }
+-            }
+-            let upgrade: Signal<PeerId?, ConvertGroupToSupergroupError> = id.namespace == Namespaces.Peer.CloudGroup
+-                ? engine.peers.convertGroupToSupergroup(peerId: id) |> mapToSignal { upgraded in operation(upgraded) |> mapToSignal { _ in .complete() } |> then(.single(Optional(upgraded))) }
+-                : operation(id) |> map { _ in nil }
+-            let signal = write == .setMemberRights ? hooks.pendingUpgrade(upgrade) : upgrade
+-            call.waiveTimeout()
+-            whenVisible(id, otherwise: { call.fail("failed") }) { [weak self] in
+-                self?.complete(call, signal, value: { $0.map { .peerKey($0) } ?? .null }, error: { $0 == .tooManyChannels ? "tooManyChannels" : "failed" })
+-            }
+         case .applyTimer(let inputSeconds):
+             guard let seconds = Int32(Value.int(inputSeconds).text) else { return call.reply(false) }
+             call.waiveTimeout()
+@@ -2209,7 +2173,7 @@
+             guard let id = peerId(inputAdminId) else { return call.fail("invalid") }
+             complete(call, engine.peers.checkOwnershipTranfserAvailability(memberId: id), error: Self.ownershipTransferErrorCode)
+         case .aiAcceptPairing, .aiProfileAddAgent, .aiProfileRemoveAgent: call.fail("unsupported")
+-        case .toggleAntispam(let inputPeerId, _), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .setMemberRank(let inputPeerId, _, _), .addMembers(let inputPeerId, _):
++        case .toggleAntispam(let inputPeerId, _), .addContact(let inputPeerId, _, _, _, _, _, _), .convertToBroadcastGroup(let inputPeerId), .setFactCheck(let inputPeerId, _, _, _), .removeFactCheck(let inputPeerId, _), .setAutoremove(let inputPeerId, _), .setPinnedTopics(let inputPeerId, _), .setDirectMessages(let inputPeerId, _, _), .clearHistory(let inputPeerId, _), .createCommunity(let inputPeerId, _, _), .setCommunityAdmin(let inputPeerId, _, _), .upgradeGroup(let inputPeerId), .unlinkDiscussion(let inputPeerId), .setHistoryVisible(let inputPeerId, _), .setForum(let inputPeerId, _, _, _), .setUsernameActive(let inputPeerId, _, _), .reorderUsernames(let inputPeerId, _), .connectAffiliate(let inputPeerId, _), .addMembers(let inputPeerId, _):
+             guard let id = peerId(inputPeerId) else { return call.fail("invalid") }
+             call.waiveTimeout()
+             whenVisible(id, otherwise: { call.fail("hidden") }) { [weak self] in self?.write(on: id, requestWrite, call) }
+@@ -2293,15 +2257,6 @@
+             })
+         case .setForum(_, let inputEnabled, let inputTabs, let inputSidebar):
+             complete(call, engine.peers.setChannelForumMode(id: id, isForum: inputEnabled, displayForumAsTabs: inputTabs, displayForumAsSidebar: inputSidebar))
+-        case .setMemberRank(_, let inputMember, let inputRank):
+-            guard let member = peerId(inputMember) else { return call.fail("invalid") }
+-            let rank = inputRank.isEmpty ? nil : inputRank
+-            whenVisible(member, otherwise: { call.fail("hidden") }) { [weak self] in
+-                guard let self else { return }
+-                let participant = (self.hooks.hostObject("peers.memberRankParticipant", call) as? Atomic<RenderedChannelParticipant>)?.with { $0 }
+-                let request = participant.flatMap { self.hooks.context?.peerChannelMemberCategoriesContextsManager.updateChatRank(peerId: id, memberId: member, rank: rank, participant: $0) } ?? (self.engine.peers.updateChatRank(peerId: id, userId: member, rank: rank) |> map { _ in () })
+-                self.complete(call, request)
+-            }
+         case .addMembers(_, let inputIds):
+             let memberIds = (inputIds).compactMap(peerId)
+             guard !memberIds.isEmpty else { return call.fail("invalid") }
+@@ -2405,13 +2360,6 @@
+         switch requestAction.fields {
+         case .toggleManagingBot: engine.peers.toggleChatManagingBotIsPaused(chatId: id)
+         case .removeManagingBot: engine.peers.removeChatManagingBot(chatId: id)
+-        case .setDefaultRights(_, let inputFlags):
+-            guard let flags = Int32(exactly: inputFlags) else { return }
+-            _ = engine.peers.updateDefaultChannelMemberBannedRights(peerId: id, rights: TelegramChatBannedRights(flags: .init(rawValue: flags), untilDate: .max)).startStandalone()
+-        case .setBoostsToUnrestrict(_, let inputBoosts): _ = engine.peers.updateChannelBoostsToUnlockRestrictions(peerId: id, boosts: Int32(inputBoosts ?? 0)).startStandalone()
+-        case .setPaidMessagePrice(_, let inputStars):
+-            let stars = inputStars.map { StarsAmount(value: Int64($0), nanos: 0) }
+-            _ = engine.peers.updateChannelPaidMessagesStars(peerId: id, stars: stars, broadcastMessagesAllowed: false).startStandalone()
+         case .moreAffiliatePrograms(_, let inputSort): moreAffiliatePrograms(id, sort: inputSort)
+         case .leaveAffiliateProgram(_, let inputUrl): leaveAffiliateProgram(id, url: inputUrl)
+         case .setStarRefProgram: setStarRefProgram(id, requestAction)
+--- a/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataRecords.swift
++++ b/packages/TelegramCoreBackend/Sources/TelegramEngineBackend/LoomAppDataRecords.swift
+@@ -167,28 +167,6 @@
+         }
+         return [ "defaults": defaults.map { .integer($0.flags.rawValue) } ?? .null,
+             "isForum": .bool(isForum), "isGroup": .bool(isGroup), "isChannel": .bool(isChannel), "canBan": .bool(canBan)]
+-    }
+-    static func moderation(_ peer: Peer?, cachedData: CachedPeerData?, maxMembers: Int, maxStars: Int, commissionPermille: Int) -> Value {
+-        let channel = peer as? TelegramChannel, defaults: TelegramChatBannedRights?
+-        if let channel, cachedData is CachedChannelData { defaults = channel.defaultBannedRights } else if let group = peer as? TelegramGroup, cachedData is CachedGroupData {
+-            defaults = group.defaultBannedRights
+-        } else { defaults = nil }
+-        guard let peer, let defaults else { return .null }
+-        var fields: [String: Value] = ["kind": .string(channel != nil ? "channel" : "group"), "isForum": .bool(channel?.flags.contains(.isForum) == true),
+-            "isPublic": .bool(peer.addressName != nil), "defaultFlags": .integer(defaults.flags.rawValue),
+-            "maxStars": .int(maxStars), "commissionPermille": .int(commissionPermille)]
+-        if let channel, let cached = cachedData as? CachedChannelData {
+-            fields["gigagroup"] = .bool(channel.flags.contains(.isGigagroup))
+-            fields["isCreator"] = .bool(channel.flags.contains(.isCreator))
+-            fields["memberCount"] = .optionalInt(cached.participantsSummary.memberCount)
+-            fields["maxSupergroupMembers"] = .int(maxMembers)
+-            fields["paidMessagesAvailable"] = .bool(cached.flags.contains(.paidMessagesAvailable))
+-            fields["price"] = channel.sendPaidMessageStars.map { .integer($0.value) } ?? .null
+-            fields["slowMode"] = .int(Int(cached.slowModeTimeout ?? 0))
+-            fields["boosters"] = .optionalInt(cached.boostsToUnrestrict)
+-            fields["kickedCount"] = .optionalInt(cached.participantsSummary.kickedCount)
+-        }
+-        return .record(fields)
+     }
+     static func usernameItems(_ names: [TelegramPeerUsername]) -> Value {
+         .list(names.map { item in
 --- a/packages/TelegramCoreBackend/Sources/TelegramScreenBackend/LoomAccountScreens.swift
 +++ b/packages/TelegramCoreBackend/Sources/TelegramScreenBackend/LoomAccountScreens.swift
 @@ -47,7 +47,6 @@
@@ -619,116 +793,3 @@
      }
  
      func testNamesComeFromTheHostOnceItIsThere() {
---- a/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantModerationMenu.swift
-+++ b/packages/PeerModerationUI/Sources/PeerModerationUI/ChannelParticipantModerationMenu.swift
-@@ -10,40 +10,30 @@
- import InputDataUI
- import ModerationRules
- 
--private func moderationEligibility(channel: TelegramChannel, accountPeerId: PeerId, member: Peer) -> ModerationEligibility {
--    ModerationEligibility(isChannel: channel.isChannel, canBanMembers: channel.hasPermission(.banMembers), isSelf: member.id == accountPeerId, isUserOrBot: member.isUser || member.isBot)
--}
--
--private func canModerateChannelParticipant(channel: TelegramChannel, accountPeerId: PeerId, member: Peer, participant: ChannelParticipant?) -> Bool {
--    let eligibility = moderationEligibility(channel: channel, accountPeerId: accountPeerId, member: member)
--    guard eligibility.mayOffer, let participant, participant.peerId == member.id else { return false }
--    let role: ModerationParticipantRole
-+func moderationRole(_ participant: ChannelParticipant, accountPeerId: PeerId) -> ModerationParticipantRole {
-     switch participant {
--    case .creator:
--        role = .creator
--    case let .member(_, _, adminInfo, _, _, _):
--        if let adminInfo {
--            role = .administrator(canEdit: adminInfo.canBeEditedByAccountPeer, promotedByAccount: adminInfo.promotedBy == accountPeerId)
--        } else {
--            role = .member
--        }
--    }
--    return eligibility.mayModerate(role, accountIsCreator: channel.flags.contains(.isCreator))
-+    case .creator: .creator
-+    case let .member(_, _, admin?, _, _, _): .administrator(canEdit: admin.canBeEditedByAccountPeer, promotedByAccount: admin.promotedBy == accountPeerId)
-+    case .member: .member
-+    }
- }
- 
- final class ChannelParticipantModerationMenu {
-     let authorizedParticipant: Signal<ChannelParticipant?, NoError>
--    private let accountPeerId: PeerId
--    private let member: Peer
-+    private let mayOffer: (TelegramChannel, ChannelParticipant?) -> Bool
-     private let disposable = MetaDisposable()
-     private(set) var isAuthorized = false
- 
-     init(accountPeerId: PeerId, member: Peer, participant: Signal<(TelegramChannel?, ChannelParticipant?), NoError>) {
--        self.accountPeerId = accountPeerId
--        self.member = member
-+        let mayOffer = { (channel: TelegramChannel, participant: ChannelParticipant?) -> Bool in
-+            let eligibility = ModerationEligibility(isChannel: channel.isChannel, canBanMembers: channel.hasPermission(.banMembers), isSelf: member.id == accountPeerId, isUserOrBot: member.isUser || member.isBot)
-+            guard let participant else { return eligibility.mayOffer }
-+            return participant.peerId == member.id && eligibility.mayModerate(moderationRole(participant, accountPeerId: accountPeerId), accountIsCreator: channel.flags.contains(.isCreator))
-+        }
-+        self.mayOffer = mayOffer
-         self.authorizedParticipant = participant
-         |> map { channel, participant -> ChannelParticipant? in
--            guard let channel, canModerateChannelParticipant(channel: channel, accountPeerId: accountPeerId, member: member, participant: participant) else {
-+            guard let channel, let participant, mayOffer(channel, participant) else {
-                 return nil
-             }
-             return participant
-@@ -55,10 +45,7 @@
-     }
- 
-     func items(channel: TelegramChannel, participant: ChannelParticipant?, restrict: @escaping () -> Void, ban: @escaping () -> Void) -> [ContextMenuItem] {
--        guard moderationEligibility(channel: channel, accountPeerId: accountPeerId, member: member).mayOffer else {
--            return []
--        }
--        if let participant, !canModerateChannelParticipant(channel: channel, accountPeerId: accountPeerId, member: member, participant: participant) {
-+        guard mayOffer(channel, participant) else {
-             return []
-         }
-         let restrict = ChannelParticipantModerationMenuItem(L.chat.contextRestrict, authorization: self, handler: restrict, itemImage: "menu_restrict")
---- a/packages/PeerModerationUI/Sources/ModerationRules/ModerationRules.swift
-+++ b/packages/PeerModerationUI/Sources/ModerationRules/ModerationRules.swift
-@@ -2,6 +2,14 @@
-     case creator
-     case member
-     case administrator(canEdit: Bool, promotedByAccount: Bool)
-+
-+    package func allowsModeration(accountIsCreator: Bool) -> Bool {
-+        switch self {
-+        case .creator: false
-+        case .member: true
-+        case let .administrator(canEdit, promotedByAccount): accountIsCreator || canEdit || promotedByAccount
-+        }
-+    }
- }
- 
- public struct ModerationEligibility {
-@@ -22,15 +30,7 @@
-     }
- 
-     public func mayModerate(_ role: ModerationParticipantRole, accountIsCreator: Bool) -> Bool {
--        guard mayOffer else { return false }
--        switch role {
--        case .creator:
--            return false
--        case .member:
--            return true
--        case let .administrator(canEdit, promotedByAccount):
--            return accountIsCreator || canEdit || promotedByAccount
--        }
-+        mayOffer && role.allowsModeration(accountIsCreator: accountIsCreator)
-     }
- }
- 
---- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json
-+++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json
-@@ -751,7 +751,7 @@
-       {"name": "leaveChannels","parameters": ["ids"],"parameterTypes": ["list"],"kind": "async","access": "app","example": "await peers.leaveChannels(ids)","summary": "Leaves the channels and groups with these ids from the last peers.inactiveChannels list (other ids are ignored), in the calling screen's analytics context; fails with failed when none of them was listed. Ask first with ui.confirmDestructive.","appData": "leaveChannels","rules": {"ids": "peerIds:1000:nonEmpty:keepDupes"}},
-       {"name": "joinInvite","parameters": ["hash"],"parameterTypes": ["string"],"kind": "async","access": "app","returnType": "record","example": "let result = await peers.joinInvite(hash)","summary": "Joins the group or channel of a t.me/+ invite hash in the calling screen's analytics context and resolves to {status, peer, webView}: status is joined (peer is the packed id of the joined chat, or nil), webView (webView is {bot, url, queryId, peer} for a bot that has to confirm the join), requestSent, tooMuchJoined, tooMuchUsers, flood, generic or empty. Fails with invalid for an empty hash.","appData": "joinInvite","rules": {"hash": "text:256:nonEmpty"}},
-       {"name": "permissions","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","returnType": "record","example": "state chat = nil from peers.permissions(peerId)","summary": "Live member permissions of a group or channel: {defaults (the banned rights flags every member gets, nil when unknown or for other peers), isForum, isGroup (basic group or supergroup), isChannel (supergroup or channel rather than a basic group), canBan (the account may remove members)}. nil while the peer is unknown. TDLib getChat (chat.permissions).","appData": "permissions","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
--      {"name": "moderation","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","summary": "Live group permissions, limits, slow mode, paid message settings, booster exemption and removed member count.","returnType": "record","appData": "moderation","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
-+      {"name": "moderation","parameters": ["id"],"parameterTypes": ["string"],"kind": "source","access": "app","summary": "Live group permissions, limits, slow mode, paid message settings, booster exemption and removed member count.","returnType": "record","appData": "moderation","route": "native","coercions": {"id": "decimalID"},"rules": {"id": "peerId"}},
-       {"name": "restricted","parameters": ["id","limit"],"parameterTypes": ["string","int"],"kind": "source","access": "app","summary": "Live restricted members up to limit with peer and ban (flags, until, by, at), loading and more.","returnType": "record","appData": "restricted","coercions": {"id": "decimalID"},"rules": {"id": "peerId","limit": "clamp:1:5000"}},
-       {"name": "setDefaultRights","parameters": ["id","flags"],"parameterTypes": ["string","int"],"kind": "action","access": "app","summary": "Set the default banned rights mask.","appData": "setDefaultRights","coercions": {"id": "decimalID"},"rules": {"id": "peerId","flags": "int:0:i32"}},
-       {"name": "setBoostsToUnrestrict","parameters": ["id","boosts"],"parameterTypes": ["string","int?"],"kind": "action","access": "app","summary": "Set the boost threshold or nil to disable it.","appData": "setBoostsToUnrestrict","coercions": {"id": "decimalID"},"rules": {"id": "peerId","boosts": "nullable:int:0:i32"}},
