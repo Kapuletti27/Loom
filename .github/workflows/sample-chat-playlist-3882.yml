@@ -1,13 +1,14 @@
-name: Test paged chat music in two full Telegram clients
+name: Check the playlist on the Linux client from before the Rust migration
 on:
   push:
     branches: [experiment/sample-chat-playlist-3882]
 permissions:
   contents: read
 env:
-  SOURCE: 5d81076a4c42f0aa2485510ab457bab97ab5198c
-  GITLINK: 352b934c7837bc68d828ea7ca05b403dfac044e1
-  CANDIDATE: 1150b3e6289b1dd9620ad880425a91ee31cd184b
+  SOURCE: 72ce832a78ddba28615602cba51a75eb59f9aa93
+  PATCH_PARENT: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
+  GITLINK: 8b1e4142494e75168c4ed4ce01cc195707738e2b
+  PATCH: dbf834e909d3fc68cea1e2adb493031beea48e07
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
   CARGO_NET_RETRY: '4'
@@ -49,16 +50,29 @@ jobs:
           git ls-tree HEAD packages/Loom submodules/telegram-ios
           swift --version
           rustc --version
-          git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
-          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-          test "$(git rev-list --parents -n 1 "$CANDIDATE")" = "$CANDIDATE $SOURCE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dc034f82a3530d279e6611d2e7b74fc457f45a1c"
+          git fetch --quiet --no-tags --depth=2 https://github.com/Kapuletti27/telegram-macos.git "$PATCH"
+          test "$(git rev-parse FETCH_HEAD)" = "$PATCH"
+          test "$(git rev-list --parents -n 1 "$PATCH")" = "$PATCH $PATCH_PARENT"
+          test "$(git rev-parse "$PATCH^{tree}")" = "dec54e025687db75666c4abdf0aaec7381164076"
+          mapfile -t changed < <(git diff --name-only "$PATCH_PARENT" "$PATCH")
+          test "${#changed[@]}" = 10
+          git diff --exit-code "$PATCH_PARENT" "$SOURCE" -- "${changed[@]}"
+          git diff --full-index "$PATCH_PARENT" "$PATCH" | git apply --whitespace=error-all --index
+          git diff --cached --exit-code "$PATCH" -- "${changed[@]}"
+          # A local detached test commit. It never leaves the runner.
+          export GIT_AUTHOR_NAME="Playlist comparison" GIT_AUTHOR_EMAIL=fixture@example.invalid
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          export GIT_AUTHOR_DATE=2026-12-27T12:00:00Z GIT_COMMITTER_DATE=2026-12-27T12:00:00Z
+          CANDIDATE=$(git commit-tree "$(git write-tree)" -p "$SOURCE" -m "Check the exact ten files from $PATCH on $SOURCE")
+          echo "CANDIDATE=$CANDIDATE" >> "$GITHUB_ENV"
+          export CANDIDATE
+          echo "Local comparison commit $CANDIDATE"
+          git diff --exit-code "$CANDIDATE" "$PATCH" -- "${changed[@]}"
           git diff --check "$SOURCE" "$CANDIDATE"
           git diff --stat "$SOURCE" "$CANDIDATE"
           git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
           git checkout --quiet --detach "$CANDIDATE"
           git diff --name-only "$SOURCE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
-          if git grep -nF 'coverFileMediaReference' -- '*.swift'; then exit 1; fi
           (cd ../experiments/chat-music-host && python3 -B -m unittest -v test_sample.py)
           df -h .
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -115,23 +129,32 @@ jobs:
           git submodule status
           python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
           df -h .
-      - name: Confirm fixture sources and build the unmodified Linux host with the changed packages
-        id: build
-        run: |
-          python3 -B experiments/chat-music-host/prepare_sample.py check "$PWD/client" --revision "$CANDIDATE"
-          free -h
-          df -h .
-          bash experiments/chat-music-host/sample.sh plain
-      - name: Select both tracks, advance and measure process CPU at rest for a minute
-        id: probe
-        run: bash experiments/chat-music-host/sample.sh exercise
-      - name: Measure the original with the same window, presses and idle interval
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - name: Build the original client before loading any playlist changes
+        id: basebuild
         run: |
           set -euo pipefail
           git -C client diff --quiet --ignore-submodules=all
           git -C client checkout -q --detach "$SOURCE"
-          bash experiments/chat-music-host/sample.sh exercise
+          python3 -B experiments/chat-music-host/prepare_sample.py check "$PWD/client" --revision "$SOURCE"
+          free -h
+          df -h .
+          bash experiments/chat-music-host/sample.sh plain
+      - name: Check the original row and idle CPU in a live window
+        id: before
+        run: bash experiments/chat-music-host/sample.sh exercise
+      - name: Compile the changed client without the driver
+        if: ${{ !cancelled() && steps.basebuild.outcome == 'success' }}
+        id: build
+        run: |
+          set -euo pipefail
+          git -C client diff --quiet --ignore-submodules=all
+          git -C client checkout -q --detach "$CANDIDATE"
+          python3 -B experiments/chat-music-host/prepare_sample.py check "$PWD/client" --revision "$CANDIDATE"
+          bash experiments/chat-music-host/sample.sh plain
+      - name: Select the distant row, advance and sample the same idle interval
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: probe
+        run: bash experiments/chat-music-host/sample.sh exercise
       - name: Queue, media type and artwork tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

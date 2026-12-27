@@ -16,10 +16,12 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-BASE = "5d81076a4c42f0aa2485510ab457bab97ab5198c"
-LOOM = "352b934c7837bc68d828ea7ca05b403dfac044e1"
+BASE = "72ce832a78ddba28615602cba51a75eb59f9aa93"
+LOOM = "8b1e4142494e75168c4ed4ce01cc195707738e2b"
 HOST = "packages/TelegramHost/"
-CANDIDATE = "1150b3e6289b1dd9620ad880425a91ee31cd184b"
+CANDIDATE = os.environ["CANDIDATE"]
+if not re.fullmatch(r"[0-9a-f]{40}", CANDIDATE) or BASE == CANDIDATE:
+    raise ValueError("expected a separate local test commit")
 INPUTS = {
     "packages/TelegramHost/Package.swift": "4286359ecc877d0554193b845b84f1af81afa683",
     "packages/TelegramHost/Sources/TelegramStart/StartAccounts.swift": "031dcc226661b220eaa3bf7592acbf9415b37b28",
