@@ -3768,6 +3768,53 @@ VStack(spacing: 0) {
 }
 
 #[test]
+fn a_color_picker_reports_changes_and_repeats_the_last_color_on_release() {
+    use loom_runtime::{controls::batch::Input, host::Effect, page::Surface};
+
+    let bytes = compiled(r##"
+state color = "#ff0000"
+ColorPicker(color: color).id("picker").frame(width: 350, height: 122)
+    .onTap { emit("tap") }.onChange { color = newValue; emit("color", newValue) }
+"##);
+    let surface = Surface {
+        viewport: Size { width: 350., height: 122. },
+        grid: Grid { factor: 1., backing: 2. },
+        ..Default::default()
+    };
+    let start = Point { x: 175., y: 41. };
+    let end = Point { x: 70., y: 0. };
+    let outside = Point { x: 420., y: 150. };
+    for release in [end, outside] {
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let hit = page.control_hit(start).unwrap().unwrap();
+        assert_eq!(hit.instance, page.named_instance("picker").unwrap());
+        assert_eq!(hit.point, start);
+        assert!(page.control_hit(outside).unwrap().is_none());
+
+        for (event, color, emits) in [
+            (Input::ClickPress { point: start, clicks: 1 }, "#80ffff", true),
+            (Input::MovePress { point: start, threshold: 3. }, "#80ffff", false),
+            (Input::MovePress { point: end, threshold: 3. }, "#ccff00", true),
+            (Input::Release { point: release, window_local: None, cancelled: false }, "#ccff00", true),
+        ] {
+            let inputs = [TimedInput { time: 0., event }];
+            let (frame, _) = page.step_inputs(&[], &inputs, surface, &mut Room, |_, _, _| Tap::default()).unwrap();
+            let values = frame.session.values();
+            assert_eq!(values.text(frame.session.state()[0]).unwrap(), color);
+            let effects = frame.session.effects();
+            if emits {
+                let [Effect::Emit { name, args }] = effects else { panic!("expected one color change") };
+                assert_eq!(values.string(*name).unwrap(), "color");
+                assert_eq!(args.len(), 1);
+                assert_eq!(values.text(args[0]).unwrap(), color);
+            } else {
+                assert!(effects.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn a_held_step_slider_draws_its_thumb_under_the_finger() {
     use loom_render::step_fills::{Label, StepFills};
     use loom_runtime::{
