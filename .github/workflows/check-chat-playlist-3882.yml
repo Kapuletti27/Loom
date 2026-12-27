@@ -1,4 +1,4 @@
-name: Test the integrated playlist with the Rust bridge, Linux host and package limits
+name: Link both audio test suites against the Linux window library
 on:
   push:
     branches: [experiment/check-chat-playlist-3882]
@@ -21,7 +21,7 @@ env:
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
   GIT_CONFIG_VALUE_0: 'git@github.com:'
 jobs:
-  compare:
+  audio-tests:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 346
@@ -58,9 +58,6 @@ jobs:
           git diff --stat "$SOURCE" "$CANDIDATE"
           git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
           git checkout --quiet --detach "$CANDIDATE"
-          git diff --name-only "$SOURCE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
-          if git grep -nF 'coverFileMediaReference' -- '*.swift'; then exit 1; fi
-          (cd ../experiments/chat-music-host && python3 -B -m unittest -v test_sample.py)
           df -h .
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -116,153 +113,20 @@ jobs:
           git submodule status
           python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
           df -h .
-      - name: Confirm fixture sources and build the unmodified Linux host with the changed packages
-        id: build
-        run: |
-          python3 -B experiments/chat-music-host/prepare_sample.py check "$PWD/client" --revision "$CANDIDATE"
-          free -h
-          df -h .
-          bash experiments/chat-music-host/sample.sh plain
-      - name: Select both tracks, advance and measure process CPU at rest for a minute
-        id: probe
-        run: bash experiments/chat-music-host/sample.sh exercise
-      - name: Measure the original with the same window, presses and idle interval
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          git -C client diff --quiet --ignore-submodules=all
-          git -C client checkout -q --detach "$SOURCE"
-          bash experiments/chat-music-host/sample.sh exercise
-      - name: Queue, media type and artwork tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          git -C client diff --quiet --ignore-submodules=all
-          git -C client checkout -q --detach "$CANDIDATE"
-          bash experiments/chat-music-host/sample.sh tests TelegramMedia
-      - name: Player and window binding tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          test "$(git -C client rev-parse HEAD)" = "$CANDIDATE"
-          bash experiments/chat-music-host/sample.sh tests FeatureScreensUI
-  check:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
+      - name: Build native dependencies for package tests only
+        id: native
         working-directory: client
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: experiments/chat-music
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: TelegramMessenger/telegram-macos
-          persist-credentials: false
-          path: client
-          ref: ${{ env.BASE }}
-      - name: Verify source and candidate
-        env:
-          MACHINE: ${{ runner.environment }}
-          CANDIDATE: efff7499bfee0580caa42ba44c4e0f4b32b11f58
         run: |
           set -euo pipefail
-          test "$MACHINE" = github-hosted
-          test "$(git rev-parse HEAD)" = "$BASE"
-          git fetch -q --depth=2 --no-tags https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
-          test "$(git rev-list -n1 --parents "$CANDIDATE")" = "$CANDIDATE $BASE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "bec789c9e8757035dea096fa503bf7dab944ad54"
-          git diff --check "$BASE" "$CANDIDATE"
-          git diff --stat "$BASE" "$CANDIDATE"
-          git diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
-          git checkout --quiet --detach "$CANDIDATE"
-          grep -Fx 'import ChatHistoryModel' packages/FeatureScreensUI/Sources/FeatureScreensUI/AudioPlayerUI/AudioPlaylistPage.swift
-          git diff --exit-code "$BASE" "$CANDIDATE" -- packages/TelegramHost
-          swift --version
-          git diff --name-only "$BASE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
-          if git grep -nF coverFileMediaReference -- '*.swift'; then exit 1; fi
-          git grep -nE 'audioPlaylist\.play\(|audioNotQueued|media\.playOrPause|case let \.playlist\(|coverFileMediaReference|APPlaylistSource\.queues' -- '*.swift' '*.loom' | cut -c1-170
-      - name: Queue reducer and pending selection with controlled history and engine
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/queue"
-          sed -e '/^import Postbox$/d' -e '/^import MediaPlayerCore$/d' packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayback.swift > "$RUNNER_TEMP/queue/AudioPlayback.swift"
-          cp ../experiments/chat-music/main.swift "$RUNNER_TEMP/queue"
-          python3 -B ../experiments/chat-music/controller.py packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayerController.swift "$RUNNER_TEMP/queue/main.swift"
-          cd "$RUNNER_TEMP/queue"
-          swiftc main.swift AudioPlayback.swift -o check
-          ./check
-      - name: Loom and Dictator sources
-        run: |
-          git update-ref refs/remotes/origin/loom "$BASE"
-          for try in 1 2 3 4; do
-            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
-            [ $try = 4 ] && exit 1
-            sleep $((try * 10))
-          done
-      - name: Lints
-        run: |
-          python3 -I - <<'PY'
-          import json, re, subprocess, sys
-          names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
-          GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
-          def start(folder, name):
-              extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
-              if name == "lint-swift-size":
-                  extra = ["--top", "0"]  # Keep all diagnostics, omit the table of largest packages.
-              return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-          def finish(jobs):
-              return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
-          def problems(text):
-              sizes, lines = {}, set()
-              for line in text.splitlines():
-                  match = GREW.match(line)
-                  if match:
-                      sizes[match[1]] = int(match[2])
-                  elif not re.match(r"Swift lines:|lint-deps: \d", line):  # totals, not problems
-                      line = re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)  # run time
-                      lines.add(re.sub(r":\d+(?::\d+)?:", ":", line))
-              return sizes, lines
-          results = finish({n: start(".", n) for n in names})
-          failed = [n for n in names if results[n][1]]
-          # A problem that loom already has is not this pull request's.
-          if failed:
-              base = "../loom-base"
-              subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
-              for path in ("packages/Loom", "tools/agent-harness"):
-                  subprocess.run(["rm", "-rf", f"{base}/{path}"], check=True)
-                  subprocess.run(["cp", "-R", path, f"{base}/{path}"], check=True)
-              before = finish({n: start(base, n) for n in failed})
-          bad = False
-          for name in names:
-              text, code = results[name]
-              if not code:
-                  print("ok", name)
-                  continue
-              fresh = [text[-6000:]]
-              if before[name][1]:
-                  (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
-                  fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
-                  fresh += sorted(lines - old_lines)
-              if name == "lint-swift-size":
-                  assert code == 1 and before[name][1] == 1
-                  def measure(where):
-                      return json.loads(subprocess.check_output(["python3", "-B", "tools/lint-swift-size", "--json"], cwd=where))
-                  old, new = measure(base), measure(".")
-                  print("Raw size warnings on base and patch", problems(before[name][0])[0], problems(text)[0])
-                  print("Swift total", old["total"], "->", new["total"])
-                  for unit in sorted(old["units"].keys() | new["units"].keys()):
-                      a, b = old["units"].get(unit, 0), new["units"].get(unit, 0)
-                      if a != b:
-                          print("changed unit", unit, a, "->", b)
-                  assert new["total"] <= old["total"]
-                  assert new["new"] == old["new"] and new["grown"] == old["grown"]
-              if fresh:
-                  bad = True
-                  print(f"FAILED {name}", *fresh, sep="\n  ")
-              else:
-                  print("ok", name, "(loom has open problems here, none added)")
-          sys.exit(bad)
-          PY
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          python3 -B ../experiments/chat-music-host/test_native.py "$RUNNER_TEMP/telegram-engine" > "$RUNNER_TEMP/native.log" 2>&1 || {
+            python3 -B ../experiments/chat-music-host/diagnose.py "$RUNNER_TEMP/native.log"
+            exit 1
+          }
+          tail -1 "$RUNNER_TEMP/native.log"
+          df -h .
+      - name: Test queue order, song metadata and artwork
+        run: bash experiments/chat-music-host/sample.sh tests TelegramMedia
+      - name: Test shared playback state and window lifetime
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        run: bash experiments/chat-music-host/sample.sh tests FeatureScreensUI

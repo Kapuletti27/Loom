@@ -17,6 +17,11 @@ args = ["swift", "test", "--package-path", "packages/" + name, "--scratch-path",
         "--jobs", "4", "--configuration", "debug", "--manifest-cache", "none",
         "-Xswiftc", "-D" + mode, "-Xswiftc", "-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc",
         "-Xlinker", "-lfreetype", "-Xlinker", "-lfontconfig"]
+# TelegramRust omits its standalone link when TELEGRAM_ENGINE is set.
+# Point test executables at the same combined window library as the app.
+window = Path(env["LOOM_HOST_LIBRARY"]) / "libloom_gpui.so"
+assert window.is_file()
+args.extend(["-Xlinker", str(window)])
 base = target / "debug"
 env["LD_LIBRARY_PATH"] = ":".join([str(base.resolve()), env["LOOM_HOST_LIBRARY"], env["CLIENT_CALLS_LIBRARY"], str(Path(engine)/"native/target/release")])
 selected = {"TelegramMedia": {"AudioQueueTests", "AudioMetadataAndArtworkTests"},
