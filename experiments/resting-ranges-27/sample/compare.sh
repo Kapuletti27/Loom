@@ -6,10 +6,15 @@ engine="$RUNNER_TEMP/telegram-engine"
 window="$PWD/packages/Loom/Devkit/gpui"
 manifest="$PWD/rust/window/Cargo.toml"
 built="$window/target/release/libloom_gpui.so"
-mapfile -t paths < "$RUNNER_TEMP/patch-paths"
+paths=(Devkit/gpui/src/desktop/stage/{cycle,damage}.rs)
 select_sources() {
-  git -C packages/Loom restore --source="$1" --worktree -- "${paths[@]}"
-  git -C packages/Loom diff --exit-code "$1" -- Devkit/gpui/src
+  for path in "${paths[@]}"; do
+    git -C ../host show "$1:$path" > "$RUNNER_TEMP/next.rs"
+    cp "$RUNNER_TEMP/next.rs" "packages/Loom/$path"
+    git -C ../host show "$1:$path" | cmp - "packages/Loom/$path"
+  done
+  git -C packages/Loom diff --check
+  git -C packages/Loom diff --stat -- Devkit/gpui/src
 }
 select_sources "$BASE"
 log="$RUNNER_TEMP/build-before.log"

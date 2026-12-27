@@ -7,6 +7,7 @@ permissions:
 env:
   SOURCE: 43ca5b4d74b51da087d0fa206750a5ed690ad648
   BASE: c885b06461eef21b9d6356a2a7a3f568ce6c2ebf
+  PIN: 352b934c7837bc68d828ea7ca05b403dfac044e1
   CLIENT: 65579c160a06a7b708d0dcfacac083868db4d178
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
@@ -35,11 +36,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          path: client/packages/Loom
+          path: host
           ref: ${{ env.SOURCE }}
           fetch-depth: 3
           persist-credentials: false
-      - name: Pin both sides, with no changes to the Telegram client
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/Loom
+          path: client/packages/Loom
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+      - name: Use the client pin plus upstream 4206 for both libraries
         working-directory: client
         env:
           MACHINE: ${{ runner.environment }}
@@ -47,12 +54,22 @@ jobs:
           set -euo pipefail
           test "$MACHINE" = github-hosted
           test "$(git rev-parse HEAD)" = "$CLIENT"
-          test "$(git -C packages/Loom rev-parse HEAD)" = "$SOURCE"
-          test "$(git -C packages/Loom rev-parse HEAD~2)" = "$BASE"
-          git -C packages/Loom diff --check "$BASE" HEAD
-          git -C packages/Loom diff --stat "$BASE" HEAD
-          git -C packages/Loom diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/patch-paths"
+          test "$(git -C ../host rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C ../host rev-parse HEAD~2)" = "$BASE"
+          git -C ../host diff --check "$BASE" HEAD
+          git -C ../host diff --stat "$BASE" HEAD
+          git -C ../host diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/patch-paths"
           printf '%s\n' Devkit/gpui/src/desktop/{stage/cycle,stage/damage,window/step_tests}.rs | diff - "$RUNNER_TEMP/patch-paths"
+          test "$(git rev-parse HEAD:packages/Loom)" = "$PIN"
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$PIN"
+          test -f packages/Loom/rust/bridge/Cargo.toml
+          git -C packages/Loom apply --check "$GITHUB_WORKSPACE/experiments/resting-ranges-27/sample/upstream-4206.patch"
+          git -C packages/Loom apply "$GITHUB_WORKSPACE/experiments/resting-ranges-27/sample/upstream-4206.patch"
+          git -C packages/Loom diff --check
+          for path in Devkit/gpui/src/desktop/stage/{cycle,damage,part}.rs; do
+            git -C ../host show "$BASE:$path" | cmp - "packages/Loom/$path"
+          done
+          cargo metadata --format-version 1 --no-deps --manifest-path rust/window/Cargo.toml >/dev/null
           mkdir -p ../evidence
           swift --version
           cargo --version
@@ -126,46 +143,5 @@ jobs:
         with:
           name: offline-redraws
           path: evidence/
-          if-no-files-found: warn
-          retention-days: 7
-  perf:
-    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      CARGO_BUILD_JOBS: '3'
-      CARGO_PROFILE_RELEASE_LTO: 'false'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: experiments/resting-ranges-27/sample
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: Kapuletti27/Loom
-          path: engine
-          ref: ${{ env.SOURCE }}
-          fetch-depth: 3
-          persist-credentials: false
-      - name: Check both sources
-        env:
-          MACHINE: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          test "$MACHINE" = github-hosted
-          test "$(git -C engine rev-parse HEAD)" = "$SOURCE"
-          test "$(git -C engine rev-parse HEAD~2)" = "$BASE"
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -qq update
-          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
-      - name: Compare 300 steps with static loads, cursor blinks and edits
-        working-directory: engine/Devkit/gpui
-        run: python3 -u -B "$GITHUB_WORKSPACE/experiments/resting-ranges-27/sample/bench.py"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: success() || failure()
-        with:
-          name: desktop-range-timing
-          path: bench-results.json
           if-no-files-found: warn
           retention-days: 7
