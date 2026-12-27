@@ -179,15 +179,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
     var segmentParts: [Access.SegmentKey: UInt32] = [:]
-    private var segmentSerial: UInt64 = 0
-    func nextSegmentPart() -> UInt32 {
-        let limit = UInt64(Access.actionPart - 1)
-        var part: UInt32
-        repeat {
-            part = UInt32(segmentSerial % limit) + 1
-            segmentSerial += 1
-        } while segmentSerial > limit && segmentParts.values.contains(part)
-        return part
+    private var segmentSerial: UInt32 = 0
+    func nextSegmentPart() -> UInt32? {
+        guard segmentSerial < Access.segmentGroupPart - 1 else { return nil }
+        segmentSerial += 1
+        return segmentSerial
     }
     var hostedOwners = HostedOwners()
     var busySpeech = BusySpeech()

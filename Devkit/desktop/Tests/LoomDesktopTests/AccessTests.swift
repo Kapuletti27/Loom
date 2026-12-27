@@ -454,7 +454,8 @@ final class AccessTests: ScreenTestCase {
     func testNamedSegmentsAreARadioGroupWithTheSelectedTitle() throws {
         let screen = try open("""
         state tab = 1
-        Segments(titles: ["A", "B", "C"], binding: $tab).frame(width: 300, height: 40).accessibilityLabel("Tabs")
+        state titles = ["A", "B", "C"]
+        Segments(titles: titles, binding: $tab).frame(width: 300, height: 40).accessibilityLabel("Tabs")
         """)
         let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.role), [.radioGroup, .radioButton, .radioButton, .radioButton])
@@ -466,6 +467,11 @@ final class AccessTests: ScreenTestCase {
         try perform(screen, "C", .press)
         XCTAssertEqual(screen.accessNodes().map(\.on), [nil, false, false, true])
         XCTAssertEqual(screen.accessNodes().first?.value, "C")
+        screen.change(0) { $0.set("titles", .list(["A", "B", "C", "D"].map { .string($0) })) }
+        screen.frame(size, scale: 1, time: 1)
+        let expanded = screen.accessNodes()
+        XCTAssertEqual(expanded.first?.part, nodes.first?.part)
+        XCTAssertEqual(Set(expanded.map(\.part)).count, 5)
     }
 
     func testShowMenuOnASegmentOpensTheMenuForThatSegment() throws {

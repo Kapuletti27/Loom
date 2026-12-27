@@ -109,6 +109,7 @@ public struct Access {
     }
 
     static let scrollPart = UInt32.max, actionPart: UInt32 = 1 << 31
+    static let segmentGroupPart = actionPart - 1
 
     let screen: Screen
     let type: Typesetter
@@ -298,17 +299,17 @@ public struct Access {
         let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), actions = allowed(e).intersection([.press, .menu, .reveal])
         let segment = LoomSegmentAccessibility(of: e)
         var occurrences: [String: Int] = [:]
-        let buttons = zip(segment.items, frames).enumerated().map { index, item in
+        let buttons = zip(segment.items, frames).enumerated().compactMap { index, item -> Node? in
             let id = item.0.id, occurrence = occurrences[id, default: 0]
             occurrences[id] = occurrence + 1
             let key = SegmentKey(element: ObjectIdentifier(e), id: id, occurrence: occurrence)
-            let part = screen.segmentParts[key] ?? screen.nextSegmentPart()
+            guard let part = screen.segmentParts[key] ?? screen.nextSegmentPart() else { return nil }
             parsed.segmentParts[key] = part
             return Node(element: e, screen: screen, part: part, segment: (id, occurrence, index), role: .radioButton, frame: pose.bounds(item.1),
                         label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled, on: item.0.isSelected, allowed: actions)
         }
         guard let label = segment.groupLabel else { return buttons }
-        return [Node(element: e, screen: screen, role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.layerFrame.size)), label: label,
+        return [Node(element: e, screen: screen, part: Self.segmentGroupPart, role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.layerFrame.size)), label: label,
                      value: segment.groupValue, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)] + buttons
     }
 
@@ -330,9 +331,7 @@ public struct Access {
     private func prefix(_ nodes: inout [Node]) {
         let controls = nodes.indices.filter {
             let node = nodes[$0]
-            if let segment = node.segment { return segment.index == 0 }
-            if node.role == .radioGroup && node.element.kind == .segments { return false }
-            return ![.text, .link, .group].contains(node.role) && node.part == 0
+            return ![.text, .link, .group].contains(node.role) && (node.segment?.index == 0 || node.part == 0)
         }
         let headings = LoomSpokenHeadings.find(for: controls, isText: { nodes[$0].role == .text && nodes[$0].screen === nodes[$0 + 1].screen }, label: { nodes[$0].label }, text: { nodes[$0].label })
         for (index, heading) in headings { nodes[index].label = LoomSpokenView.prefixed(nodes[index].label, with: heading) }
