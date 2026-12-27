@@ -1,0 +1,122 @@
+name: Exercise chat playlist row taps with LoomDesktop on Linux and Windows
+on:
+  push:
+    branches: [experiment/desktop-chat-playlist-3882]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
+  CANDIDATE: 49224b536ff1dde5f7c6118e6b192bbad93af822
+  LOOM: 8b1e4142494e75168c4ed4ce01cc195707738e2b
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/Loom
+          ref: ${{ env.LOOM }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+          path: music-client
+      - name: Check the engine, both documents and candidate tree
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$LOOM"
+          cd music-client
+          test "$(git rev-parse HEAD:packages/Loom)" = "$LOOM"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "e68a354c6a988626a969f547f24983389459da3e"
+          git diff --check HEAD^ HEAD
+          test -f packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
+          test -f Telegram-Mac/en.lproj/Localizable.strings
+          test -f packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/audio.profileplayer.loom
+          test -f packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/audio.profileplayer.test.loom
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        id: host
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - name: Build LoomDesktop for document tests
+        run: |
+          set -euo pipefail
+          swift build --package-path Devkit/desktop -c debug -j 3 --product LoomDesktop
+      - name: Test the chat row on both screen versions and run the player suite
+        run: |
+          set -euo pipefail
+          bin=$(swift build --package-path Devkit/desktop -c debug --show-bin-path | tr -d '\r')
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="$PWD/Devkit/gpui/target/release:$PATH"
+            run=("$(cygpath -u "$bin")/LoomDesktop.exe")
+          else
+            export LD_LIBRARY_PATH="$PWD/Devkit/gpui/target/release:${LD_LIBRARY_PATH:-}"
+            run=(xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' "$bin/LoomDesktop")
+          fi
+          cd music-client
+          doc=packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/audio.profileplayer.loom
+          tests=packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/audio.profileplayer.test.loom
+          cmd=("${run[@]}" --test "$tests" --prelude packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom --strings Telegram-Mac/en.lproj/Localizable.strings)
+          match="a distant chat row"
+          git restore --source="$BASE" --worktree -- "$doc"
+          git diff --exit-code "$BASE" -- "$doc"
+          failed=0
+          "${cmd[@]}" --filter "$match" > ../before.txt 2>&1 || failed=$?
+          cat ../before.txt
+          git restore --source="$CANDIDATE" --worktree -- "$doc"
+          git diff --exit-code "$CANDIDATE" -- "$doc" "$tests"
+          "${cmd[@]}" --filter "$match"
+          "${cmd[@]}"
+          test "$failed" -eq 1
+          grep -F 'audioPlaylist.play' ../before.txt
+          echo "The click missed the playlist action only in the original screen."
