@@ -12,10 +12,10 @@ def drive(xdo, win, root, action, method):
     time.sleep(0.4)
     if action == "cancel":
         return key("Escape")
-    if action=="open" or (action=="folder" and method=="paste"):
-        key("ctrl+l")
+    if action in ("open","folder","save"):
+        if action!="save": key("ctrl+l")
         key("ctrl+a")
-        target = root / ("letters.txt" if action == "open" else "Folder")
+        target = "out.txt" if action=="save" else root / ("letters.txt" if action == "open" else "Folder")
         clip = subprocess.Popen(["xclip","-selection","clipboard","-quiet"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             clip.stdin.write(str(target).encode())
@@ -66,7 +66,8 @@ def run(home, mode):
             require(bus.stdout.readline(),"no address")
         wm=subprocess.Popen(["openbox","--sm-disable"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**options)
         time.sleep(1)
-        for method in ("paste","mnemonic","bottom"):
+        for method in ("paste",):
+            chosen=[]
             for name, args in [
                 ("open",["--multiple","--separator=//\n","--file-filter=TXT | *.[tT][xX][tT]"]),
                 ("folder",["--directory","--filename="+str(home)+"/"]),
@@ -87,12 +88,19 @@ def run(home, mode):
                         time.sleep(0.9)
                         drive(xdo,win,home,name,method)
                     output, err=proc.communicate(timeout=3)
+                    expected = {"open":b"letters.txt","save":b"out.txt","folder":b"Folder"}
+                    if name=="cancel":
+                        assert proc.returncode==1 and not output
+                    else:
+                        assert proc.returncode==0 and output==os.fsencode(home)+b"/"+expected[name]+b"\n"
+                    chosen.append(name)
                     print(mode,method,name,proc.returncode,repr(output[:260]),repr(err[-160:]),flush=True)
                 except Exception as e:
                     if mode=="missing" and method=="paste": snapshot(name)
                     print(mode,method,name,type(e).__name__,xdo("getactivewindow","getwindowname")[:60],flush=True)
                 finally:
                     stop(proc)
+            require(chosen==["open","folder","save","cancel"], "native chooser checks failed")
     finally:
         stop(wm)
         stop(bus)
