@@ -1202,3 +1202,32 @@ fn a_part_that_starts_to_move_in_kept_items_is_not_kept_with_them() {
     assert!(pixels == whole_at(&shown, 1., moment(1)));
     WAIT.set(None);
 }
+
+#[test]
+fn a_single_change_beside_a_spinner_is_not_repainted_on_each_step() {
+    let _guard = exclusive();
+    let mut parts = vec![Part::Wheel(10., 8.)];
+    parts.extend((0..60).map(|at| Part::Block([(at % 10) as f32 * 11., 24. + (at / 10) as f32 * 10., 9., 9.], 2., 0x3390ec80)));
+    let mut loaded = parts.clone();
+    loaded.extend((0..10).map(|at| Part::Block([42. + at as f32 * 7., 8., 6., 14.], 2., 0x208020cc)));
+    for scale in [1., 1.5, 2.] {
+        let shots: Vec<_> = (1..=6).map(|step| whole_at(&loaded, scale, moment(step))).collect();
+        assert!(shots[0] != shots[1]);
+        PARTS.set(parts.clone());
+        let mut stand = Stand::new(Content::Parts, scale);
+        stand.pass(moment(1));
+        assert!(stand.pixels() != shots[0]);
+        stand.change(&loaded);
+        assert!(stand.pixels() == shots[0], "load at {scale}");
+        let staged = stand.painted().0;
+        let mut counts = Vec::new();
+        for step in 2..=6 {
+            let before = painted_items();
+            stand.pass(moment(step));
+            counts.push(painted_items() - before);
+            assert_eq!(stand.painted().0, staged);
+            assert!(stand.pixels() == shots[step as usize - 1], "spin {step} at {scale}");
+        }
+        assert!(counts.iter().all(|&n| n == COLORS.len()), "settled items repainted at {scale}: {counts:?}");
+    }
+}
