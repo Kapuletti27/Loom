@@ -1,7 +1,7 @@
-name: Check visual selection edges in Loom on Linux and Windows
+name: Time select and arrow on a focused portable editor in Release
 on:
   push:
-    branches: [experiment/check-editor-visual-selection-3428]
+    branches: [experiment/release-visual-selection-3428]
 permissions:
   contents: read
 env:
@@ -19,12 +19,8 @@ env:
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 145
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
     defaults:
       run:
         shell: bash
@@ -53,63 +49,32 @@ jobs:
         run: |
           sudo apt-get -qq update
           sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
-      - if: runner.os == 'Windows'
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
-      - name: Locate the Windows Swift runtime
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
-          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
-          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
-          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: .edge-checks
           sparse-checkout: experiments/editor-visual-selection-27/checks
           persist-credentials: false
-      - name: Reproduce the four wrong caret positions and check the fix
+      - name: Compare physical arrows and selection collapse in Release
         run: |
           set -euo pipefail
           swift --version
-          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
-          run=(swift test --jobs 3)
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            export MSYS2_ARG_CONV_EXCL=/STACK:
-            run+=(-Xlinker /STACK:8388608)
-          fi
-          repro=PortableTextEditorTests/testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun
-          git restore --source="$BASE" --worktree -- Sources Tests/LoomUIPortableTests/WritingDirectionTests.swift
-          git diff --exit-code "$BASE" -- Sources
-          git diff --stat "$BASE"
-          log="$RUNNER_TEMP/before.log"
-          rc=0
-          "${run[@]}" --filter "$repro" >"$log" 2>&1 || rc=$?
-          grep -E 'error:|failed|Executed [0-9]+ test' "$log" | tail -18 || true
-          original=1
-          if [[ "$rc" == 1 ]] && grep -Eq 'Executed 1 tests?, with 4 failures \(0 unexpected\)' "$log" && [[ "$(grep -c 'XCTAssertEqual failed' "$log" || true)" == 4 ]]; then
-            original=0
-          else
-            echo "::error::Expected exactly four failing caret assertions on the parent"
-          fi
-          git restore --source=HEAD --worktree -- Sources Tests/LoomUIPortableTests/WritingDirectionTests.swift
-          git diff --exit-code
-          test ! -e Tests/LoomUIPortableTests/EdgeLayoutReuseTests.swift
-          cp .edge-checks/experiments/editor-visual-selection-27/checks/EdgeLayoutReuseTests.swift Tests/LoomUIPortableTests/
-          log="$RUNNER_TEMP/after.log"
-          "${run[@]}" --filter 'LoomUIPortableTests[.](EdgeLayoutReuseTests|BidiLineTests|PortableTextEditorScrollTests|PortableTextEditorTests|TextEditorKeysTests|TextEditorSharedHostTests|TextEditorTests|TextEditorTypesetterEditTests|TextEditorTypesetterLayoutTests|WritingDirectionTests)/|LoomTests[.](CaretPlacesTests|OneImplementationRatchetTests)/' >"$log" 2>&1 || {
-            grep -Ei 'error:|failed' "$log" | tail -24 || true
-            tail -12 "$log"
-            exit 1
-          }
-          grep -E 'testArrowsCollapse|Executed [1-9][0-9]* tests?,' "$log"
-          for suite in EdgeLayoutReuseTests BidiLineTests PortableTextEditorScrollTests PortableTextEditorTests TextEditorKeysTests TextEditorSharedHostTests TextEditorTests TextEditorTypesetterEditTests TextEditorTypesetterLayoutTests WritingDirectionTests CaretPlacesTests OneImplementationRatchetTests; do
-            grep -Eq "${suite}[.]test.*' passed" "$log" || { echo "Missing $suite"; exit 1; }
+          dir=Tests/LoomUIPortableTests
+          target="$dir/PortableTextEditorTests.swift"
+          cat .edge-checks/experiments/editor-visual-selection-27/checks/ReleaseSelection.swift >> "$target"
+          for phase in before after; do
+            rev="$BASE"
+            if [[ "$phase" == after ]]; then rev="$CANDIDATE"; fi
+            git restore --source="$rev" --worktree -- Sources "$dir/WritingDirectionTests.swift"
+            git diff --exit-code "$rev" -- Sources
+            echo "Timing $phase $rev"
+            log="$RUNNER_TEMP/$phase.log"
+            EDGE_BUILD="$phase" swift test -c release -Xswiftc -enable-testing --jobs 3 --filter 'PortableTextEditorTests/testTimedSelectionCollapse' >"$log" 2>&1 || {
+              grep -Ei 'error:|failed|EDGE_RELEASE' "$log" | head -20 || true
+              tail -14 "$log"
+              exit 1
+            }
+            grep -E 'EDGE_RELEASE|Executed [0-9]+ test|Build complete' "$log"
+            test "$(grep -c '^EDGE_RELEASE' "$log")" -eq 3
+            grep -q "testTimedSelectionCollapse' passed" "$log"
           done
-          grep -q "testArrowsCollapseToTheVisualEdgeInsideTheOppositeRun' passed" "$log"
-          git diff --exit-code -- Sources Devkit Tests
-          exit "$original"
+          git diff --exit-code -- Sources
