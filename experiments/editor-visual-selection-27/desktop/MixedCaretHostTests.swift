@@ -34,6 +34,19 @@ final class MixedCaretHostTests: HostedEditorTestCase {
                 XCTAssertTrue(editor.performCommand("moveLeft:"))
                 XCTAssertEqual(editor.selection.location, end == 5 ? left : (name == "ltr-run" ? 6 : 3))
             }
+            if after {
+                for (from, to) in [(3, 4), (5, 4)] {
+                    let towardsLeft = (from == 3) == (left == 5)
+                    for right in [false, true] {
+                        editor.select(NSRange(location: from, length: 0))
+                        XCTAssertTrue(editor.performCommand(towardsLeft ? "moveLeftAndModifySelection:" : "moveRightAndModifySelection:"))
+                        XCTAssertEqual(editor.selection, NSRange(location: min(from, to), length: 1))
+                        XCTAssertTrue(editor.performCommand(right ? "moveRight:" : "moveLeft:"))
+                        let expected = right == towardsLeft ? from : to
+                        XCTAssertEqual(editor.selection, NSRange(location: expected, length: 0))
+                    }
+                }
+            }
             func batch() -> Double {
                 let start = ProcessInfo.processInfo.systemUptime
                 for i in 0..<200 {
