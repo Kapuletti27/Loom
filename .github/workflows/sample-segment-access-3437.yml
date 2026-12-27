@@ -1,0 +1,185 @@
+name: Compare tab accessibility in the full Telegram app (#3437)
+on:
+  push:
+    branches: [experiment/sample-segment-access-3437]
+permissions:
+  contents: read
+env:
+  SOURCE: 4c76a01fdffdc71329419d5edec51318032f5dc4
+  LOOM_BEFORE: d6764359eb52c3e3e2d57f263d4860809de808b8
+  LOOM_AFTER: 500674888fef7b70c83f497d5dcb21cb95eed1cd
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  sample:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/segment-access-3437/sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          path: client
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Verify the pinned client and exercise the test tools
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test -z "$(git status --porcelain)"
+          git ls-tree HEAD packages/Loom
+          swift --version
+          cargo --version
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi imagemagick fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage the public engine with pinned submodules
+        working-directory: client
+        run: |
+          set -euo pipefail
+          pkg-config --print-errors --exists 'webkit2gtk-4.1 >= 2.40'
+          modules=(packages/Loom third-party/widget-sandbox third-party/twidget submodules/tlottie
+                   submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr)
+          git submodule update --init --depth 1 --jobs 4 -- "${modules[@]}"
+          for module in "${modules[@]}"; do
+            pin=$(git rev-parse "HEAD:$module")
+            if [[ "$(git -C "$module" rev-parse HEAD)" != "$pin" ]]; then
+              echo "::error::Expected $module at $pin"
+              exit 1
+            fi
+          done
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          for file in packages/Loom/Devkit/{gpui,webkit}/Cargo.toml third-party/{widget-sandbox,twidget}/Package.swift \
+                      submodules/{tlottie,tinyasr}/Cargo.toml submodules/libprisma/libprisma/grammars.dat \
+                      submodules/tg_owt/CMakeLists.txt submodules/telegram-ios/third-party/td/td/CMakeLists.txt \
+                      submodules/telegram-ios/third-party/mtproto-engine/{Cargo.toml,rust-toolchain.toml}; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+          test -d submodules/tgcalls/tgcalls
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Build both full clients and exercise a retained tab action
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          harness="$GITHUB_WORKSPACE/experiments/segment-access-3437/sample"
+          mkdir -p "$GITHUB_WORKSPACE/evidence"
+          for rev in "$LOOM_BEFORE" "$LOOM_AFTER"; do
+            git -C packages/Loom fetch --quiet --no-tags --depth=2 https://github.com/Kapuletti27/Loom.git "$rev"
+            test "$(git -C packages/Loom rev-parse FETCH_HEAD)" = "$rev"
+          done
+          git -C packages/Loom merge-base --is-ancestor "$LOOM_BEFORE" "$LOOM_AFTER"
+          mkdir -p "$harness/source"
+          cp packages/TelegramHost/Package.swift "$harness/source/Package.swift"
+          cp packages/TelegramHost/Sources/TelegramStart/StartPages.swift "$harness/source/StartPages.swift"
+          cp packages/DataUsageUI/Sources/DataUsageUI/Loom/storage.usage.loom "$harness/source/storage.usage.loom"
+          git -C packages/Loom show "$LOOM_BEFORE:Sources/LoomUI/Renderer/Access.swift" > "$harness/source/Access.base.swift"
+          git -C packages/Loom show "$LOOM_AFTER:Sources/LoomUI/Renderer/Access.swift" > "$harness/source/Access.fixed.swift"
+          prelude=packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
+          test "$(git hash-object "$prelude")" = 63244a0f75ad693570de3e3df254603f9df583a3
+          (cd "$harness"; python3 -B -m unittest -v)
+          for variant in base fixed; do
+            rev="$LOOM_BEFORE"
+            if [[ "$variant" == fixed ]]; then rev="$LOOM_AFTER"; fi
+            git -C packages/Loom checkout --quiet --detach "$rev"
+            test "$(git -C packages/Loom rev-parse HEAD)" = "$rev"
+            git submodule status -- packages/Loom
+            stage="$RUNNER_TEMP/segment-3437-$variant"
+            python3 -B "$harness/overlay_3437.py" "$variant" "$PWD" "$stage"
+            while IFS= read -r -d '' file; do
+              dest="${file#"$stage"/}"
+              test -f "$dest"
+              cp "$file" "$dest"
+            done < <(find "$stage/packages" -type f -print0)
+            swiftc -frontend -parse -D DEBUG packages/TelegramHost/Sources/TelegramStart/StartPages.swift packages/Loom/Sources/LoomUI/Renderer/Access.swift
+            TELEGRAM_ENGINE="$RUNNER_TEMP/telegram-engine" swift package --package-path packages/TelegramHost dump-package > /dev/null
+            git diff --check
+            git -C packages/Loom diff --check
+            echo "Building $variant client $SOURCE with Loom $rev and the same Debug probe"
+            log="$RUNNER_TEMP/telegram-build-$variant.log"
+            if ! python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 > "$log" 2>&1; then
+              grep -Ei 'error:|fatal|no space left|missing:|not installed|not found' "$log" | head -20 || true
+              tail -25 "$log"
+              df -h .
+              exit 1
+            fi
+            tail -4 "$log"
+            app=$(tail -1 "$log")
+            test "$(basename "$app")" = Telegram
+            test -x "$app"
+            test -z "${DISPLAY:-}"
+            dest="$GITHUB_WORKSPACE/evidence/$variant"
+            timeout -k 10s 200s xvfb-run -a -s '-screen 0 1440x960x24 -nolisten tcp' dbus-run-session -- \
+              python3 -B "$harness/run_sample_3437.py" "$variant" "$app" "$stage/pages.jsonl" "$dest"
+            test -s "$dest/after-stale.png"
+            test -s "$dest/result.json"
+            printf 'Linux %s\nClient %s\nLoom %s\n' "$(uname -m)" "$SOURCE" "$rev" >> "$dest/revisions.txt"
+            while IFS= read -r -d '' file; do
+              dest="${file#"$stage"/}"
+              if [[ "$dest" == packages/Loom/* ]]; then
+                git -C packages/Loom restore --worktree -- "${dest#packages/Loom/}"
+              else
+                git restore --worktree -- "$dest"
+              fi
+            done < <(find "$stage/packages" -type f -print0)
+            git diff --exit-code --ignore-submodules=all
+            git -C packages/Loom diff --exit-code
+          done
+      - name: Keep validated sample frames and observations
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sample-tab-accessibility-3437
+          path: |
+            evidence/*/after-stale.png
+            evidence/*/result.json
+            evidence/*/revisions.txt
+          if-no-files-found: warn
+          retention-days: 7
