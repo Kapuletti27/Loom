@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE: 2e973dd59357762af9d351cf494e86897e5058ae
-  BASE: 9b642a74e9d4a48904e73cc4ffd548c589d4db91
+  SOURCE: f3493e0f0905128f72c9550aabfbbe1c7dc43c17
+  BASE: bdc5c7d3b31559d3ba0392dcac35f11c056ff807
   PYTHONUTF8: '1'
   SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
 jobs:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, windows-2022]
     defaults:
       run:
         shell: bash
@@ -88,10 +88,46 @@ jobs:
             fi
             grep -E 'testOnlyTextNeeding|testTheRichTextFile|testAnSVGFileHas|testTextThatNeedsShaping|Executed [0-9]+ tests' "$log" | tail -15
           }
+          total=0
+          check_suite() {
+            local log=$1 class=$2 expected=$3 passed
+            shift 3
+            passed=$(awk -F"'" -v prefix="$class." '/^Test Case / && index($2, prefix) == 1 && $3 ~ /^ passed/ {seen[$2]=1} END {print length(seen)}' "$log")
+            echo "$class: $passed / $expected passed"
+            test "$passed" -eq "$expected"
+            for method in "$@"; do
+              grep -F "Test Case '$class.$method' passed" "$log"
+            done
+            total=$((total + passed))
+          }
           run_suite PlatformServices 'PortablePDFTests'
-          grep -Eq 'testTextThatNeedsShapingGivesNoPDF.*passed' PlatformServices.log
-          run_suite DocumentXPC 'DocumentProcessTests[./]test(OnlyTextNeedingShaping|TheRichTextFilePreview|RichTextThatIsDamaged|AnSVGFileHasAColorPreview|RichTextKeepsItsStyles)'
-          for which in OnlyTextNeedingShaping TheRichTextFilePreview RichTextThatIsDamaged AnSVGFileHasAColorPreview RichTextKeepsItsStyles; do
-            grep -Eq "test${which}.*passed" DocumentXPC.log
-          done
+          check_suite PlatformServices.log PortablePDFTests 23 testTextThatNeedsShapingGivesNoPDF
+          inline=(
+            testLockdownMarkdownParseDropsLinksAndKeepsLabels
+            testRepresentativeMarkdownKeepsInlineMarkup
+            testInlineEntitiesCountUTF16Units
+            testInlineMarkdownLimitCountsUTF16Units
+          )
+          process=(
+            testTheClientReadsTextAndContactsThroughBothPrograms
+            testHostileMarkdownPagesLeaveTheHelperRunning
+            testRichTextKeepsItsStylesAndOnlySafeLinksInBothPrograms
+            testTheRichTextFilePreviewGetsItsTextFromTheProgram
+            testOnlyTextNeedingShapingFallsBackToImportedWordsWhenPDFIsUnavailable
+            testRichTextThatIsDamagedOrTooLargeIsRefusedAndTheHelperGoesOn
+            testAnSVGFileHasAColorPreviewFromBothPrograms
+            testDamagedAndLargeSVGFilesLeaveTheHelperRunning
+            testMalformedFlatRTFDIsRejectedWithoutReplacingTheHelper
+            testInputAboveTheLimitNeverReachesAHelper
+            testACancelledRequestStaysSilentAndTheHelperGoesOn
+          )
+          filter='DocumentRTFParserTests|DocumentMarkdownReaderTests'
+          filter+="|DocumentTextCoreTests[./]($(IFS='|'; echo "${inline[*]}"))$"
+          filter+="|DocumentProcessTests[./]($(IFS='|'; echo "${process[*]}"))$"
+          run_suite DocumentXPC "$filter"
+          check_suite DocumentXPC.log DocumentRTFParserTests 17
+          check_suite DocumentXPC.log DocumentMarkdownReaderTests 7
+          check_suite DocumentXPC.log DocumentTextCoreTests "${#inline[@]}" "${inline[@]}"
+          check_suite DocumentXPC.log DocumentProcessTests "${#process[@]}" "${process[@]}"
+          echo "$RUNNER_OS: $total tests passed"
           git diff --exit-code -- packages/DocumentXPC packages/GalleryUI packages/PlatformServices
