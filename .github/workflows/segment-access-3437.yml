@@ -1,4 +1,4 @@
-name: Check retained segment actions after replacement and reorder (Loom 3437)
+name: Check all desktop accessibility tests with retained segment keys (Loom 3437)
 on:
   push:
     branches: [experiment/check-segment-access-3437]
@@ -14,9 +14,10 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
+  PREVIOUS: efff5aa4896e2a9932abc1218fd7af5877053f83
   DIAGNOSTIC: b985e242c31e25638bd3019b5590579574d0d518
   BASE: 640cd126afb6fcd9e5d808cb22297f39ff927278
-  CANDIDATE: efff5aa4896e2a9932abc1218fd7af5877053f83
+  CANDIDATE: c88ee22c08f6f5e6d11ffc28ddf9159b256a97f0
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -33,9 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: efff5aa4896e2a9932abc1218fd7af5877053f83
+          ref: c88ee22c08f6f5e6d11ffc28ddf9159b256a97f0
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Verify the source, regression tests and changed paths
         env:
           KIND: ${{ runner.environment }}
@@ -43,10 +44,12 @@ jobs:
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$DIAGNOSTIC"
-          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD^^)" = "$DIAGNOSTIC"
+          test "$(git rev-parse HEAD^^^)" = "$BASE"
+          test "$(git diff --name-only "$PREVIOUS" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift')"
           test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SpokenView.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift')"
-          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "0205e3a35278b6f930a1d2f831c3164208c3bc8a"
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "1a006140549ac872d9663d261161b2c31a3e7e27"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
       - if: runner.os == 'Linux'
@@ -78,7 +81,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
           fi
-      - name: Require all five controls and the extended regression test to pass
+      - name: Run all 50 desktop accessibility tests
         run: |
           set -euo pipefail
           export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
@@ -87,25 +90,25 @@ jobs:
           else
             run=(xvfb-run -a swift test --package-path Devkit/desktop)
           fi
-          controls='testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip|testRevealScrollsTheStripToTheTab|testNamedSegmentsAreARadioGroupWithTheSelectedTitle|testShowMenuOnASegmentOpensTheMenuForThatSegment|testDisabledAndRemovedSegmentsRefuseShowMenu'
-          case_name=testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle
           log="$RUNNER_TEMP/segment-access.log"
           set +e
-          "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]AccessTests/($controls|$case_name)$" > "$log" 2>&1
+          "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]AccessTests/" > "$log" 2>&1
           rc=$?
           set -e
           tail -50 "$log"
           git diff --exit-code -- Sources Devkit Tests
           test "$rc" -eq 0
-          python - "$log" "$case_name" "$controls" <<'PY'
+          python - "$log" <<'PY'
+          from collections import Counter
           from pathlib import Path
           import re, sys
-          log, case, controls = sys.argv[1:]
-          text = Path(log).read_text(encoding="utf-8", errors="replace")
-          for name in [*controls.split("|"), case]:
-              if not re.search(r"Test Case '[^'\n]*AccessTests\." + name + r"' passed", text):
-                  sys.exit("Missing passing test " + name)
-          if "Executed 6 tests, with 0 failures (0 unexpected)" not in text:
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          tests = dict.fromkeys("testRowReadsItsTextsAndHidesDecoration testAGivenValueIsReadInWordsOnly testAPartOffersTheMenuAroundIt testAKeyEntryIsDescribedByItsGivenValue testSecretInputsAreMarked testASwitchIsNamedByItsTitle testPlainLabelsAndFormattedLinks testTextsAreReadWithoutTheSpaceAroundThem testRowReadsOnlyTheSelectedPage testInactiveTextDoesNotHideThePagerLabel testPagerDoesNotOfferOrEditAnInactiveField testControlsReportAndTakeValues testSliderAdjustmentsAccumulateBeforeRedraw testSliderCanReachAndLeaveAMaximumBetweenSteps testASliderWithoutAStepMovesByATwentiethOfItsRange testAStepSliderThatCannotChangeOnlyReadsItsStep testDisabledTextLinkRejectsAccessibilityPresses testDisabledAndRemovedViewsRefuseActions testNamedActionsAndAdjustableViews testMovableRowsOfferTheMovesThatStayInTheirRange testADisabledRowOffersItsMovesToo testAStripNamesItsMovesEarlierAndLaterBeforeItsOtherActions testAMoveStopsAtAFixedRowThatIsNotBuiltYet testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip testRevealScrollsTheStripToTheTab testNamedSegmentsAreARadioGroupWithTheSelectedTitle testShowMenuOnASegmentOpensTheMenuForThatSegment testShowMenuOnAnotherViewReportsItsMiddleAndNoSegment testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle testDisabledAndRemovedSegmentsRefuseShowMenu testRevealScrollsToTheView testRevealKeepsTheViewInsideTheContentInsets testTabKeepsTheFieldInsideTheContentInsets testRevealShowsALinkInsideTheContentInsets testRevealMovesAScaledScrollViewByItsOwnPoints testRevealUsesTheWholeViewWhenTheContentInsetsLeaveNoRoom testAnEmbeddedScreenIsReadInPlace testASecretFieldKeepsItsText testABusyControlIsReadAsLoading testBusyControlsReportOnlyAvailableActions testABusyViewBlocksTheScreenEmbeddedInIt testStaticTextReadsItsValueAfterItsLabel testControlsWithTheSameNameAreReadWithTheTextBeforeThem testATappableImageStaysReachableInAContainerWithALabel testAnAdjustableViewOfAnyKindIsASlider testAdjustableTextIsASliderAndAViewWithOnlyALabelIsRead testSensitiveTextStaysOutOfTheRowAroundIt testAPartlyStyledLinkIsOneLink testATextWithAStateRoleReportsItsState testAnActionWithoutANameIsNotOffered".split(), 1)
+          passed = Counter(re.findall(r"Test Case '[^'\n]*AccessTests\.(test\w+)' passed", log))
+          if passed != tests:
+              sys.exit(f"Difference in passing tests: missing {Counter(tests) - passed}, extra {passed - Counter(tests)}")
+          if "Executed 50 tests, with 0 failures (0 unexpected)" not in log:
               sys.exit("Unexpected result count")
-          print("All five controls and the retained segment action test passed.")
+          print("All 50 desktop accessibility tests passed.")
           PY
