@@ -1,4 +1,4 @@
-name: Diagnose retained segment actions on the original renderer (Loom 3437)
+name: Check retained segment actions after replacement and reorder (Loom 3437)
 on:
   push:
     branches: [experiment/check-segment-access-3437]
@@ -14,8 +14,9 @@ env:
   GIT_CONFIG_VALUE_0: 'false'
   GIT_CONFIG_KEY_1: core.longpaths
   GIT_CONFIG_VALUE_1: 'true'
+  DIAGNOSTIC: b985e242c31e25638bd3019b5590579574d0d518
   BASE: 640cd126afb6fcd9e5d808cb22297f39ff927278
-  CANDIDATE: b985e242c31e25638bd3019b5590579574d0d518
+  CANDIDATE: efff5aa4896e2a9932abc1218fd7af5877053f83
 jobs:
   verify:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
@@ -32,19 +33,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/Loom
-          ref: b985e242c31e25638bd3019b5590579574d0d518
+          ref: efff5aa4896e2a9932abc1218fd7af5877053f83
           persist-credentials: false
-          fetch-depth: 2
-      - name: Verify only the diagnostic test changed
+          fetch-depth: 3
+      - name: Verify the source, regression tests and changed paths
         env:
           KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$KIND" = github-hosted
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$BASE"
-          test "$(git diff --name-only "$BASE" HEAD)" = "Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift"
-          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "6e3d82ddeb494aaf3306784a42165424b1753ac4"
+          test "$(git rev-parse HEAD^)" = "$DIAGNOSTIC"
+          test "$(git rev-parse HEAD^^)" = "$BASE"
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' 'Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift' 'Sources/LoomCore/SpokenView.swift' 'Sources/LoomUI/Mac/AccessibilityElements.swift' 'Sources/LoomUI/Renderer/Access.swift' 'Sources/LoomUI/Renderer/Screen.swift')"
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "0205e3a35278b6f930a1d2f831c3164208c3bc8a"
           git diff --check "$BASE" HEAD
           git diff --numstat "$BASE" HEAD
       - if: runner.os == 'Linux'
@@ -76,7 +78,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
           fi
-      - name: Require five passing controls and both specific failures in the new case
+      - name: Require all five controls and the extended regression test to pass
         run: |
           set -euo pipefail
           export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
@@ -94,24 +96,16 @@ jobs:
           set -e
           tail -50 "$log"
           git diff --exit-code -- Sources Devkit Tests
-          test "$rc" -eq 1
+          test "$rc" -eq 0
           python - "$log" "$case_name" "$controls" <<'PY'
           from pathlib import Path
           import re, sys
           log, case, controls = sys.argv[1:]
           text = Path(log).read_text(encoding="utf-8", errors="replace")
-          for name in controls.split("|"):
+          for name in [*controls.split("|"), case]:
               if not re.search(r"Test Case '[^'\n]*AccessTests\." + name + r"' passed", text):
-                  sys.exit("Missing passing control " + name)
-          if not re.search(r"Test Case '[^'\n]*AccessTests\." + case + r"' failed", text):
-              sys.exit("Missing failed diagnostic")
-          if "Executed 6 tests, with 2 failures (0 unexpected)" not in text:
+                  sys.exit("Missing passing test " + name)
+          if "Executed 6 tests, with 0 failures (0 unexpected)" not in text:
               sys.exit("Unexpected result count")
-          def check(message, *parts):
-              rows = [line for line in text.splitlines() if message in line and case in line and "AccessTests.swift" in line]
-              if len(rows) != 1 or not all(part in rows[0] for part in parts):
-                  sys.exit("Unconfirmed diagnostic: " + message)
-          check("Replacement reused the previous accessibility key", "XCTAssertFalse failed")
-          check("Retained actions reached the replacement", "XCTAssertEqual failed", '["menu 1", "tab 1"]', "[]")
-          print("Original renderer reproduced both identity failures. All five controls passed.")
+          print("All five controls and the retained segment action test passed.")
           PY
