@@ -6,6 +6,8 @@ permissions:
   contents: read
 env:
   SOURCE: 72ce832a78ddba28615602cba51a75eb59f9aa93
+  REVISED: 34ab4b9e52e9d2f546590958abe898eac4af7e15
+  REVISED_PARENT: 5d81076a4c42f0aa2485510ab457bab97ab5198c
   PATCH_PARENT: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
   GITLINK: 8b1e4142494e75168c4ed4ce01cc195707738e2b
   PATCH: dbf834e909d3fc68cea1e2adb493031beea48e07
@@ -57,17 +59,33 @@ jobs:
           mapfile -t changed < <(git diff --name-only "$PATCH_PARENT" "$PATCH")
           test "${#changed[@]}" = 10
           git diff --exit-code "$PATCH_PARENT" "$SOURCE" -- "${changed[@]}"
-          git diff --full-index "$PATCH_PARENT" "$PATCH" | git apply --whitespace=error-all --index
-          git diff --cached --exit-code "$PATCH" -- "${changed[@]}"
+          # Keep the pre-Rust client manifests and check both dependency edits.
+          git fetch --quiet --no-tags --depth=2 https://github.com/Kapuletti27/telegram-macos.git "$REVISED"
+          test "$(git rev-parse FETCH_HEAD)" = "$REVISED"
+          test "$(git rev-list --parents -n 1 "$REVISED")" = "$REVISED $REVISED_PARENT"
+          test "$(git rev-parse "$REVISED^{tree}")" = "121abfce53beba8901927479e1a5a5c91cfd1129"
+          diff <(git diff --name-only "$REVISED_PARENT" "$REVISED") <(git diff --name-only "$PATCH_PARENT" "$PATCH")
+          manifests=(packages/TelegramMedia/Package.swift tools/lint-deps.allow.json)
+          for file in "${manifests[@]}"; do
+            git diff -U0 "$PATCH_PARENT" "$PATCH" -- "$file" | grep -E '^[+-][^+-]' > "$RUNNER_TEMP/early-delta"
+            git diff -U0 "$REVISED_PARENT" "$REVISED" -- "$file" | grep -E '^[+-][^+-]' | sed 's/"TelegramRust", //g' > "$RUNNER_TEMP/current-delta"
+            diff "$RUNNER_TEMP/early-delta" "$RUNNER_TEMP/current-delta"
+          done
+          # Use the exact six Swift implementation files and both player documents.
+          mapfile -t sources < <(git diff --name-only "$REVISED_PARENT" "$REVISED" | grep -E '/Sources/.*\.(swift|loom)$')
+          test "${#sources[@]}" = 8
+          git restore --source="$PATCH" --worktree --staged -- "${manifests[@]}"
+          git restore --source="$REVISED" --worktree --staged -- "${sources[@]}"
           # A local detached test commit. It never leaves the runner.
           export GIT_AUTHOR_NAME="Playlist comparison" GIT_AUTHOR_EMAIL=fixture@example.invalid
           export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
           export GIT_AUTHOR_DATE=2026-12-27T12:00:00Z GIT_COMMITTER_DATE=2026-12-27T12:00:00Z
-          CANDIDATE=$(git commit-tree "$(git write-tree)" -p "$SOURCE" -m "Check the exact ten files from $PATCH on $SOURCE")
+          CANDIDATE=$(git commit-tree "$(git write-tree)" -p "$SOURCE" -m "Check player sources from $REVISED on $SOURCE using matching manifest changes from $PATCH")
           echo "CANDIDATE=$CANDIDATE" >> "$GITHUB_ENV"
           export CANDIDATE
           echo "Local comparison commit $CANDIDATE"
-          git diff --exit-code "$CANDIDATE" "$PATCH" -- "${changed[@]}"
+          git diff --exit-code "$CANDIDATE" "$REVISED" -- "${sources[@]}"
+          git diff --exit-code "$CANDIDATE" "$PATCH" -- "${manifests[@]}"
           git diff --check "$SOURCE" "$CANDIDATE"
           git diff --stat "$SOURCE" "$CANDIDATE"
           git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
