@@ -3,7 +3,9 @@ import re
 import sys
 
 def report(path):
-    tail, matches, seen = deque(maxlen=18), [], set()
+    tail, matches, seen = deque(maxlen=55), deque(maxlen=35), set()
+    errors = {}
+    primary = re.compile(r"(?i)(?:^|\s|:)(?:fatal )?error[:\[]|\.swift:\d+:\d+: (?!warning|note)|undefined (?:symbol|reference)|^error\b|(?:build|command) failed|(?:fatal|assertion failed|signal [0-9]+):|^stack dump|^caused by:|^panic|exited with code")
     pattern = re.compile(r"error:|fatal:|error\[|exception|not found|Traceback|\.py.*, line [0-9]+|failed to|No such file|No space|missing|cannot |undefined |cannot find|requires |not installed|killed|signal [0-9]+|^error\b|returned non-zero|^Caused by:|EnvironmentError|^panic", re.I)
     with open(path, errors="replace") as log:
         for line in log:
@@ -15,11 +17,14 @@ def report(path):
             line = re.sub(r"[a-zA-Z0-9+/=_-]{65,}", "[long value]", line)
             if len(line)>580:
                 line = line[:430] + " ... " + line[-130:]
-            if pattern.search(line) and line not in seen and len(matches) < 50:
+            if primary.search(line):
+                errors.setdefault(line,None)
+            if pattern.search(line) and line not in seen and "transport_feedback_adapter.cc" not in line:
                 matches.append(line)
                 seen.add(line)
             tail.append(line)
-    for title, lines in [("diagnostic",matches),("build tail",tail)]:
+    print("unique compiler diagnostics",len(errors))
+    for title, lines in [("compiler",list(errors)[:120]),("last compiler",list(errors)[120:][-20:]),("diagnostic",matches),("build tail",tail)]:
         for line in lines:
             print(title, "|", line.replace("::",": :"))
 

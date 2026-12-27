@@ -16,10 +16,10 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-BASE = "df496ef8ed1bc176fb0adbba0bb16048abdee7c2"
-LOOM = "8b1e4142494e75168c4ed4ce01cc195707738e2b"
+BASE = "5d81076a4c42f0aa2485510ab457bab97ab5198c"
+LOOM = "352b934c7837bc68d828ea7ca05b403dfac044e1"
 HOST = "packages/TelegramHost/"
-CANDIDATE = "dbf834e909d3fc68cea1e2adb493031beea48e07"
+CANDIDATE = "1150b3e6289b1dd9620ad880425a91ee31cd184b"
 INPUTS = {
     "packages/TelegramHost/Package.swift": "4286359ecc877d0554193b845b84f1af81afa683",
     "packages/TelegramHost/Sources/TelegramStart/StartAccounts.swift": "031dcc226661b220eaa3bf7592acbf9415b37b28",
@@ -42,17 +42,10 @@ def once(source, needle, substitute):
 def patched(package, accounts, pages, main, revision):
     require(revision in (BASE, CANDIDATE), "unrecognized client")
     anchor = '.target(name: "TelegramStart", dependencies: ['
-    package = once(package, anchor, anchor + '\n            .product(name: "AccountTestSupport", package: "TelegramContext"),')
+    package = once(package, anchor, anchor + '\n            .product(name: "AccountTestSupport", package: "TelegramContext"),\n            .product(name: "LoomRenderer", package: "Loom"),')
     accounts = once(accounts, "import Foundation\n", "import Foundation\nimport AccountTestSupport\n")
     accounts = once(accounts, "SystemProxyEngineFactory(RustNetworkEngineFactory(), follower: systemProxy)", "OfflineServer()")
-    pages = once(pages, "import Foundation\n", "import Foundation\nimport Glibc\nimport TelegramMedia\nimport TelegramMediaImages\n")
-    anchor = 'extension TelegramStart {'
-    pages = once(pages, anchor, anchor + '\n    public static var musicTap: ((CGPoint) -> Void)?')
-    anchor = '        runPages = { try $0.openEveryPage(of: URL(fileURLWithPath: pages)) }'
-    main = once(main, anchor, '''        TelegramStart.musicTap = { point in
-            for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(point.x), Float(point.y), false, 1) }
-        }
-''' + anchor)
+    pages = once(pages, "import Foundation\n", "import Foundation\nimport Glibc\nimport LoomRenderer\nimport TelegramMedia\nimport TelegramMediaImages\n")
     anchor = "    private func advance() {"
     inc = once((HERE / "Playlist.swift.inc").read_text(), "__REVISION__", revision)
     pages = once(pages, anchor, inc + "\n" + anchor)

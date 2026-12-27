@@ -145,9 +145,21 @@
         func press(_ number: Int) -> Bool {
             guard let key = key(number) else { return false }
             view.updateNow()
-            if let target = controls(page.screen, menu: false).first(where: { !$0.secondary && $0.name == key }), let tap = TelegramStart.musicTap {
+            if let target = controls(page.screen, menu: false).first(where: { !$0.secondary && $0.name == key }),
+               let stage = RenderWindows.current.stage, stage.window === start.window {
                 musicTrace("pressed-\(number)")
-                tap(target.point)
+                let point = target.point
+                for kind: UInt32 in 0...2 {
+                    if stage.takesMouse(kind, point, button: 0) { continue }
+                    let local = stage.drawn(point, held: kind == 2)
+                    stage.handling(kind, point, button: 0, clicks: 1, modifiers: 0) {
+                        switch kind {
+                        case 0: stage.screen.move(local, held: false, modifiers: 0)
+                        case 1: stage.screen.down(local, button: 0, clicks: 1, modifiers: 0)
+                        default: stage.screen.up(local, button: 0, clicks: 1, modifiers: 0)
+                        }
+                    }
+                }
                 return true
             }
             if ticks % 10 == 0, !view.reveal(id: key, flash: false), let scroll = view.firstScroll(),

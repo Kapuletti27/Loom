@@ -13,7 +13,7 @@ test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
 test -z "$(git diff --name-only --ignore-submodules=all)"
 build() {
     local log="$RUNNER_TEMP/$1-$rev.log"
-    local jobs=3
+    local jobs=4
     for try in 1 2; do
         if python3 -u -B packages/TelegramHost/build.py --engine "$engine" --jobs "$jobs" --configuration debug > "$log" 2>&1; then
             break
