@@ -71,3 +71,20 @@ func testShuffle() {
 testWindow(.normal, expected: 42)
 testWindow(.reversed, expected: 40)
 testShuffle()
+
+func testRepeatAndStop() {
+    let anchor = UUID()
+    var model = APPlayback(kind: .music, rate: 1, volume: 0)
+    _ = model.reduce(.start, from: nil, request: anchor, choice: 0)
+    _ = model.reduce(.playlist(tracks([320,319]), preferred: 0, updated: false), from: anchor, request: UUID(), choice: 0)
+    _ = model.reduce(.cycleRepeat(oneFirst: true), from: nil, request: UUID(), choice: 0)
+    let pick = UUID()
+    _ = model.reduce(.playlist(tracks([42,41,40]), preferred: 1, updated: false, selecting: true), from: anchor, request: pick, choice: 0)
+    precondition(model.current == 1 && model.state.repeatState == .one)
+    let effects = model.reduce(.ended, from: pick, request: UUID(), choice: 0)!
+    precondition(effects.contains { if case .advance(1) = $0 { return true }; return false })
+    _ = model.reduce(.stop, from: nil, request: UUID(), choice: 0)
+    precondition(model.reduce(.ended, from: pick, request: UUID(), choice: 0) == nil)
+    print("PASS repeat-one and stale completion after stop")
+}
+testRepeatAndStop()
