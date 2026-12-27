@@ -1,0 +1,171 @@
+name: Measure offline Telegram with both desktop libraries
+on:
+  push:
+    branches: [experiment/sample-resting-ranges-3286]
+permissions:
+  contents: read
+env:
+  SOURCE: 43ca5b4d74b51da087d0fa206750a5ed690ad648
+  BASE: c885b06461eef21b9d6356a2a7a3f568ce6c2ebf
+  CLIENT: 65579c160a06a7b708d0dcfacac083868db4d178
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  sample:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/resting-ranges-27/sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          path: client
+          ref: ${{ env.CLIENT }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          path: client/packages/Loom
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Pin both sides, with no changes to the Telegram client
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CLIENT"
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C packages/Loom rev-parse HEAD~2)" = "$BASE"
+          git -C packages/Loom diff --check "$BASE" HEAD
+          git -C packages/Loom diff --stat "$BASE" HEAD
+          git -C packages/Loom diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/patch-paths"
+          printf '%s\n' Devkit/gpui/src/desktop/{stage/cycle,stage/damage,window/step_tests}.rs | diff - "$RUNNER_TEMP/patch-paths"
+          mkdir -p ../evidence
+          swift --version
+          cargo --version
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth x11-utils dbus-x11 openbox gnome-sushi xdotool imagemagick tesseract-ocr tesseract-ocr-eng fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage the public engine with pinned submodules
+        working-directory: client
+        run: |
+          set -euo pipefail
+          pkg-config --print-errors --exists 'webkit2gtk-4.1 >= 2.40'
+          modules=(third-party/widget-sandbox third-party/twidget submodules/tlottie
+                   submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr)
+          git submodule update --init --depth 1 --jobs 4 -- "${modules[@]}"
+          for module in "${modules[@]}"; do
+            pin=$(git rev-parse "HEAD:$module")
+            if [[ "$(git -C "$module" rev-parse HEAD)" != "$pin" ]]; then
+              echo "::error::Expected $module at $pin"
+              exit 1
+            fi
+          done
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          for file in packages/Loom/Devkit/{gpui,webkit}/Cargo.toml third-party/{widget-sandbox,twidget}/Package.swift \
+                      submodules/{tlottie,tinyasr}/Cargo.toml submodules/libprisma/libprisma/grammars.dat \
+                      submodules/tg_owt/CMakeLists.txt submodules/telegram-ios/third-party/td/td/CMakeLists.txt \
+                      submodules/telegram-ios/third-party/mtproto-engine/{Cargo.toml,rust-toolchain.toml}; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+          test -d submodules/tgcalls/tgcalls
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Build Telegram once and compare the two release libraries in alternating order
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: bash ../experiments/resting-ranges-27/sample/compare.sh
+      - name: Keep offline sample results
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: offline-redraws
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  perf:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/resting-ranges-27/sample
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          path: engine
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check both sources
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git -C engine rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C engine rev-parse HEAD~2)" = "$BASE"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - name: Compare 300 steps with static loads, cursor blinks and edits
+        working-directory: engine/Devkit/gpui
+        run: python3 -u -B "$GITHUB_WORKSPACE/experiments/resting-ranges-27/sample/bench.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() || failure()
+        with:
+          name: desktop-range-timing
+          path: bench-results.json
+          if-no-files-found: warn
+          retention-days: 7
