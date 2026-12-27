@@ -166,6 +166,31 @@ def stop(process):
         process.wait()
 
 
+def drive(xdo, win, root, action, options):
+    def key(k):
+        require(xdo("getactivewindow") == win, "lost the dialog")
+        xdo("key","--clearmodifiers", k)
+        time.sleep(0.25)
+    xdo("windowactivate","--sync",win)
+    time.sleep(0.4)
+    if action == "cancel":
+        return key("Escape")
+    if action in ("open","folder","save"):
+        if action!="save": key("ctrl+l")
+        key("ctrl+a")
+        target = "out.txt" if action=="save" else root / ("letters.txt" if action == "open" else "Folder")
+        clip = subprocess.Popen(["xclip","-selection","clipboard","-quiet"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=options["env"],cwd=root,preexec_fn=isolate)
+        try:
+            clip.stdin.write(str(target).encode())
+            clip.stdin.close()
+            time.sleep(0.3)
+            key("ctrl+v")
+            time.sleep(0.8)
+        finally:
+            stop(clip)
+    key("Return")
+
+
 def exercise(app, revision, mode, home):
     for name in ("profile", "fixtures", "runtime", "Folder", "config"):
         (home / name).mkdir(mode=0o700)
@@ -255,23 +280,8 @@ def exercise(app, revision, mode, home):
                     action = events[-1].split()[1]
                     dialogs.append(action)
                     handled = win
-                    chosen_pid = xdo('getwindowpid', win)
-                    time.sleep(0.65)
-                    xdo("windowactivate", "--sync", win)
-                    require(xdo("getactivewindow") == win, "dialog did not receive focus")
-                    if action in ("open","folder"):
-                        xdo("key", "ctrl+l")
-                        time.sleep(0.35)
-                        xdo("key", "ctrl+a")
-                        xdo("type", "--delay", "22", str(home / ("letters.txt" if action == "open" else "Folder")))
-                        time.sleep(0.8)
-                    xdo("key", "Escape" if action == "cancel" else "Return")
-                    if action in ("folder", "open"):
-                        time.sleep(1.2)
-                        latest = [line for line in log.read_text(errors="replace").splitlines() if "panel3882 " in line]
-                        if (len(latest) == len(events) and chooser() == win and xdo("getwindowpid", win) == chosen_pid
-                                and xdo("getactivewindow") == win):
-                            xdo("key", "alt+o")
+                    time.sleep(0.9)
+                    drive(xdo,win,home,action,options)
                     print(mode, "zenity", action, flush=True)
             time.sleep(0.15)
         if len(cpu) > 1:
