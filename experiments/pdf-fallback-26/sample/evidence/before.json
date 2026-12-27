@@ -1,0 +1,22 @@
+{
+  "phase": "before",
+  "row_ready": "5",
+  "row_activated": "5",
+  "txt_seen": true,
+  "txt_match": true,
+  "viewer_mapped": true,
+  "viewer_text": true,
+  "ok": true,
+  "filename": "ReportApril.rtf",
+  "idle_chat": {
+    "elapsed_s": 60.002,
+    "cpu_s": 49.0,
+    "cpu_percent_one_core": 81.664
+  },
+  "idle_minimized": {
+    "elapsed_s": 60.002,
+    "cpu_s": 2.93,
+    "cpu_percent_one_core": 4.883
+  },
+  "txt_bytes": 42
+}
