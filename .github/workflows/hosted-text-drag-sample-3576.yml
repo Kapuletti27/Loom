@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE: 948dd906b794484368c747362efb4a7b0bd89b01
-  GITLINK: 83b4eb2e4452aebb6d22d0c10c5a703e28bef7ca
-  BASE: 42d749f28b558207edcc4614c83af290be764733
-  CANDIDATE: 4b26a5e308a7d786a7a85732e3d43122f4c1f4ca
+  SOURCE: 2b6e39183a425415f214e026d0407a61963d3e8c
+  GITLINK: 411869a86767ef95c17ab6398cb04ed27016e7f1
+  BASE: f9c166b9c17762559b01bbba52b94a2e5620b3b2
+  CANDIDATE: 39eefdd2902241db4020c6f76e27684c03d1d5d2
   IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
   GIT_TERMINAL_PROMPT: '0'
   CARGO_NET_RETRY: '4'
@@ -97,10 +97,11 @@ jobs:
           cd client/packages/Loom
           git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/Loom.git "$CANDIDATE"
           test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse "$CANDIDATE^1^2")" = "$BASE"
+          test "$(git rev-parse "$CANDIDATE^2")" = "$BASE"
           git diff --check "$BASE" "$CANDIDATE"
           git diff --stat "$BASE" "$CANDIDATE"
-          diff -u <(printf '%s\n' Devkit/desktop/Tests/LoomDesktopTests/HostedPrimarySelectionTests.swift Devkit/desktop/Tests/LoomDesktopTests/NativeControlStageTests.swift Sources/LoomUI/Portable/PortableLoomView.swift Sources/LoomUI/Portable/PortableTextEditor.swift Sources/LoomUI/Renderer/DesktopStage.swift Sources/LoomUI/Renderer/FileDrops.swift Sources/LoomUI/Renderer/Screen.swift Sources/LoomUI/Renderer/TextDrag.swift) <(git diff --name-only "$BASE" "$CANDIDATE")
+          git diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{add+=$1; del+=$2} END {exit !(add <= del && add == 439 && del == 444)}'
+          diff -u <(printf '%s\n' Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift Devkit/desktop/Tests/LoomDesktopTests/FieldTests.swift Devkit/desktop/Tests/LoomDesktopTests/HostedPrimarySelectionTests.swift Devkit/desktop/Tests/LoomDesktopTests/NativeControlStageTests.swift Devkit/desktop/Tests/LoomDesktopTests/TextDragTests.swift Devkit/desktop/Tests/LoomDesktopTests/TextQueriesTests.swift Sources/LoomUI/Portable/PortableLoomView.swift Sources/LoomUI/Portable/PortableTextEditor.swift Sources/LoomUI/Renderer/DesktopStage.swift Sources/LoomUI/Renderer/FileDrops.swift Sources/LoomUI/Renderer/Screen.swift Sources/LoomUI/Renderer/TextDrag.swift Tests/LoomUIPortableTests/GridTextLayout.swift Tests/LoomUIPortableTests/PortableTextEditorTests.swift Tests/LoomUIPortableTests/TextEditorTests.swift) <(git diff --name-only "$BASE" "$CANDIDATE")
       - name: Reproduce with the original engine and measure the unmodified process
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'

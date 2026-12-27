@@ -22,6 +22,20 @@ build_client() {
   if ! (cd client && python3 -u -B packages/TelegramHost/build.py --engine "$RUNNER_TEMP/telegram-engine" --jobs 4 --configuration debug) > "$log" 2>&1; then
     echo "Build failed during $1"
     grep -Eo 'error:|fatal|no space left|not installed|not found' "$log" | sort | uniq -c || true
+    python3 - "$log" <<'PY'
+import re
+import sys
+from pathlib import Path
+diagnostics = set()
+with Path(sys.argv[1]).open(errors="replace") as lines:
+    for line in lines:
+        match = re.search(r"/(StartPages|main|PortableNativeControls|EditorAccess|DesktopStage|PortableLoomView|Screen|TextDrag|FileDrops|PortableTextEditor)\.swift:([0-9]{1,6}):([0-9]{1,6}): error:", line)
+        if match:
+            kind = next((key for key in ("cannot find", "cannot convert", "has no member", "is inaccessible", "ambiguous", "missing argument", "extra argument", "does not conform") if key in line), "other")
+            diagnostics.add((*match.groups(), kind))
+for report in sorted(diagnostics)[:15]:
+    print("compiler location", *report)
+PY
     rm -f "$log"
     df -h .
     return 1

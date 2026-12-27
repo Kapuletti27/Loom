@@ -20,7 +20,7 @@ import tempfile
 import time
 
 
-CLIENT = "948dd906b794484368c747362efb4a7b0bd89b01"
+CLIENT = "2b6e39183a425415f214e026d0407a61963d3e8c"
 PEER = "7770002"
 SECONDS = 60
 HZ = os.sysconf("SC_CLK_TCK")

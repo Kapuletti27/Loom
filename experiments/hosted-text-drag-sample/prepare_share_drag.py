@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 
-CLIENT = "948dd906b794484368c747362efb4a7b0bd89b01"
+CLIENT = "2b6e39183a425415f214e026d0407a61963d3e8c"
 PAGES = "packages/TelegramHost/Sources/TelegramStart/StartPages.swift"
 MAIN = "packages/TelegramHost/Sources/TelegramDesktop/main.swift"
 CONTROLS = "Sources/LoomUI/Portable/PortableNativeControls.swift"
@@ -437,9 +437,11 @@ def run(app, sha, gitlink, expected, reverse=False):
             raise ValueError("the captured gesture or its prerequisites were not established")
         if reverse:
             copied = expected == "copied"
+            # A pointer release can focus the original editor without inserting.
+            # Observe focus on both builds and require it for a successful transfer.
             if (flags["copied"] != copied or flags["unchanged"] == copied
                     or flags["hoverAtIndex"] != copied or flags["hoverAbsent"] == copied
-                    or flags["selectionAtIndex"] != copied or flags["editorFocused"] != copied):
+                    or flags["selectionAtIndex"] != copied or (copied and not flags["editorFocused"])):
                 raise ValueError("unexpected comment contents, preview caret, selection or focus")
             return
         if (not flags[expected] or flags["copied"] == flags["unchanged"]
