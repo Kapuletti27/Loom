@@ -1,4 +1,4 @@
-name: Check long chat music selection
+name: Compare playlist size limits and dependency diagnostics
 on:
   push:
     branches: [experiment/check-chat-playlist-3882]
@@ -49,16 +49,6 @@ jobs:
           git diff --name-only "$BASE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
           if git grep -nF coverFileMediaReference -- '*.swift'; then exit 1; fi
           git grep -nE 'audioPlaylist\.play\(|audioNotQueued|media\.playOrPause|case let \.playlist\(|coverFileMediaReference|APPlaylistSource\.queues' -- '*.swift' '*.loom' | cut -c1-170
-      - name: Queue reducer and pending selection with controlled history and engine
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/queue"
-          sed -e '/^import Postbox$/d' -e '/^import MediaPlayerCore$/d' packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayback.swift > "$RUNNER_TEMP/queue/AudioPlayback.swift"
-          cp ../experiments/chat-music/main.swift "$RUNNER_TEMP/queue"
-          python3 -B ../experiments/chat-music/controller.py packages/TelegramMedia/Sources/AudioPlayerCore/AudioPlayerController.swift "$RUNNER_TEMP/queue/main.swift"
-          cd "$RUNNER_TEMP/queue"
-          swiftc main.swift AudioPlayback.swift -o check
-          ./check
       - name: Loom and Dictator sources
         run: |
           git update-ref refs/remotes/origin/loom "$BASE"
@@ -70,11 +60,13 @@ jobs:
       - name: Lints
         run: |
           python3 -I - <<'PY'
-          import re, subprocess, sys
+          import json, re, subprocess, sys
           names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
           GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
           def start(folder, name):
               extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
+              if name == "lint-swift-size":
+                  extra = ["--top", "0"]  # Keep all diagnostics, omit the table of largest packages.
               return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
           def finish(jobs):
               return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
@@ -110,7 +102,18 @@ jobs:
                   fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
                   fresh += sorted(lines - old_lines)
               if name == "lint-swift-size":
-                  print("Swift size diagnostics", problems(before[name][0])[0], "on base and", problems(text)[0], "on patch")
+                  assert code == 1 and before[name][1] == 1
+                  def measure(where):
+                      return json.loads(subprocess.check_output(["python3", "-B", "tools/lint-swift-size", "--json"], cwd=where))
+                  old, new = measure(base), measure(".")
+                  print("Raw size warnings on base and patch", problems(before[name][0])[0], problems(text)[0])
+                  print("Swift total", old["total"], "->", new["total"])
+                  for unit in sorted(old["units"].keys() | new["units"].keys()):
+                      a, b = old["units"].get(unit, 0), new["units"].get(unit, 0)
+                      if a != b:
+                          print("changed unit", unit, a, "->", b)
+                  assert new["total"] <= old["total"]
+                  assert new["new"] == old["new"] and new["grown"] == old["grown"]
               if fresh:
                   bad = True
                   print(f"FAILED {name}", *fresh, sep="\n  ")
