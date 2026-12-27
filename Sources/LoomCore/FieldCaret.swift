@@ -14,6 +14,11 @@ public enum LoomFieldCaret {
         return forward ? NSMaxRange(paragraph) : paragraph.location
     }
 
+    package static func edge(of selection: NSRange, right: Bool, rightToLeft: Bool, delta: CGFloat = 0) -> Int {
+        let reversed = abs(delta) > 0.5 ? delta > 0 : rightToLeft
+        return right != reversed ? NSMaxRange(selection) : selection.location
+    }
+
     public static func location(after text: String, replacing previous: String, caret: Range<Int>) -> Int {
         let end = text.utf16.count
         guard caret.isEmpty, caret.lowerBound < previous.utf16.count, content(of: previous) == content(of: text) else { return end }
