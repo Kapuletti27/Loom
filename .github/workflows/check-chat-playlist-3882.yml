@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: df496ef8ed1bc176fb0adbba0bb16048abdee7c2
+  BASE: 5d81076a4c42f0aa2485510ab457bab97ab5198c
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
   GIT_CONFIG_VALUE_0: 'git@github.com:'
@@ -31,14 +31,14 @@ jobs:
       - name: Verify source and candidate
         env:
           MACHINE: ${{ runner.environment }}
-          CANDIDATE: dbf834e909d3fc68cea1e2adb493031beea48e07
+          CANDIDATE: 1150b3e6289b1dd9620ad880425a91ee31cd184b
         run: |
           set -euo pipefail
           test "$MACHINE" = github-hosted
           test "$(git rev-parse HEAD)" = "$BASE"
           git fetch -q --depth=2 --no-tags https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
           test "$(git rev-list -n1 --parents "$CANDIDATE")" = "$CANDIDATE $BASE"
-          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dec54e025687db75666c4abdf0aaec7381164076"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "dc034f82a3530d279e6611d2e7b74fc457f45a1c"
           git diff --check "$BASE" "$CANDIDATE"
           git diff --stat "$BASE" "$CANDIDATE"
           git diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
