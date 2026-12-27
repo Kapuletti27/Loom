@@ -1,0 +1,200 @@
+name: Test group permissions, members and tag in full Telegram
+on:
+  push:
+    branches: [experiment/sample-member-rights-3885]
+permissions:
+  contents: read
+env:
+  SOURCE: 9c279b63721d41f99034dee16f18dcc2ed872365
+  GITLINK: 411869a86767ef95c17ab6398cb04ed27016e7f1
+  CANDIDATE: 7d98195d07b178c8805339a12fcfe26f768025d4
+  IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+  GIT_TERMINAL_PROMPT: '0'
+  CARGO_NET_RETRY: '4'
+  CARGO_INCREMENTAL: '0'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GDK_BACKEND: x11
+  XDG_SESSION_TYPE: x11
+  PYTHONUTF8: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 325
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/peer-requests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          path: client
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Pin the client source and verify the runner
+        working-directory: client
+        env:
+          MACHINE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$MACHINE" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git status --porcelain
+          git ls-tree HEAD packages/Loom submodules/telegram-ios
+          swift --version
+          rustc --version
+          git fetch --quiet --no-tags --depth=3 https://github.com/Kapuletti27/telegram-macos.git "$CANDIDATE"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$SOURCE" "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "c917be9ce2d54362338a239b5bf492f9e0081755"
+          git diff --check "$SOURCE" "$CANDIDATE"
+          git diff --stat "$SOURCE" "$CANDIDATE"
+          git diff --numstat "$SOURCE" "$CANDIDATE" -- '*.swift' | awk '{n+=$1-$2} END{print "net Swift",n;exit(n>0)}'
+          git checkout --quiet --detach "$CANDIDATE"
+          git diff --name-only "$SOURCE" "$CANDIDATE" -- '*.swift' | xargs -n1 swiftc -frontend -parse
+          (cd ../experiments/peer-requests && python3 -B -m unittest -v test_sample.py)
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Loom and Dictator sources
+        working-directory: client
+        run: |
+          git update-ref refs/remotes/origin/loom "$SOURCE"
+          for try in 1 2 3 4; do
+            git submodule update --init --depth 1 -- packages/Loom tools/agent-harness && break
+            [ $try = 4 ] && exit 1
+            sleep $((try * 10))
+          done
+      - name: Lints
+        working-directory: client
+        run: |
+          python3 -I - <<'PY'
+          import re, subprocess, sys
+          names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
+          GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
+          def start(folder, name):
+              extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
+              return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          def finish(jobs):
+              return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
+          def problems(text):
+              sizes, lines = {}, set()
+              for line in text.splitlines():
+                  match = GREW.match(line)
+                  if match:
+                      sizes[match[1]] = int(match[2])
+                  elif not re.match(r"Swift lines:|lint-deps: \d", line):  # totals, not problems
+                      line = re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)  # run time
+                      lines.add(re.sub(r":\d+(?::\d+)?:", ":", line))
+              return sizes, lines
+          results = finish({n: start(".", n) for n in names})
+          failed = [n for n in names if results[n][1]]
+          # A problem that loom already has is not this pull request's.
+          # Swift growth is reported but never fails (owner, 2026-12-21).
+          if failed:
+              base = "../loom-base"
+              subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+              for path in ("packages/Loom", "tools/agent-harness"):
+                  subprocess.run(["rm", "-rf", f"{base}/{path}"], check=True)
+                  subprocess.run(["cp", "-R", path, f"{base}/{path}"], check=True)
+              before = finish({n: start(base, n) for n in failed})
+          bad = False
+          for name in names:
+              text, code = results[name]
+              if not code:
+                  print("ok", name)
+                  continue
+              fresh = [text[-6000:]]
+              if before[name][1]:
+                  (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
+                  fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
+                  fresh += sorted(lines - old_lines)
+              if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
+                  print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
+                  continue
+              if fresh:
+                  bad = True
+                  print(f"FAILED {name}", *fresh, sep="\n  ")
+              else:
+                  print("ok", name, "(loom has open problems here, none added)")
+          sys.exit(bad)
+          PY
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Stage public engine and all required Linux dependencies
+        working-directory: client
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox third-party/twidget submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          pin=$(git ls-tree HEAD packages/Loom | awk '{print $3}')
+          test "$pin" = "$GITLINK"
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$pin"
+          test -f submodules/tinyasr/Cargo.toml
+          test -f submodules/libprisma/libprisma/grammars.dat
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          df -h .
+      - name: Confirm fixture sources and build the unmodified Linux host with the changed packages
+        id: build
+        run: |
+          python3 -B experiments/peer-requests/prepare_sample.py check "$PWD/client" --revision "$CANDIDATE"
+          bash experiments/peer-requests/sample.sh plain
+      - name: Exercise all three pages and refuse a rank edit on a local account
+        id: probe
+        run: bash experiments/peer-requests/sample.sh exercise
+      - name: Run the same offline scenario on the original client
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          git -C client diff --quiet --ignore-submodules=all
+          git -C client checkout -q --detach "$SOURCE"
+          bash experiments/peer-requests/sample.sh exercise
+      - name: Test PeerModerationUI with TelegramEngine
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          git -C client diff --quiet --ignore-submodules=all
+          git -C client checkout -q --detach "$CANDIDATE"
+          bash experiments/peer-requests/sample.sh tests PeerModerationUI
+      - name: Test AppWiring page routing
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test "$(git -C client rev-parse HEAD)" = "$CANDIDATE"
+          bash experiments/peer-requests/sample.sh tests AppWiring
+      - name: Test TelegramCoreBackend hooks and peer records
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test "$(git -C client rev-parse HEAD)" = "$CANDIDATE"
+          bash experiments/peer-requests/sample.sh tests TelegramCoreBackend
