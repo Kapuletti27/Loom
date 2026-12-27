@@ -178,7 +178,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     let themeListeners = LoomThemeListeners()
     struct Described: Hashable { let id: UInt64, part: UInt32 }
     var described: [Described: Access.Node] = [:]
-    var segmentParts: [Access.SegmentKey: UInt32] = [:]
     private var segmentSerial: UInt32 = 0
     func nextSegmentPart() -> UInt32? {
         guard segmentSerial < Access.segmentGroupPart - 1 else { return nil }
@@ -3898,6 +3897,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let hit = node.textAction { return perform(action, on: hit, of: e) }
         let tab = node.segment.flatMap { LoomSegmentAccessibility(of: e).index(of: $0.id, occurrence: $0.occurrence) }
         if node.segment != nil, tab == nil || (action != .reveal && (!node.enabled || s.disabled)) { return }
+        var tabFrame: CGRect? { tab.flatMap { segmentFrames(of: e).dropFirst($0).first } }
         if action == .reveal {
             if e.kind == .tokenField {
                 let token = token(node)
@@ -3906,7 +3906,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             if let tab {
                 if painter.scrollsTitles(e) { painter.strip(e).reveal(tab) }
-                return reveal(e, segmentFrames(of: e).dropFirst(tab).first)
+                return reveal(e, tabFrame)
             }
             let links = node.role == .link && node.part > 0 ? type.links(e).map(\.frame) : [], index = Int(node.part) - 1
             return reveal(e, links.indices.contains(index) ? links[index] : nil)
@@ -3931,14 +3931,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if e.kind == .tokenField, node.part > 0 { return s.disabled ? () : (token(node).map { choose($0, of: e) } ?? ()) }
             let middle = window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))
             if e.kind == .segments {
-                guard let tab, let segment = segmentFrames(of: e).dropFirst(tab).first else { return }
+                guard let tab, let segment = tabFrame else { return }
                 menuPoint = layer(e).apply(CGPoint(x: segment.midX, y: segment.midY))
                 return pick(e, tab)
             }
             activate(e, inside(middle, of: e) ?? .zero, middle, 0, flipping: e.kind == .toggle ? e : nil)
         case .menu:
             guard node.allowed.contains(.menu), let owner = e.menuOwner, let menu = owner.style.onMenu,
-                  let area = e.kind == .segments ? tab.flatMap({ segmentFrames(of: e).dropFirst($0).first }) : CGRect(origin: .zero, size: owner.layerFrame.size) else { return }
+                  let area = e.kind == .segments ? tabFrame : CGRect(origin: .zero, size: owner.layerFrame.size) else { return }
             let middle = layer(e.kind == .segments ? e : owner).apply(CGPoint(x: area.midX, y: area.midY))
             showMenu(owner, menu, inside(middle, of: owner) ?? .zero, middle)
         case .increment, .decrement:

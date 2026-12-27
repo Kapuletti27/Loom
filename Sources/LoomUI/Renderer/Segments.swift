@@ -5,6 +5,7 @@ import LoomCore
 final class SegmentStrip {
     public weak var element: Element?
     var slides = true
+    var accessibilityParts: [Access.SegmentKey: UInt32] = [:]
     private var state = LoomSegmentsState()
     private var place: Track<Double>?
     var icons: [LoomSegmentIconStrip] = []

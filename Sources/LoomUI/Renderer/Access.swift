@@ -125,11 +125,10 @@ public struct Access {
     private let parsed = Parsed()
 
     struct SegmentKey: Hashable {
-        let element: ObjectIdentifier, id: String, occurrence: Int
+        let id: String, occurrence: Int
     }
 
     private final class Parsed {
-        var segmentParts: [SegmentKey: UInt32] = [:]
         var element: Element?
         var text: LoomAccessibilityText?
     }
@@ -137,7 +136,6 @@ public struct Access {
     func nodes(_ root: Element, in area: CGRect? = nil) -> [Node] {
         var found: [Node] = []
         visit(root, in: area ?? bounds(root), &found)
-        screen.segmentParts = parsed.segmentParts
         prefix(&found)
         return found
     }
@@ -298,16 +296,18 @@ public struct Access {
     private func segments(_ e: Element) -> [Node] {
         let s = e.style, pose = place(e), frames = screen.segmentFrames(of: e), actions = allowed(e).intersection([.press, .menu, .reveal])
         let segment = LoomSegmentAccessibility(of: e)
-        var occurrences: [String: Int] = [:]
+        let strip = screen.painter.strip(e)
+        var occurrences: [String: Int] = [:], parts: [SegmentKey: UInt32] = [:]
         let buttons = zip(segment.items, frames).enumerated().compactMap { index, item -> Node? in
             let id = item.0.id, occurrence = occurrences[id, default: 0]
             occurrences[id] = occurrence + 1
-            let key = SegmentKey(element: ObjectIdentifier(e), id: id, occurrence: occurrence)
-            guard let part = screen.segmentParts[key] ?? screen.nextSegmentPart() else { return nil }
-            parsed.segmentParts[key] = part
+            let key = SegmentKey(id: id, occurrence: occurrence)
+            guard let part = strip.accessibilityParts[key] ?? screen.nextSegmentPart() else { return nil }
+            parts[key] = part
             return Node(element: e, screen: screen, part: part, segment: (id, occurrence, index), role: .radioButton, frame: pose.bounds(item.1),
                         label: item.0.title, help: s.accessibilityHelp, enabled: !s.disabled, on: item.0.isSelected, allowed: actions)
         }
+        strip.accessibilityParts = parts
         guard let label = segment.groupLabel else { return buttons }
         return [Node(element: e, screen: screen, part: Self.segmentGroupPart, role: .radioGroup, frame: pose.bounds(CGRect(origin: .zero, size: e.layerFrame.size)), label: label,
                      value: segment.groupValue, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)] + buttons
