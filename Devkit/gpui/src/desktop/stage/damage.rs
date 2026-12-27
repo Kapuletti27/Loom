@@ -46,7 +46,7 @@ impl Frame {
 }
 
 impl Scene {
-    fn places(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+    pub(super) fn places(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
         let own = |items: Range<usize>| self.frame.as_deref().and_then(|frame| frame.places.get(items)).unwrap_or_default();
         let (mut places, mut start) = (Vec::new(), range.start);
         for (items, look) in self.parts_in(&range) {
@@ -58,12 +58,12 @@ impl Scene {
         places
     }
 
-    pub(super) fn mark_parts(&self, turning: &[Range<usize>], painted: &Cell<Vec<Bounds<Pixels>>>, window: &mut Window) {
+    pub(super) fn mark_parts<'a>(&self, turning: impl Iterator<Item = &'a Range<usize>>, painted: &Cell<Vec<Bounds<Pixels>>>, window: &mut Window) {
         let is_whole = STILL.take();
         if !SHOWS_DAMAGE.get() {
             return;
         }
-        let places: Vec<_> = turning.iter().flat_map(|items| self.places(items.clone())).collect();
+        let places: Vec<_> = turning.flat_map(|items| self.places(items.clone())).collect();
         let before = painted.replace(places.clone());
         if is_whole {
             self.mark_whole(window);

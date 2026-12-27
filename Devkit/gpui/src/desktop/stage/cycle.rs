@@ -500,17 +500,18 @@ fn diff_turning(diff: Diff<'_>, scene: &Scene, kept: Option<&Steps>) -> Option<V
 struct Still {
     scene: Scene,
     items: Range<usize>,
+    resting: bool,
 }
 
 impl Render for Still {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (scene, items) = (self.scene.clone(), self.items.clone());
+        let (scene, items, resting) = (self.scene.clone(), self.items.clone(), self.resting);
         canvas(
             |_, _, _| {},
             move |_, _, window, cx| {
                 panes::enter(window);
                 let mut range = items;
-                if range.start == 0 {
+                if !resting && range.start == 0 {
                     group::begin_frame();
                     let skip = scene.visible_start(window.scale_factor());
                     if skip < range.end {
@@ -518,7 +519,9 @@ impl Render for Still {
                     }
                 }
                 scene.paint_items(range, window, cx);
-                damage::STILL.set(true);
+                if !resting {
+                    damage::STILL.set(true);
+                }
             },
         )
         .size_full()
@@ -527,6 +530,7 @@ impl Render for Still {
 
 pub struct Steps {
     stills: Vec<Entity<Still>>,
+    resting: Vec<Option<Entity<Still>>>,
     turning: Vec<Range<usize>>,
     painted: Cell<Vec<Bounds<Pixels>>>,
 }
@@ -544,17 +548,62 @@ impl Steps {
         }
         let diff = Diff::new(shown, scene);
         if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept).filter(|turning| scene.moves_only_in(turning)) {
-            return Some(Self { stills: kept.stills.clone(), turning, painted: kept.painted.take().into() });
+            let mut steps = Self { stills: kept.stills.clone(), resting: Vec::new(), turning, painted: kept.painted.take().into() };
+            steps.rest(scene, Some((shown, kept, diff)), cx);
+            return Some(steps);
         }
         let turning = diff_turning(diff, scene, kept)?;
-        Some(Self::around(turning, scene, cx))
+        let mut steps = Self::around(turning, scene, cx);
+        steps.rest(scene, None, cx);
+        Some(steps)
+    }
+
+    fn cached(&self, at: usize) -> Option<&Entity<Still>> {
+        self.resting.get(at)?.as_ref()
+    }
+
+    fn rest(&mut self, scene: &Scene, previous: Option<(&Scene, &Self, Diff<'_>)>, cx: &mut App) {
+        let animates = !scene.cycles().is_empty() || scene.has_parts();
+        if !animates && previous.is_none_or(|(_, kept, _)| kept.resting.is_empty()) {
+            return;
+        }
+        for (at, items) in self.turning.iter().enumerate() {
+            let old = previous.and_then(|(shown, kept, diff)| Some((shown, &kept.turning[at], kept.cached(at)?, diff)));
+            let rests = animates && !items.is_empty() && scene.cycles_in(items).is_empty()
+                && !scene.parts.iter().any(|part| part.items.start >= items.start && part.items.end <= items.end);
+            if rests {
+                self.resting.resize_with(at + 1, || None);
+                if let Some((_, before, still, diff)) = old
+                    && (before.start == 0) == (items.start == 0)
+                    && diff.slice_eq(before.clone(), items.clone())
+                {
+                    still.update(cx, |value, _| {
+                        value.scene.frame = scene.frame.clone();
+                        value.items = items.clone();
+                    });
+                    self.resting[at] = Some(still.clone());
+                    continue;
+                }
+                self.resting[at] = Some(cx.new(|_| Still {
+                    scene: Scene { frame: scene.frame.clone(), cursor: scene.cursor, time: scene.time, parts: Vec::new() },
+                    items: items.clone(),
+                    resting: true,
+                }));
+                if previous.is_some() && damage::SHOWS_DAMAGE.get() {
+                    self.painted.get_mut().extend(scene.places(items.clone()));
+                }
+            }
+            if let Some((shown, before, _, _)) = old && damage::SHOWS_DAMAGE.get() {
+                self.painted.get_mut().extend(shown.places(before.clone()));
+            }
+        }
     }
 
     fn around(turning: Vec<Range<usize>>, scene: &Scene, cx: &mut App) -> Self {
         let starts = std::iter::once(0).chain(turning.iter().map(|items| items.end));
         let ends = turning.iter().map(|items| items.start).chain([scene.items().len()]);
-        let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end })).collect();
-        Self { stills, turning, painted: Cell::default() }
+        let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end, resting: false })).collect();
+        Self { stills, resting: Vec::new(), turning, painted: Cell::default() }
     }
 
     pub fn prepaint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -563,19 +612,27 @@ impl Steps {
             element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
             element
         };
-        self.stills.iter().map(prepaint).collect()
+        if self.resting.is_empty() {
+            return self.stills.iter().map(prepaint).collect();
+        }
+        self.stills.iter().enumerate().flat_map(|(at, still)| std::iter::once(still).chain(self.cached(at))).map(prepaint).collect()
     }
 
     pub fn paint(&self, scene: &Scene, stills: Vec<AnyElement>, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
-        let mut turning = self.turning.iter();
-        for mut still in stills {
+        let mut stills = stills.into_iter();
+        let mut turning = self.turning.iter().enumerate();
+        while let Some(mut still) = stills.next() {
             still.paint(window, cx);
-            if let Some(items) = turning.next() {
+            let Some((at, items)) = turning.next() else { break };
+            if self.cached(at).is_some() && let Some(mut resting) = stills.next() {
+                resting.paint(window, cx);
+            } else {
                 scene.paint_items(items.clone(), window, cx);
             }
         }
-        scene.mark_parts(&self.turning, &self.painted, window);
+        let active = self.turning.iter().enumerate().filter_map(|(at, items)| self.cached(at).is_none().then_some(items));
+        scene.mark_parts(active, &self.painted, window);
     }
 }
 
