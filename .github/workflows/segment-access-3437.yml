@@ -1,0 +1,117 @@
+name: Diagnose retained segment actions on the original renderer (Loom 3437)
+on:
+  push:
+    branches: [experiment/check-segment-access-3437]
+permissions:
+  contents: read
+env:
+  LOOM_PORTABLE: '1'
+  LOOM_HOST_EFFECTS: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  BASE: 640cd126afb6fcd9e5d808cb22297f39ff927278
+  CANDIDATE: b985e242c31e25638bd3019b5590579574d0d518
+jobs:
+  verify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/Loom
+          ref: b985e242c31e25638bd3019b5590579574d0d518
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify only the diagnostic test changed
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git diff --name-only "$BASE" HEAD)" = "Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift"
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/AccessTests.swift)" = "6e3d82ddeb494aaf3306784a42165424b1753ac4"
+          git diff --check "$BASE" HEAD
+          git diff --numstat "$BASE" HEAD
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qy install pkg-config libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-render0-dev libxcb-xkb-dev libpulse-dev libvulkan-dev libdbus-1-dev libssl-dev libclang-dev libgl1-mesa-dev xvfb xauth fonts-dejavu-core
+      - if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Locate the Windows Swift runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command swiftc.exe).Source
+          $swift = [IO.Path]::GetFullPath("$bin/../../../..")
+          $runtime = "$swift/Runtimes/6.4.4/usr/bin"
+          if (Test-Path "$runtime/swiftCore.dll") { $runtime >> $env:GITHUB_PATH }
+      - name: Build the pinned desktop host with capture
+        id: host
+        working-directory: Devkit/gpui
+        run: |
+          set -euo pipefail
+          swift --version
+          rustc --version
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/loom_gpui.dll.lib target/release/loom_gpui.lib
+          fi
+      - name: Require five passing controls and both specific failures in the new case
+        run: |
+          set -euo pipefail
+          export RUNNER_TEMP="$(cd "$RUNNER_TEMP" && pwd)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            run=(bash Devkit/desktop/windows/test.sh)
+          else
+            run=(xvfb-run -a swift test --package-path Devkit/desktop)
+          fi
+          controls='testATabGroupReadsItsTabsAndPicksOneOutsideTheStrip|testRevealScrollsTheStripToTheTab|testNamedSegmentsAreARadioGroupWithTheSelectedTitle|testShowMenuOnASegmentOpensTheMenuForThatSegment|testDisabledAndRemovedSegmentsRefuseShowMenu'
+          case_name=testRetainedSegmentActionsDoNotTargetAReplacementWithTheSameTitle
+          log="$RUNNER_TEMP/segment-access.log"
+          set +e
+          "${run[@]}" --jobs 3 --filter "LoomDesktopTests[.]AccessTests/($controls|$case_name)$" > "$log" 2>&1
+          rc=$?
+          set -e
+          tail -50 "$log"
+          git diff --exit-code -- Sources Devkit Tests
+          test "$rc" -eq 1
+          python - "$log" "$case_name" "$controls" <<'PY'
+          from pathlib import Path
+          import re, sys
+          log, case, controls = sys.argv[1:]
+          text = Path(log).read_text(encoding="utf-8", errors="replace")
+          for name in controls.split("|"):
+              if not re.search(r"Test Case '[^'\n]*AccessTests\." + name + r"' passed", text):
+                  sys.exit("Missing passing control " + name)
+          if not re.search(r"Test Case '[^'\n]*AccessTests\." + case + r"' failed", text):
+              sys.exit("Missing failed diagnostic")
+          if "Executed 6 tests, with 2 failures (0 unexpected)" not in text:
+              sys.exit("Unexpected result count")
+          def check(message, *parts):
+              rows = [line for line in text.splitlines() if message in line and case in line and "AccessTests.swift" in line]
+              if len(rows) != 1 or not all(part in rows[0] for part in parts):
+                  sys.exit("Unconfirmed diagnostic: " + message)
+          check("Replacement reused the previous accessibility key", "XCTAssertFalse failed")
+          check("Retained actions reached the replacement", "XCTAssertEqual failed", '["menu 1", "tab 1"]', "[]")
+          print("Original renderer reproduced both identity failures. All five controls passed.")
+          PY
