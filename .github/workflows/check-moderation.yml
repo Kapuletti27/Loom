@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: c9d51eb33f1ae954e1a278824c0721c7234d69b8
+  BASE: 72c3ed5fe53587c52abc0b9299e5a8bef19ad5ad
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
   GIT_CONFIG_VALUE_0: 'git@github.com:'
@@ -40,6 +40,9 @@ jobs:
           git ls-tree HEAD packages/Loom submodules/telegram-ios
           git apply --index --whitespace=error ../experiments/peer-requests/rights.patch
           git diff --cached --check
+          test "$(git write-tree)" = "b31ee33574704e2b5082df2c38e0a81aba733cfe"
+          git fetch -q --no-tags --depth=2 https://github.com/Kapuletti27/telegram-macos.git 093f421c5734a28f02a5e9334c973c0cedbd67ca 04dc9d39c5fd4096a4c168ab218bb9e507d15ffc
+          python3 -B ../experiments/peer-requests/check_rebase.py 72ce832a78ddba28615602cba51a75eb59f9aa93 093f421c5734a28f02a5e9334c973c0cedbd67ca "$BASE" 04dc9d39c5fd4096a4c168ab218bb9e507d15ffc
           git diff --cached --stat
           git diff --cached --numstat -- '*.swift' | awk '{ delta += $1 - $2 } END { print "Swift net", delta; exit(delta > 0) }'
           git grep -nE 'ModerationEligibility|func updateChatRank\(|\.updateChatRank\(|\.setMemberRank\(|\.setMembersHidden\(|\.setMemberRights\(|\.setDefaultRights\(|\.setBoostsToUnrestrict\(|\.setPaidMessagePrice\(|\.setSlowMode\(' -- '*.swift' | cut -c1-210
