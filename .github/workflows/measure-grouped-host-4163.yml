@@ -1,9 +1,13 @@
-name: Windows x64 public Loom API edit in full TelegramHost (4163)
+name: Windows x64 full host timing comparison (#4163)
 on:
   push:
-    branches: [experiment/host-stage-4163-grouped]
+    branches: [experiment/host-timing-pair-4163-windows]
+    paths: ['.github/workflows/measure-grouped-host-4163.yml']
 permissions:
   contents: read
+concurrency:
+  group: full-host-timing-4163
+  cancel-in-progress: false
 env:
   PYTHONUTF8: '1'
   PYTHONUNBUFFERED: '1'
@@ -20,10 +24,6 @@ env:
   GIT_CONFIG_VALUE_3: 'git@github.com:'
 jobs:
   measure:
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [public]
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: windows-2022
     timeout-minutes: 350
@@ -44,12 +44,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: ff768d43616921dba49d55958d731f5e34b702f2
+          ref: 0ee1aada2b82653bb31fabff260d442e2b92a339
           persist-credentials: false
           sparse-checkout: |
             experiments/4163
       - name: Exercise the measurement driver on controlled inputs
-        run: python -B -m unittest discover -s experiments/4163 -v
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne '0ee1aada2b82653bb31fabff260d442e2b92a339') { throw 'Unexpected evidence revision' }
+          python -B -m unittest discover -s experiments/4163 -v
       - name: Prepare NASM and Meson on the hosted machine
         shell: pwsh
         run: |
@@ -89,15 +92,24 @@ jobs:
           git init -q D:/t
           Set-Location D:/t
           git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-          git fetch -q --depth 1 origin cdf1db37a7a71ffe1e3dcf1669b95ee2c5298e4c
+          git fetch -q --depth 1 origin 6884dfa840d54df5a4e3afb10adeebb278990d31
           git checkout -q --detach FETCH_HEAD
           git submodule update --init --depth 1 --jobs 4 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
-          git -C submodules/telegram-ios checkout -q --detach d97259c9d03100d284a1a1fe1da3428795872cfc
+          git -C submodules/telegram-ios checkout -q --detach ab2c2ee06f717e6dbec69c5429e68085cc60f389
           git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
           git submodule status
+          if ((git -C submodules/telegram-ios rev-parse HEAD) -ne 'ab2c2ee06f717e6dbec69c5429e68085cc60f389') { throw 'Unexpected public iOS revision' }
           git -C submodules/telegram-ios rev-parse HEAD
-          if ((git -C packages/Loom rev-parse HEAD) -ne '57fc184eccf4eab2705d6e1e40b7f1ccbf1c0167') { throw 'Unexpected Loom revision' }
+          if ((git -C packages/Loom rev-parse HEAD) -ne '0632493b11fe8f18b3ade96536981f67b4f494f7') { throw 'Unexpected Loom revision' }
+      - name: Audit actual pinned driver and probe source before building
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item -LiteralPath D:/t/packages/TelegramHost/build.py -Destination experiments/4163/build.pinned.py
+          Copy-Item -LiteralPath D:/t/packages/Loom/Sources/LoomCore/VoiceBlob.swift -Destination experiments/4163/VoiceBlob.pinned.swift
+          python -B -m unittest discover -s experiments/4163 -p 'test_host_timing.py' -v
+          python -B -m unittest discover -s experiments/4163 -p 'test_compare_host_timing.py' -v
+          Remove-Item experiments/4163/build.pinned.py,experiments/4163/VoiceBlob.pinned.swift
       - name: Verify toolchain and stage the public engine
         working-directory: D:/t
         run: |
@@ -113,7 +125,7 @@ jobs:
           "$env:ProgramFiles/Git/cmd" >> $env:GITHUB_PATH
           swift --version
           cargo --version
-          python -B tools/engine/stage.py D:/e
+          python -B tools/engine/stage.py --jobs 4 D:/e
           if (-not (Test-Path D:/e/native/Cargo.toml)) { throw 'No engine' }
       - name: Check the product and its dependencies
         working-directory: D:/t
@@ -139,55 +151,42 @@ jobs:
           python -B core-xprojects/calls/calls_windows.py core-xprojects/calls/build --arch x64 --jobs 4 > D:/calls.log 2>&1
           if ($LASTEXITCODE) { Get-Content D:/calls.log -Tail 65; throw 'Call engine build failed' }
           Get-Content D:/calls.log -Tail 16
-      - name: Limit only the cold build to two jobs and diagnose resource bundle failures
+      - name: Build the full app without experimental tracing
         working-directory: D:/t
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $logPath = 'D:/full-2.log'
-          $start = Get-Date
-          Write-Host 'One unmeasured cold build, 2 jobs. Warm series uses 4 jobs throughout.'
-          Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory,FreeVirtualMemory,TotalVisibleMemorySize,TotalVirtualMemorySize
-          python -B packages/TelegramHost/build.py --engine D:/e --jobs 2 > $logPath 2>&1
-          $status = $LASTEXITCODE
-          Get-Content -LiteralPath $logPath -Tail 25
-          $bundle = 'D:/t/packages/TelegramHost/.build/out/Products/Debug-windows-x86_64/LoomStore_LoomDeveloperBridge.bundle'
-          Write-Host "Bundle directory after build = $(Test-Path -LiteralPath $bundle -PathType Container)"
-          if (Test-Path -LiteralPath $bundle) {
-            Get-Item -LiteralPath $bundle -ErrorAction SilentlyContinue | Format-List FullName,Attributes,LastWriteTimeUtc,LinkType
-            Get-ChildItem -LiteralPath $bundle -File -ErrorAction SilentlyContinue | Measure-Object | Select-Object Count
+          $attempt = 0
+          foreach ($jobs in 4,2) {
+            $attempt += 1
+            $logPath = "D:/full-$jobs.log"
+            Write-Host "Building the unmodified application with $jobs jobs"
+            Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory,FreeVirtualMemory,TotalVisibleMemorySize,TotalVirtualMemorySize
+            python -B packages/TelegramHost/build.py --engine D:/e --jobs $jobs > $logPath 2>&1
+            $status = $LASTEXITCODE
+            Get-Content -LiteralPath $logPath -Tail 21
+            if (-not $status) {
+              $app = (Get-Content -LiteralPath $logPath -Tail 1).Trim()
+              if (-not (Test-Path -LiteralPath $app -PathType Leaf) -or (Split-Path $app -Leaf) -ne 'Telegram.exe') { throw 'No app binary' }
+              "LOOM_JOBS=$jobs" >> $env:GITHUB_ENV
+              break
+            }
+            Select-String -LiteralPath $logPath -Pattern '(?i)error:|error [A-Z]+[0-9]+|fatal |panic|322122|failed to|access denied' | Select-Object -First 18
+            $diagnostics = Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue
+            foreach ($ev in $diagnostics) {
+              if ($ev.Message -match '(?i)swift.*\.exe') { $ev.Message.Split([char]10) | Select-Object -First 7 }
+            }
+            if ($attempt -gt 1 -or -not (Select-String -Quiet -LiteralPath $logPath -Pattern '3221226505|3221225477|out of memory|paging file is too small')) { throw 'Full build failed' }
           }
-          if ($status) {
-            Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory,FreeVirtualMemory
-            Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
-            Select-String -LiteralPath $logPath -Pattern '(?i)error: Touch|error: SwiftCompile|LoomDeveloperBridge\.bundle|RadialDust.*\.dia' |
-              Select-Object -Last 12 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(460,$_.Line.Length)) }
-            Select-String -LiteralPath $logPath -Context 6,4 -Pattern '(?i)error:|error [A-Z]+[0-9]+|fatal |panic|322122|failed to|cannot find|access (is )?denied|sharing violation|used by another process|paging file|out of memory|serialized diagnostics file' |
-              Select-Object -First 20 | ForEach-Object {
-                $_.Context.PreContext + $_.Line + $_.Context.PostContext |
-                  ForEach-Object { $_.Substring(0,[Math]::Min(460,$_.Length)) }
-              }
-            Get-WinEvent -FilterHashtable @{LogName='System';Id=2004;StartTime=$start} -ErrorAction SilentlyContinue |
-              Select-Object TimeCreated,ProviderName,Id -First 3
-            Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=$start} -ErrorAction SilentlyContinue |
-              Where-Object { $_.Message -match '(?i)(swift|cmd|lld).*\.exe' } |
-              Select-Object TimeCreated,ProviderName,Id -First 5
-            throw "Cold build failed with status $status before public measurements"
-          }
-          $app = (Get-Content -LiteralPath $logPath -Tail 1).Trim()
-          if (-not (Test-Path -LiteralPath $app -PathType Leaf) -or (Split-Path $app -Leaf) -ne 'Telegram.exe') { throw 'No app binary' }
-          'LOOM_JOBS=4' >> $env:GITHUB_ENV
           git diff --exit-code -- packages/TelegramHost/build.py
           if ($LASTEXITCODE) { throw 'Driver was modified' }
           Get-PSDrive -PSProvider FileSystem | Format-List Name,Free
-      - name: Warm with four jobs then check controls, three public changes and undo
+      - name: Compare unwrapped and instrumented full-driver runs on this worker
         run: |
-          python -B experiments/4163/grouped_host.py D:/t D:/e D:/logs $env:LOOM_JOBS ${{ matrix.scenario }}
-          if ($LASTEXITCODE) { throw 'Output measurement failed' }
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B experiments/4163/compare_host_timing.py D:/t D:/e D:/logs $env:LOOM_JOBS
           git -C D:/t/packages/Loom diff --exit-code HEAD -- Sources/LoomCore/VoiceBlob.swift
-          if ($LASTEXITCODE) { throw 'Loom source changed' }
           git -C D:/t diff --exit-code HEAD -- packages/TelegramHost/build.py
-          if ($LASTEXITCODE) { throw 'Driver changed' }
       - name: Preserve observed compiler and linker actions in the job log
         if: always()
         run: |
@@ -200,8 +199,8 @@ jobs:
             }
             if (Test-Path D:/logs/results.jsonl) { Get-Content D:/logs/results.jsonl }
           }
-          if (Test-Path D:/full-2.log) {
-            Select-String -Path D:/full-2.log -Pattern 'Compiling |Emitting module|Linking |VoiceBlob\.swift' | Select-Object -First 12 -ExpandProperty Line
+          if (Test-Path D:/full-4.log) {
+            Select-String -Path D:/full-4.log -Pattern 'Compiling |Emitting module|Linking |VoiceBlob\.swift' | Select-Object -First 12 -ExpandProperty Line
           }
       - name: Show selected failure diagnostics
         if: failure()
