@@ -75,7 +75,8 @@ public final class Look {
     var changes: ShownContent?
     var children: SwappedChildren?
     var first: FirstPicture?
-    var digits: CodeDigits?
+    var fieldContent: AnyObject?
+    var digits: CodeDigits? { fieldContent as? CodeDigits }
     var roll: TextRoll?
     var asked: CGSize?
     let hasParticleOverlay: Bool
@@ -89,7 +90,7 @@ public final class Look {
     let path: LoomTextPathSpec?
     let scrollPath: LoomScrollPath?
     var pathText: TextAlongPath?
-    var tiles: (generation: UInt64, draw: HostedText.Tiles)?
+    var tiles: (text: HostedText, draw: HostedText.Tiles)?
     var outline: PathShape?
     var pause = LoomPausedLoop()
 
@@ -145,7 +146,7 @@ public final class Look {
 
     static func blur(_ radius: Double, limit: Double = Double(LoomTrust.app.blurLimit)) -> Double { min(limit, max(0, radius)) }
 
-    private static func draws(_ kind: NodeKind) -> Bool {
+    static func draws(_ kind: NodeKind) -> Bool {
         switch kind {
         case .vstack, .hstack, .zstack, .spacer, .button, .scroll, .hscroll, .list, .hlist, .grid, .wrap, .fits, .rect, .circle, .conditional, .forEach, .group, .bind: return false
         default: return true

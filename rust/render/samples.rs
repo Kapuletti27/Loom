@@ -7,7 +7,7 @@ use super::{
 pub(in crate::desktop) use super::soft::loom_image_blur;
 pub use loom_render::sampling::Sampling;
 use loom_render::sampling::{Step, bytes, gray_bgra, sample};
-use std::{collections::HashMap, marker::PhantomData, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, marker::PhantomData, rc::Rc};
 
 const KEEP: usize = 2;
 
@@ -69,14 +69,14 @@ pub struct Samples {
     owner: PhantomData<Rc<()>>,
 }
 
-fn dimensions(id: u32) -> [usize; 2] {
+pub(in crate::desktop) fn dimensions(id: u32) -> [usize; 2] {
     [
         loom_image_width(id) as usize,
         loom_image_height(id) as usize,
     ]
 }
 
-fn copy(id: u32, size: [usize; 2]) -> Option<Vec<u8>> {
+pub(in crate::desktop) fn copy(id: u32, size: [usize; 2]) -> Option<Vec<u8>> {
     let mut pixels = vec![0; bytes(size).ok()?];
     still::loom_image_read(id, pixels.as_mut_slice().into()).then_some(pixels)
 }
@@ -93,6 +93,18 @@ fn make(pixels: &[u8], width: usize, registered: Option<LottieImage>) -> Option<
         let ticket = still::loom_image_derive(pixels.into(), width);
         (ticket.id != 0).then_some(CopyImage::Still(ticket))
     }
+}
+
+thread_local! {
+    static DRAWN: RefCell<Samples> = RefCell::default();
+}
+
+pub fn swap(samples: &mut Samples) {
+    DRAWN.with_borrow_mut(|drawn| std::mem::swap(drawn, samples));
+}
+
+pub fn drawn(id: u32, sampling: Sampling, shown: [f64; 2]) -> u32 {
+    DRAWN.with_borrow_mut(|samples| samples.picture(id, sampling, shown))
 }
 
 impl Samples {
@@ -115,6 +127,11 @@ impl Samples {
                 entries.drain(..entries.len() - KEEP);
             }
         }
+    }
+
+    pub fn begin_drawing(&mut self) {
+        self.begin_frame();
+        self.entries.retain(|&id, entry| loom_image_stamp(id) == entry.stamp);
     }
 
     pub fn discard(&mut self, id: u32) {

@@ -26,7 +26,7 @@ impl TimeValue {
     fn last(self) -> usize {
         1 + usize::from(self.seconds.is_some())
     }
-    fn limit(index: usize) -> i64 {
+    pub fn limit(index: usize) -> i64 {
         if index == 0 { 23 } else { 59 }
     }
 }
@@ -281,6 +281,11 @@ impl Default for ColorPicker {
 }
 
 impl ColorPicker {
+    pub(crate) fn local(layer: Frame, point: Point) -> (Point, ColorGeometry) {
+        let p = Point { x: point.x - layer.x, y: point.y - layer.y };
+        (p, ColorGeometry::new(layer.width, layer.height))
+    }
+
     pub fn show(
         &mut self,
         text: &str,
@@ -297,19 +302,20 @@ impl ColorPicker {
             }
             (size == 6).then(|| &hex[..size])
         };
-        let Some(next) = digits
+        let next = digits
             .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .and_then(|s| u32::from_str_radix(s, 16).ok())
-        else {
-            return Ok(());
-        };
-        if self.shown != Some(next) {
-            if self.shown.is_none() || next != codec.pack(self.color) {
-                self.color = codec.unpack(next);
-            }
-            self.shown = Some(next);
-        }
+            .and_then(|s| u32::from_str_radix(s, 16).ok());
+        self.show_rgb(next, codec);
         Ok(())
+    }
+    pub(crate) fn show_rgb(&mut self, next: Option<u32>, codec: &impl ColorComponents) -> Hsv {
+        if let Some(rgb) = next && self.shown != next {
+            if self.shown.is_none() || rgb != codec.pack(self.color) {
+                self.color = codec.unpack(rgb);
+            }
+            self.shown = next;
+        }
+        self.color
     }
     pub fn press(
         &mut self,
@@ -344,6 +350,9 @@ impl ColorPicker {
     pub fn release(&mut self, codec: &impl ColorComponents) -> Option<u32> {
         self.part.take().map(|_| codec.pack(self.color))
     }
+    pub(super) fn is_tracking(&self) -> bool {
+        self.part.is_some()
+    }
     pub fn cancel(&mut self) {
         self.part = None;
     }
@@ -352,6 +361,7 @@ impl ColorPicker {
 use super::characters::{Characters, Clusters};
 use super::field::FieldError;
 use crate::{
+    layout::box_model::Size,
     model::Value,
     session::Input,
     values::{Result as ValueResult, Values},
@@ -456,6 +466,21 @@ pub struct TimeLayout {
     pub separators: [Frame; 2],
 }
 impl TimeLayout {
+    pub const FONT_SIZE: f32 = 13.;
+    pub const FONT_WEIGHT: f32 = 400.;
+
+    pub fn measured<E>(time: TimeValue, size: Point, mut line: impl FnMut(&str) -> Result<Size, E>) -> Result<Self, E> {
+        let mut fields = Vec::with_capacity(3);
+        for digits in time.digits() {
+            let text = line(&digits)?;
+            fields.push(Point { x: text.width.ceil() + 6., y: text.height + 4. });
+        }
+        let colon = line(":")?;
+        let mut layout = Self::default();
+        layout.update(size, &fields, Point { x: colon.width.ceil(), y: colon.height });
+        Ok(layout)
+    }
+
     pub fn update(&mut self, size: Point, fields: &[Point], separator: Point) -> bool {
         self.fields.clear();
         let [hours, minutes, seconds @ ..] = fields else {

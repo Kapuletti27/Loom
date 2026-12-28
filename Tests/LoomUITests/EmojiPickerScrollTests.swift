@@ -21,9 +21,11 @@ final class EmojiPickerScrollTests: LoomUITestCase {
 
     override func tearDown() {
         made = [:]
+        LoomPipelineHost.skipsStableHostedPlayback = true
+        #if !LOOM_NO_SWIFT_ENGINE
         Renderer.skipsCoveredGridWalks = true
-        Renderer.skipsStableHostedPlayback = true
         Renderer.skipsUnchangedRevisits = true
+        #endif
         super.tearDown()
     }
 
@@ -39,8 +41,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
             }
         }
         keepWindow(view)
-        view.runtime.set("items", .list(items))
-        view.updateNow()
+        set(view, "items", .list(items))
         view.refreshInlinePlayback()
         return (view, made)
     }
@@ -82,17 +83,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         return out
     }
 
-    private func pixels(_ view: LoomView) throws -> Data {
-        let scale: CGFloat = 2
-        let size = view.bounds.size
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * scale)
-        context.scaleBy(x: scale, y: -scale)
-        view.renderer.root.render(in: context)
-        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
-    }
-
     private func finishPrefetch(_ view: LoomView) {
         let deadline = Date(timeIntervalSinceNow: 10)
         while view.hasPendingPrefetch, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005)) }
@@ -116,6 +106,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         XCTAssertGreaterThan(pin.dy, 0)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     @MainActor func testCoveredGridScrollMatchesAFullWalk() throws {
         func run(skips: Bool) throws -> (layers: [String], pixels: Data, pin: CGFloat, renders: Int) {
             Renderer.skipsCoveredGridWalks = skips
@@ -139,6 +130,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         XCTAssertEqual(fast.pixels, full.pixels)
         XCTAssertEqual(fast.pin, full.pin, accuracy: 0.5)
     }
+    #endif
 
     @MainActor func testCellsEnteringAndLeavingTheViewportGainAndLoseLayers() throws {
         let (view, _) = try host(grid, items: cells(300))
@@ -196,7 +188,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         LoomFrameClock.assumeVisible = true
         defer { LoomFrameClock.assumeVisible = assumed }
         func snapshot(skips: Bool) throws -> [String: Bool] {
-            Renderer.skipsStableHostedPlayback = skips
+            LoomPipelineHost.skipsStableHostedPlayback = skips
             let (view, players) = try host(grid, items: cells(160, animated: true), players: true)
             let scroll = try XCTUnwrap(view.firstScroll())
             for _ in 0..<24 { view.scroll(scroll, by: 7) }
@@ -231,13 +223,11 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         let scroll = try XCTUnwrap(view.element(id: "grid"))
         view.scroll(scroll, by: 120)
         items.insert(.record(["id": .int(999), "header": .bool(false), "title": .string("n"), "animated": .bool(true), "hue": .int(3)]), at: 2)
-        view.runtime.set("items", .list(items))
-        view.updateNow()
+        set(view, "items", .list(items))
         view.refreshInlinePlayback()
         XCTAssertNotNil(view.element(id: "c999"))
         items.remove(at: 2)
-        view.runtime.set("items", .list(items))
-        view.updateNow()
+        set(view, "items", .list(items))
         try XCTUnwrap(view.window).setContentSize(NSSize(width: 300, height: 420))
         view.layoutSubtreeIfNeeded()
         view.updateNow()

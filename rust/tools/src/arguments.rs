@@ -1,6 +1,7 @@
 use crate::{
     check::Environment,
     profile::{Profile, manifest},
+    runner::Fonts,
 };
 use loom_compiler::{Prelude, Trust};
 use std::{
@@ -85,6 +86,17 @@ impl<'a> Arguments<'a> {
     }
     pub(crate) fn environment_with(
         &self,
+        observe: impl FnMut(&loom_compiler::libraries::Library, &crate::Value),
+    ) -> Result<Configured, String> {
+        let mut configured = self.environment_from(Environment::default(), observe)?;
+        if let Some((_, source)) = &configured.prelude {
+            configured.env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?)
+        }
+        Ok(configured)
+    }
+    pub(crate) fn environment_from(
+        &self,
+        base: Environment,
         mut observe: impl FnMut(&loom_compiler::libraries::Library, &crate::Value),
     ) -> Result<Configured, String> {
         let trust = match self.values.get("--trust").copied().unwrap_or("app") {
@@ -93,15 +105,15 @@ impl<'a> Arguments<'a> {
             "untrusted" => Trust::Untrusted,
             _ => return Err("--trust takes untrusted, user or app".into()),
         };
-        let mut env = Environment {
-            trust,
-            ..Environment::default()
-        };
+        let mut env = Environment { trust, ..base };
         let mut profile = None;
+        let mut profile_inputs = Vec::new();
         let mut prelude = None;
         if let Some(&dir) = self.values.get("--profile") {
-            let mut p = Profile::load_with(Path::new(dir), &mut observe)
-                .map_err(|e| format!("{dir}: {e}"))?;
+            let mut p = Profile::load_with(Path::new(dir), &mut observe, &mut |path| {
+                profile_inputs.push(path.to_owned());
+            })
+            .map_err(|e| format!("{dir}: {e}"))?;
             if let Some(source) = &p.prelude {
                 prelude = Some((p.prelude_path.clone(), source.clone()));
             }
@@ -109,7 +121,7 @@ impl<'a> Arguments<'a> {
             for lib in &p.libraries {
                 env.libraries.declare(lib.clone())
             }
-            env.modules = std::mem::take(&mut p.modules);
+            env.modules.append(&mut p.modules);
             profile = Some(p);
         }
         if let Some(&path) = self.values.get("--prelude") {
@@ -119,9 +131,6 @@ impl<'a> Arguments<'a> {
                 Some(Path::new(path).canonicalize().map_err(|e| e.to_string())?),
                 text,
             ));
-        }
-        if let Some((_, source)) = &prelude {
-            env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?)
         }
         for &path in &self.libraries {
             let (lib, raw) = manifest(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
@@ -133,6 +142,7 @@ impl<'a> Arguments<'a> {
         Ok(Configured {
             env,
             profile,
+            profile_inputs,
             prelude,
             root: self.values.get("--repo").map(PathBuf::from),
         })
@@ -142,8 +152,16 @@ impl<'a> Arguments<'a> {
 pub struct Configured {
     pub env: Environment,
     pub profile: Option<Profile>,
+    pub(crate) profile_inputs: Vec<PathBuf>,
     pub prelude: Option<(Option<PathBuf>, String)>,
     pub root: Option<PathBuf>,
+}
+
+impl Configured {
+    pub fn measured_with(mut self, fonts: Fonts) -> Self {
+        self.env.fonts = fonts;
+        self
+    }
 }
 
 pub const OPTIONS: &[&str] = &["--repo", "--profile", "--prelude", "--library", "--trust"];

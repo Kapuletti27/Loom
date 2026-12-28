@@ -34,13 +34,17 @@ pub struct SceneEffect {
 
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub token_fields: &'a [(u32, crate::token_field::Layer)],
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
+    pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
+    pub edit_menus: &'a [crate::edit_menu::EditMenuDrawing],
     pub scene_pictures: &'a [(u32,u32)],
     pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
-    pub departing_pictures: &'a [(bool, Picture)],
+    pub grouped_media: &'a [(u64, crate::hosted_exit::MediaFrame)],
+    pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
@@ -63,8 +67,25 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn token_field(&self, instance: u32) -> Option<&crate::token_field::Layer> {
+        self.token_fields
+            .iter()
+            .find(|entry| entry.0 == instance)
+            .map(|entry| &entry.1)
+    }
+
+    fn keeps(&self, commands: std::ops::Range<u32>) -> bool {
+        self.text_rows.is_some_and(|(rows, _)| rows.keeps(&commands)) && self.image_rows.is_some_and(|(rows, _)| rows.keeps(&commands))
+    }
+
     fn particle_art(&self, art: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.arts.get(art as usize)?.as_ref()
+    }
+    fn pattern_image(&self, pattern: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.patterns.get(pattern as usize)?.as_ref()
+    }
+    fn row_icon(&self, label: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.row_icons.get(&label)
     }
     fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.masks.get(&operand)
@@ -77,6 +98,14 @@ impl Bindings for Prepared<'_> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
     }
 
+    fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] {
+        self.edit_menus
+    }
+
+    fn tooltip(&self) -> Option<DisplayList<'_>> {
+        self.tooltip.map(|tip| tip.list())
+    }
+
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
     }
@@ -85,7 +114,11 @@ impl Bindings for Prepared<'_> {
         self.effects.iter().find(|effect| &*effect.name == name)
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn grouped_media(&self) -> &[(u64, crate::hosted_exit::MediaFrame)] {
+        self.grouped_media
+    }
+
+    fn departing_pictures(&self) -> &[Picture] {
         self.departing_pictures
     }
 
@@ -173,10 +206,21 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn letters(&self, instance: u32, copy: u8) -> Result<crate::page_text::ShownLetters<'_>, Error> {
+        let (rows, expected) = self.text_rows.ok_or(Error::Resource)?;
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.letters(instance, copy)
+    }
+
     fn text_clip(&self, layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(None) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.clip(layer)
+    }
+    fn text_emoji(&self, layer: &DisplayLayer) -> Result<usize, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(0) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.emoji(layer)
     }
     fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
@@ -198,10 +242,20 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.shift(layer)
     }
+    fn text_parts(&self, layer: &DisplayLayer) -> Result<crate::page_text::TextParts<'_>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(Default::default()) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.parts(layer)
+    }
     fn text_icons(&self, layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.icons(layer)
+    }
+    fn reveal_bands(&self, instance: u32) -> Result<Option<&[crate::Frame]>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.reveal_bands(instance)
     }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {
@@ -280,8 +334,11 @@ impl Bindings for Prepared<'_> {
 
 #[derive(Default)]
 pub struct PageResources {
+    pub token_fields: Vec<(u32, crate::token_field::Layer)>,
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
-    pub departing_pictures: Vec<(bool, Picture)>,
+    pub tooltip: Option<crate::tooltip::TooltipDrawing>,
+    pub edit_menus: Vec<crate::edit_menu::EditMenuDrawing>,
+    pub departing_pictures: Vec<Picture>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub effects: Vec<SceneEffect>,
@@ -297,6 +354,9 @@ impl PageResources {
     ) -> PageScene<'a> {
         let revision = snapshot.into();
         prepared.steps = &self.steps;
+        prepared.token_fields = &self.token_fields;
+        prepared.tooltip = self.tooltip.as_ref();
+        prepared.edit_menus = &self.edit_menus;
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;

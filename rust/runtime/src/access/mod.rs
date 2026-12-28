@@ -1,20 +1,41 @@
 mod actions;
 mod allowed;
 mod charts;
+mod code_cells;
 mod content;
+mod fields;
 mod links;
 mod role;
+mod segments;
+mod speech;
+mod time_fields;
+mod tokens;
+mod told;
 
-pub(crate) use actions::perform;
+pub(crate) use actions::{holds, is_movable, list_and_row, moving, perform, turn, waits};
 pub use actions::{OfferedAction, offered_actions, visit_actions};
 pub use allowed::{Allowed, allowed};
+pub use code_cells::{CodeCell, CodeCells, code_cells};
+pub(crate) use fields::is_secret;
+pub use fields::{SpokenField, spoken_field};
 pub use links::{TextLink, text_links};
+pub(crate) use links::answers_pointer;
 pub use role::{Reading, Role};
+pub use segments::{Segment, Segments, segments};
+pub(crate) use speech::PageSpeech;
+pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
+pub(crate) use time_fields::{change_time, time_frames};
+pub use time_fields::{TimeField, TimeFields, time_fields};
+pub(crate) use tokens::answers_press;
+pub(crate) use told::{Teller, ToldPlaces};
+pub use told::{Told, ToldRole};
+pub use tokens::{Token, TokenFrames, Tokens, tokens};
 
+use crate::controls::{charts::ToldChart, page::scroll_position, scroll::ScrollPosition};
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
 use crate::layout::tree::{Kind, NIL};
-use crate::model::Value;
+use crate::model::{Trust, Value};
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result, Values};
 use content::Content;
@@ -22,13 +43,15 @@ use links::Link;
 
 const MAX_NODES: usize = 200_000;
 
-mod key {
+pub(crate) mod key {
     pub const TEXT: u16 = 0;
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
     pub const ON_CHANGE: u16 = 36;
+    pub const MARKERS: u16 = 66;
     pub const BINDING: u16 = 37;
+    pub const HIDDEN: u16 = 41;
     pub const LABEL: u16 = 49;
     pub const DISABLED: u16 = 58;
     pub const ON_MENU: u16 = 61;
@@ -40,6 +63,7 @@ mod key {
     pub const HELP: u16 = 71;
     pub const SPANS: u16 = 125;
     pub const ON_MOVE: u16 = 114;
+    pub const HOLD: u16 = 168;
     pub const ON_LONG_PRESS: u16 = 117;
     pub const ACTION: u16 = 129;
     pub const ON_ACTION: u16 = 130;
@@ -52,7 +76,6 @@ mod key {
     pub const CHART_OPTIONS: u16 = 211;
     pub const SELECTED: u16 = 218;
     pub const ON_PRESS: u16 = 223;
-    pub const OVERLAPPING: u16 = 224;
     pub const SECRET_FIELD: u16 = 241;
     pub const SECRET_TEXT: u16 = 244;
     pub const ON_ADJUST: u16 = 255;
@@ -97,6 +120,16 @@ pub struct AccessNode {
     pub link: Option<String>,
 }
 
+impl AccessNode {
+    pub fn scroll_bar(&self, page: &PageLayout) -> Option<ScrollPosition> {
+        (self.role == Role::ScrollBar).then(|| scroll_position(&page.layout.tree, self.element).0)
+    }
+
+    pub fn has_actions(&self) -> bool {
+        !matches!(self.role, Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens)
+    }
+}
+
 #[derive(Default)]
 struct Spoken {
     label: String,
@@ -124,6 +157,7 @@ struct Reader<'a, 'd, H> {
     session: &'a Session<'d>,
     host: &'a H,
     focus: Option<u32>,
+    drawn_controls: bool,
     around_focus: Vec<u32>,
     nodes: Vec<AccessNode>,
 }
@@ -162,6 +196,38 @@ fn as_string(values: Values<'_>, value: Value) -> Result<Option<String>> {
         Value::String(id) => Some(values.string(id)?.to_owned()),
         _ => None,
     })
+}
+
+pub(crate) fn can_adjust_chart(session: &Session<'_>, instance: u32) -> Result<bool> {
+    Ok(!actions::holds(session, instance, key::DISABLED)? && !actions::waits(session, instance)?)
+}
+
+pub enum SpokenChartChange {
+    Range([f64; 2]),
+    Series(Vec<String>),
+}
+
+pub enum ControlAction {
+    Slider(bool),
+    Segment { index: u32, changed: bool, title: String },
+}
+
+pub fn control_actions(session: &Session<'_>, layout: &PageLayout, instance: u32) -> Result<Vec<ControlAction>> {
+    let props = actions::properties(session, instance)?;
+    let kind = Kind::from_code(session.instances()[instance as usize].kind);
+    let mut result = Vec::new();
+    if kind == Some(Kind::Slider) && actions::last(props, 128).is_some_and(|p| !matches!(p.value, Value::Null))
+        && Allowed::for_item(session, instance, false, false)?.has(Allowed::EDIT) {
+        result.extend([ControlAction::Slider(true), ControlAction::Slider(false)]);
+    }
+    if kind == Some(Kind::Segments) && !actions::holds(session, instance, key::DISABLED)? && !actions::waits(session, instance)? {
+        let Some((titles, _)) = layout.element(instance as usize).and_then(|e| layout.segment_titles(e)) else { return Ok(result) };
+        let index = titles.picked();
+        for (at, title) in titles.labels.iter().enumerate() {
+            result.push(ControlAction::Segment { index: at as u32, changed: Some(at) != index, title: title.clone() });
+        }
+    }
+    Ok(result)
 }
 
 fn items(values: Values<'_>, value: Value) -> Result<&[Value]> {
@@ -247,7 +313,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         for property in self.properties(e)? {
             match (property.key, property.action.is_some()) {
                 (key::ON_TAP, true) => found.tap = true,
-                (key::ON_PRESS, true) => found.press = true,
+                (key::ON_PRESS, true) => found.press = self.session.trust() == Trust::App,
                 (key::ON_ADJUST, true) => found.adjust = true,
                 (key::ROLE, false) => role = property.value,
                 (key::LABEL, false) => found.has_label = true,
@@ -289,7 +355,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         let checkmark = kind == Kind::Image && self.checks(e)?;
         Ok(match Role::infer(kind, traits.adjust, traits.tap, traits.press, labelled, checkmark) {
             Reading::Role(role) => Some(role),
-            Reading::Silent => None,
+            Reading::Silent => (self.drawn_controls && kind == Kind::Image && traits.tap).then_some(Role::Button),
             Reading::Text => {
                 if self.host.offers_text_actions(self.page.instance_of(e)) {
                     return Ok(Some(Role::Group));
@@ -304,7 +370,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                         return Ok(Some(Role::Button));
                     }
                 }
-                if traits.press {
+                if traits.press || self.drawn_controls && traits.tap {
                     return Ok(Some(Role::Button));
                 }
                 let (text, links) = self.styled(e)?;
@@ -441,15 +507,29 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
             }
             Kind::Segments => {
-                view.value = self.segment(e)?.filter(|title| !title.is_empty());
+                view.value = self.segment(e).filter(|title| !title.is_empty());
             }
             kind @ (Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) => {
+                let told = if self.drawn_controls { Some(self.page.told_chart(self.session, e)?) } else { None };
                 let (label, value) = match kind {
-                    Kind::ChartPreview => charts::range(values, self.value(e, key::CHART_RANGE)?, self.page.charts.range(e))?,
-                    Kind::ChartLegend => charts::legend(values, self.value(e, key::SERIES)?)?,
+                    Kind::ChartPreview => {
+                        let shown = match told {
+                            Some(ToldChart::Range(range)) => Some(range),
+                            _ => self.page.charts.range(e),
+                        };
+                        charts::range(values, self.value(e, key::CHART_RANGE)?, shown)?
+                    }
+                    Kind::ChartLegend => match told {
+                        Some(ToldChart::Names(names)) => charts::shown(&names),
+                        _ => charts::legend(values, self.value(e, key::SERIES)?)?,
+                    },
                     _ => {
+                        let count = match told {
+                            Some(ToldChart::Count(count)) => Some(count),
+                            _ => None,
+                        };
                         let options = self.value(e, key::CHART_OPTIONS)?;
-                        charts::plot(values, options, &self.string(e, key::CHART_TYPE)?)?
+                        charts::plot(values, options, &self.string(e, key::CHART_TYPE)?, count)?
                     }
                 };
                 if unnamed {
@@ -493,32 +573,18 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
-    fn segment(&self, e: u32) -> Result<Option<String>> {
-        let values = self.session.values();
-        let options = items(values, self.value(e, key::STEPS)?)?;
-        let value = self.number(e)?;
-        let last = options.len().saturating_sub(1) as f64;
-        let picked = if self.truth(e, key::OVERLAPPING)? || value == -1.0 {
-            let exact = value.trunc();
-            (exact >= 0.0 && exact <= last).then_some(exact as usize)
-        } else {
-            Some(value.clamp(0.0, last) as usize)
-        };
-        let Some(&option) = picked.and_then(|at| options.get(at)) else {
-            return Ok(None);
-        };
-        let field = |name| named(values, option, name).and_then(|v| v.map_or(Ok(None), |v| as_string(values, v)));
-        if let (Some(_), Some(title)) = (field("id")?, field("title")?) {
-            return Ok(Some(title));
-        }
-        values.text(option).map(Some)
+    fn segment(&self, e: u32) -> Option<String> {
+        let (titles, _) = self.page.segment_titles(e)?;
+        titles.labels.get(titles.picked()?).cloned()
     }
 
     fn read_content(&mut self, e: u32, role: Role, name: &str, explicit: Value, view: &mut Spoken) -> Result<()> {
         let values = self.session.values();
         let is_named = Role::named(name).is_some();
         let mut content = Content::default();
-        self.gather(e, &mut content)?;
+        if !self.drawn_controls || !Role::exposes_children(name) {
+            self.gather(e, &mut content)?;
+        }
         let (label, mut details) = content.named(std::mem::take(&mut view.label));
         while details.last().is_some_and(|last| last.chars().all(content::is_chevron)) {
             details.pop();
@@ -619,6 +685,93 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(())
     }
 
+    fn scrolling(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+        let tree = &self.page.layout.tree;
+        if tree.is_pager(e) {
+            return Ok(());
+        }
+        let position = scroll_position(tree, e).0;
+        if position.furthest <= 0. {
+            return Ok(());
+        }
+        if self.nodes.len() >= MAX_NODES {
+            return Err(Error::Limit("access nodes"));
+        }
+        let instance = self.page.instance_of(e);
+        self.nodes.push(AccessNode {
+            element: e,
+            instance,
+            parent,
+            role: Role::ScrollBar,
+            label: self.string(e, key::LABEL)?,
+            value: None,
+            number: Some(position.scrolled_percent()),
+            on: None,
+            help: self.string(e, key::HELP)?,
+            enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,
+            focused: false,
+            link: None,
+        });
+        Ok(())
+    }
+
+    fn tokens(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+        let instance = self.page.instance_of(e);
+        if !tokens::has_tokens(self.session, instance)? {
+            return Ok(());
+        }
+        if self.nodes.len() >= MAX_NODES {
+            return Err(Error::Limit("access nodes"));
+        }
+        self.nodes.push(AccessNode {
+            element: e,
+            instance,
+            parent,
+            role: Role::Tokens,
+            label: String::new(),
+            value: None,
+            number: None,
+            on: None,
+            help: String::new(),
+            enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,
+            focused: false,
+            link: None,
+        });
+        Ok(())
+    }
+
+    fn split_control(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
+        if self.nodes.len() >= MAX_NODES {
+            return Err(Error::Limit("access nodes"));
+        }
+        let instance = self.page.instance_of(e);
+        let mut label = self.string(e, key::LABEL)?;
+        let (role, value) = if self.kind(e) == Kind::CodeField {
+            (Role::CodeField, code_cells::entry(self.session, self.page, instance, e)?.code())
+        } else {
+            if label.is_empty() {
+                label = time_fields::word(self.session, "Time");
+            }
+            let digits: Vec<_> = time_fields::time(self.session, instance)?.digits().collect();
+            (Role::TimePicker, digits.join(":"))
+        };
+        self.nodes.push(AccessNode {
+            element: e,
+            instance,
+            parent,
+            role,
+            label,
+            value: Some(value).filter(|value| !value.is_empty()),
+            number: None,
+            on: None,
+            help: self.string(e, key::HELP)?,
+            enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,
+            focused: false,
+            link: None,
+        });
+        Ok(())
+    }
+
     fn visit(&mut self, e: u32, parent: Option<u32>) -> Result<()> {
         if self.hidden(e) {
             return Ok(());
@@ -626,6 +779,15 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         let mut traits = self.traits(e)?;
         if self.withheld(&traits.role) {
             return Ok(());
+        }
+        if self.drawn_controls && matches!(self.kind(e), Kind::CodeField | Kind::TimePicker) {
+            return self.split_control(e, parent);
+        }
+        if self.drawn_controls && self.kind(e) == Kind::TokenField {
+            self.tokens(e, parent)?;
+        }
+        if self.drawn_controls && traits.role.is_empty() && matches!(self.kind(e), Kind::Scroll | Kind::HScroll) {
+            self.scrolling(e, parent)?;
         }
         let mut parent = parent;
         if let Some(role) = self.role(e, &mut traits)? {
@@ -681,6 +843,16 @@ impl PageLayout {
         host: &impl AccessHost,
         focus: Option<u32>,
     ) -> Result<Vec<AccessNode>> {
+        self.access_rows(session, host, focus, false)
+    }
+
+    pub(crate) fn access_rows(
+        &mut self,
+        session: &Session<'_>,
+        host: &impl AccessHost,
+        focus: Option<u32>,
+        drawn_controls: bool,
+    ) -> Result<Vec<AccessNode>> {
         let root = self.root();
         let focus = focus.and_then(|instance| self.element(instance as usize));
         let mut reader = Reader {
@@ -688,6 +860,7 @@ impl PageLayout {
             session,
             host,
             focus,
+            drawn_controls,
             around_focus: Vec::new(),
             nodes: Vec::new(),
         };
@@ -705,9 +878,15 @@ impl PageLayout {
         for node in nodes.iter_mut() {
             node.focused = false;
         }
+        if nodes.iter().any(|node| matches!(node.role, Role::CodeField | Role::TimePicker) && node.element == current) {
+            return;
+        }
         let parent = |&e: &u32| Some(self.layout.n(e).parent).filter(|&parent| parent != NIL);
         for e in std::iter::successors(Some(current), parent) {
             let is_held = |node: &AccessNode| {
+                if !node.has_actions() {
+                    return false;
+                }
                 if Some(e) == spoken {
                     node.role != Role::StaticText
                         && std::iter::successors(Some(node.element), parent).any(|above| above == e)

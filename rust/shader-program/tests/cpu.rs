@@ -498,6 +498,69 @@ fn a_local_read_before_it_is_written_keeps_what_a_partial_group_left() {
 }
 
 #[test]
+fn a_part_written_alone_is_there_for_an_index_known_only_at_run_time() {
+    let index = Expr::Convert(Scalar::Int, Box::new(x()));
+    let part = |i: u8| {
+        let value = op(Binary::Multiply, x(), Expr::Float(i as f32 + 0.5));
+        Stmt::Assign(0, vec![PathStep::Swizzle(vec![i])], value)
+    };
+    let mut body: Vec<_> = (0..4).map(part).collect();
+    body.push(color(Expr::Index(Box::new(Expr::Local(0)), Box::new(index))));
+    let mut m = Machine::<4>::new(&program(vec![Type::FLOAT4], body)).unwrap();
+    m.set_lanes(Input::Position, &[[0., 1., 2., 3.], [0.; 4]]);
+    assert_eq!(m.run(15)[0], [0., 1.5, 5., 10.5]);
+}
+
+#[test]
+fn a_local_read_before_it_is_written_keeps_what_the_last_run_left() {
+    let body = vec![
+        Stmt::Assign(1, vec![], op(Binary::Add, Expr::Local(0), Expr::Float(0.5))),
+        Stmt::Assign(0, vec![], op(Binary::Multiply, x(), Expr::Float(2.))),
+        color(Expr::Local(1)),
+    ];
+    let mut m = Machine::<4>::new(&program(vec![Type::FLOAT; 2], body)).unwrap();
+    m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
+    assert_eq!(m.run(15)[0], [0.5; 4]);
+    assert_eq!(m.run(15)[0], [2.5, 4.5, 6.5, 8.5]);
+}
+
+#[test]
+fn a_function_called_for_some_points_leaves_the_steps_to_the_others_as_they_are() {
+    let called = |value: Expr| {
+        let helper = Function {
+            parameters: 1,
+            locals: vec![Type::FLOAT; 2],
+            body: vec![
+                Stmt::Assign(1, vec![], op(Binary::Add, Expr::Local(0), Expr::Float(1.))),
+                Stmt::Result(Some(value)),
+            ],
+            returns: Type::FLOAT4,
+        };
+        let near = op(Binary::Less, x(), Expr::Float(1.));
+        let body = vec![
+            Stmt::Branch(near, vec![Stmt::Result(Some(Expr::Call(0, vec![x()])))], vec![]),
+            color(Expr::Float(7.)),
+        ];
+        let entry = Function { parameters: 0, locals: vec![], body, returns: Type::FLOAT4 };
+        Program { functions: vec![helper, entry], ..program(vec![], vec![]) }
+    };
+    let places = [[0.5, 3., 4., 5.], [0.; 4]];
+    let uv = Expr::Construct(Type::FLOAT2, vec![Expr::Local(1), Expr::Float(0.)]);
+    let mut m = Machine::<4>::new(&called(Expr::Sample(Image::Input0, Box::new(uv), None))).unwrap();
+    m.set_lanes(Input::Position, &places);
+    let mut found = vec![];
+    m.run_with(15, &mut |_, _, detail| {
+        found.push(detail);
+        [0.; 4]
+    });
+    assert_eq!(found, [Detail::Step { across: [-1.5, 0.], down: [-1.5, 0.] }]);
+    let slope = Expr::Intrinsic(Intrinsic::Dfdx, vec![Expr::Local(1)]);
+    let mut m = Machine::<4>::with_slopes(&called(Expr::Construct(Type::FLOAT4, vec![slope]))).unwrap();
+    m.set_lanes(Input::Position, &places);
+    assert_eq!(m.run(15)[0], [-1.5, 7., 7., 7.]);
+}
+
+#[test]
 fn a_uniform_choice_reads_a_dynamic_argument_after_a_constant_one() {
     let fixed = |k| Expr::Argument(Box::new(Expr::Int(k)));
     let first = |e| Expr::Swizzle(Box::new(e), vec![0]);
@@ -595,5 +658,194 @@ fn four_values_fill_a_group_of_any_width() {
     for time in [0.5, 2.] {
         m.set_fours(Input::Time, &[[time; 4]]);
         assert_eq!(m.run(255)[0], [1., 2., 3., 4., 1., 2., 3., 4.].map(|v| v + time));
+    }
+}
+
+struct Dice {
+    state: u64,
+    is_entry: bool,
+}
+
+impl Dice {
+    fn roll(&mut self, n: u64) -> u64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.state >> 33) % n
+    }
+    fn value(&mut self, helpers: usize, depth: u32) -> Expr {
+        if depth == 0 || self.roll(5) == 0 {
+            return match self.roll(5) {
+                0 => Expr::Float(self.roll(9) as f32 * 0.5 - 2.),
+                1 if self.is_entry => Expr::Input(Input::Time),
+                2 if self.is_entry => x(),
+                n => Expr::Local(n as usize % 3),
+            };
+        }
+        let less = depth - 1;
+        match self.roll(10) {
+            0 if helpers > 0 => {
+                let at = self.roll(helpers as u64) as usize;
+                Expr::Call(at, vec![self.value(at, less), self.value(helpers, less)])
+            }
+            0 | 1 => op(Binary::Add, self.value(helpers, less), self.value(helpers, less)),
+            2 => op(Binary::Multiply, self.value(helpers, less), Expr::Float(0.75)),
+            3 => op(Binary::Subtract, self.value(helpers, less), self.value(helpers, less)),
+            4 => Expr::Select(
+                Box::new(self.question(helpers, less)),
+                Box::new(self.value(helpers, less)),
+                Box::new(self.value(helpers, less)),
+            ),
+            5 => Expr::Intrinsic(Intrinsic::Fract, vec![self.value(helpers, less)]),
+            6 => Expr::Intrinsic(Intrinsic::Sign, vec![self.value(helpers, less)]),
+            7 => Expr::Intrinsic(Intrinsic::Floor, vec![self.value(helpers, less)]),
+            8 => {
+                let whole = |x| Expr::Convert(Scalar::Uint, Box::new(x));
+                let kinds = [Binary::Add, Binary::Multiply, Binary::Divide, Binary::Remainder];
+                let kind = kinds[self.roll(4) as usize];
+                let (a, b) = (whole(self.value(helpers, less)), whole(self.value(helpers, less)));
+                Expr::Convert(Scalar::Float, Box::new(op(kind, a, b)))
+            }
+            _ => Expr::Intrinsic(Intrinsic::Max, vec![self.value(helpers, less), self.value(helpers, less)]),
+        }
+    }
+    fn question(&mut self, helpers: usize, depth: u32) -> Expr {
+        let less = depth.saturating_sub(1);
+        match self.roll(if depth == 0 { 2 } else { 4 }) {
+            0 => op(Binary::Less, self.value(helpers, less), self.value(helpers, less)),
+            1 => op(Binary::Greater, Expr::Local(1), self.value(helpers, less)),
+            2 => op(Binary::And, self.question(helpers, less), self.question(helpers, less)),
+            _ => op(Binary::Or, self.question(helpers, less), self.question(helpers, less)),
+        }
+    }
+    fn body(&mut self, helpers: usize, depth: u32, loops: usize) -> Vec<Stmt> {
+        let count = 1 + self.roll(3);
+        (0..count)
+            .map(|_| match self.roll(if depth == 0 { 3 } else { 6 }) {
+                4 => {
+                    let question = self.question(helpers, 1);
+                    let mut parts = [(); 2].map(|_| self.body(helpers, depth - 1, loops));
+                    if !self.is_entry && self.roll(3) == 0 {
+                        parts[self.roll(2) as usize].push(Stmt::Result(Some(Expr::Local(2))));
+                    }
+                    let [yes, no] = parts;
+                    Stmt::Branch(question, yes, no)
+                }
+                5 if loops < 2 => {
+                    let mut body = self.body(helpers, depth - 1, loops + 1);
+                    if self.roll(3) == 0 {
+                        let leave = if self.roll(2) == 0 { Stmt::Exit } else { Stmt::Skip };
+                        body.insert(0, Stmt::Branch(self.question(helpers, 1), vec![leave], vec![]));
+                    }
+                    let round = Expr::Convert(Scalar::Float, Box::new(Expr::Local(3 + loops)));
+                    body.push(Stmt::Assign(0, vec![], op(Binary::Add, Expr::Local(0), round)));
+                    Stmt::Loop { slot: 3 + loops, start: -1, count: 1 + self.roll(11) as usize, step: 1, body }
+                }
+                n => Stmt::Assign(n as usize % 3, vec![], self.value(helpers, 3)),
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn random_programs_with_functions_loops_and_choices_answer_alike_for_all_points_and_for_some() {
+    let mut dice = Dice { state: 7, is_entry: false };
+    for round in 0..600 {
+        let helpers = dice.roll(4) as usize;
+        let locals = vec![Type::FLOAT, Type::FLOAT, Type::FLOAT, Type::INT, Type::INT];
+        let mut functions = vec![];
+        dice.is_entry = false;
+        for at in 0..helpers {
+            let mut body = dice.body(at, 2, 0);
+            if dice.roll(4) == 0 {
+                let early = vec![Stmt::Result(Some(Expr::Local(1)))];
+                body.push(Stmt::Branch(dice.question(at, 1), early, vec![]));
+            }
+            body.push(Stmt::Result(Some(dice.value(at, 2))));
+            functions.push(Function { parameters: 2, locals: locals.clone(), body, returns: Type::FLOAT });
+        }
+        dice.is_entry = true;
+        let starts = [x(), Expr::Float(0.5), Expr::Float(-1.)];
+        let mut body: Vec<_> = (0..).zip(starts).map(|(i, v)| Stmt::Assign(i, vec![], v)).collect();
+        body.extend(dice.body(helpers, 3, 0));
+        body.push(color(op(Binary::Add, Expr::Local(0), Expr::Local(1))));
+        functions.push(Function { parameters: 0, locals, body, returns: Type::FLOAT4 });
+        let p = Program { functions, ..program(vec![], vec![]) };
+        p.validate().unwrap();
+        let mut m = Machine::<8>::new(&p).unwrap();
+        let alone = Machine::<1>::new(&p).unwrap();
+        assert_eq!(format!("{:?}", m.with_lanes::<1>()), format!("{alone:?}"), "program {round}");
+        assert_eq!(format!("{:?}", alone.with_lanes::<8>()), format!("{m:?}"), "program {round}");
+        for time in [0., 0.7, -1.3] {
+            m.set(Input::Time, &[time]);
+            let spots = std::array::from_fn(|i| i as f32 * 0.6 - 1.7 + time * 0.1);
+            let mut run = |mask| {
+                m.set_lanes(Input::Position, &[spots, [0.; 8]]);
+                m.run(mask)[0]
+            };
+            let whole = run(0xff);
+            for mask in [0x0f, 0xf0, 0x5a, 0x01, 0x80] {
+                let some = run(mask);
+                for i in (0..8).filter(|i| mask & 1 << i != 0) {
+                    let is_same = whole[i].to_bits() == some[i].to_bits() || whole[i].is_nan() && some[i].is_nan();
+                    assert!(is_same, "program {round} at {time}, point {i}: {} and {}", whole[i], some[i]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rounds_that_no_point_needs_are_counted_as_spared_work() {
+    let round = Expr::Convert(Scalar::Float, Box::new(Expr::Local(0)));
+    let searching = |slot, end: Expr, body: Vec<Stmt>| {
+        let leave = Stmt::Branch(op(Binary::GreaterEqual, round.clone(), end), vec![Stmt::Exit], vec![]);
+        Stmt::Loop { slot, start: 0, count: 100, step: 1, body: [vec![leave], body].concat() }
+    };
+    let whole = |body| Function { parameters: 0, locals: vec![Type::INT], body, returns: Type::FLOAT4 };
+    let helper = whole(vec![searching(0, Expr::Float(9.), vec![]), color(round.clone())]);
+    let entry = whole(vec![searching(0, x(), vec![]), color(op(Binary::Add, round.clone(), Expr::Call(0, vec![]))) ]);
+    let p = Program { functions: vec![helper, entry], ..program(vec![], vec![]) };
+    let mut m = Machine::<4>::with_priced_loops(&p, &[1000, 1]).unwrap();
+    m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
+    for times in 1..=2 {
+        assert_eq!(m.run(15)[0], [10., 11., 12., 13.]);
+        assert_eq!(m.spared(), times * (90 * 1000 + 95));
+    }
+    m.set_lanes(Input::Position, &[[200.; 4], [0.; 4]]);
+    m.run(15);
+    assert_eq!(m.spared(), 2 * 95 + 3 * 90 * 1000);
+}
+
+#[test]
+fn floor_fract_and_mod_have_the_bits_of_the_standard_functions() {
+    let two = || Expr::Swizzle(Box::new(Expr::Input(Input::Position)), vec![1]);
+    let call = |k, args| Expr::Intrinsic(k, args);
+    let body = vec![Stmt::Result(Some(Expr::Construct(
+        Type::FLOAT4,
+        vec![
+            call(Intrinsic::Floor, vec![x()]),
+            call(Intrinsic::Fract, vec![x()]),
+            call(Intrinsic::Mod, vec![x(), two()]),
+            Expr::Float(1.),
+        ],
+    )))];
+    let mut m = Machine::<16>::new(&program(vec![], body)).unwrap();
+    let edges = [0., 0.5, 1., 1.5, 2.5, 8388607.5, 8388608., 8388609., 1e30, f32::INFINITY, f32::MIN_POSITIVE, 1e-45];
+    let near = edges.iter().flat_map(|x: &f32| [x.to_bits().saturating_sub(1), x.to_bits(), x.to_bits() + 1]);
+    let bits: Vec<u32> = near.chain((0..1 << 31).step_by(65_521)).flat_map(|x| [x, x | 1 << 31]).collect();
+    for group in bits.chunks(16) {
+        let a: [f32; 16] = std::array::from_fn(|i| f32::from_bits(group[i % group.len()]));
+        let b = a.map(|x| x * 0.3 + 1.);
+        m.set_lanes(Input::Position, &[a, b]);
+        for mask in [0xffff, 0x7ffe] {
+            let found = m.run(mask);
+            for i in (0..16).filter(|i| mask & 1 << i != 0) {
+                let (x, y) = (a[i], b[i]);
+                let expected = [x.floor(), x - x.floor(), x - y * (x / y).floor()];
+                for (found, expected) in found.iter().map(|v| v[i]).zip(expected) {
+                    let is_same = found.to_bits() == expected.to_bits() || found.is_nan() && expected.is_nan();
+                    assert!(is_same, "{x:e} {y:e}: {found:e} {expected:e}");
+                }
+            }
+        }
     }
 }

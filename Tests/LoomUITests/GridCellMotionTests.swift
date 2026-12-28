@@ -21,7 +21,9 @@ final class GridCellMotionTests: LoomUITestCase {
             \(boxed ? "}.background(.surface)" : "")
         }.id("grid")
         """), context: LoomUIContext(theme: dark ? .dark : .light, localize: { $0 }), frame: NSRect(origin: .zero, size: size))
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenDrawnBoxes = flattens
+        #endif
         view.renderer.scale = 2
         view.structuralAnimation = 0.25
         try show(Array(0..<count), in: view, animated: false)
@@ -59,15 +61,6 @@ final class GridCellMotionTests: LoomUITestCase {
         window.orderFrontRegardless()
         windows.append(window)
         CATransaction.flush()
-    }
-
-    private func pixels(_ view: LoomView) throws -> Data {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * 2)
-        context.scaleBy(x: 2, y: -2)
-        view.renderer.root.render(in: context)
-        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
     }
 
     func testABareCellAndASolidOneAreOneLayer() throws {
@@ -320,7 +313,9 @@ final class GridCellMotionTests: LoomUITestCase {
             }
         }
         """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(origin: .zero, size: size))
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenDrawnBoxes = flattens
+        #endif
         view.runtime.set("ids", .list((0..<100).map { .int($0) }))
         view.updateNow()
         return view

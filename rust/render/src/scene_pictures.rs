@@ -1,5 +1,6 @@
 use crate::{
     Frame,
+    geometry::Edges,
     list::{Error, Revision},
     runtime::Snapshot,
     turns::OpenTurns,
@@ -25,15 +26,18 @@ use world::{Live, World};
 pub type GlyphAtlasBuilder = fn(&ShaderGlyphAtlas, f64) -> Option<GlyphAtlas>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ElementTexture<'a> {
+pub struct NamedTexture<'a> {
     pub consumer: u32,
     pub id: &'a str,
     pub is_reduced: bool,
+    pub asset: Option<[f64; 2]>,
 }
 
+#[derive(Default)]
 pub struct ShownTexture {
-    pub picture: FillPicture,
+    pub picture: Option<FillPicture>,
     pub is_moving: bool,
+    pub is_awaited: bool,
 }
 
 pub struct SceneImage {
@@ -173,6 +177,7 @@ impl SceneClock {
 
 struct Retained {
     inputs: SceneInputs,
+    drawn: Option<Drawn>,
     identity: u64,
     world: Arc<World>,
     raster: Renderer,
@@ -180,6 +185,12 @@ struct Retained {
     sprites: Vec<String>,
     models: usize,
     dark: bool,
+}
+
+struct Drawn {
+    pixels: Arc<[u8]>,
+    time: f64,
+    is_rough: bool,
 }
 
 pub struct DocumentEffect {
@@ -198,6 +209,8 @@ pub struct ScenePictures {
     session: Option<u64>,
     has_scene3d: bool,
     fills_active: bool,
+    awaits: bool,
+    sharpens: bool,
     retained: Vec<Retained>,
     scratch: SceneInputs,
     fills: loom_scene_3d::DocumentFills,
@@ -234,7 +247,11 @@ impl ScenePictures {
     }
 
     pub fn refining(&self) -> bool {
-        self.retained.iter().any(|r| r.raster.refining())
+        self.sharpens || self.retained.iter().any(|r| r.raster.refining())
+    }
+
+    pub fn awaits(&self) -> bool {
+        self.awaits
     }
 
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
@@ -280,13 +297,15 @@ impl ScenePictures {
         capture: bool,
         mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
         mut sprite: impl FnMut(&str) -> Option<PanelTexture>,
-        mut element_texture: impl FnMut(ElementTexture<'_>) -> Result<Option<ShownTexture>, Error>,
+        mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
+        if self.revision == Some(stamp) && !self.refining() {
             return Ok(false);
         }
         self.revision = None;
+        self.awaits = false;
+        self.sharpens = false;
         self.images.clear();
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
@@ -310,6 +329,7 @@ impl ScenePictures {
                 }
             } else {
                 let mut turns = OpenTurns::default();
+                let window = Edges { left: 0., top: 0., right: snapshot.viewport.width, bottom: snapshot.viewport.height };
                 let mut containers = None;
                 if !scene.shaders.is_empty() || self.fills_active {
                     self.fills.begin(snapshot.session);
@@ -321,7 +341,7 @@ impl ScenePictures {
                 }
                 turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
-                    let magnitude = turns.scale(scene, snapshot.layout, scale);
+                    let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -330,15 +350,26 @@ impl ScenePictures {
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
                     let mut pictures = FillPictures::default();
+                    let mut shows_element = false;
                     for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
-                        if let Some(ShaderTexture { source: TextureSource::Element(id), filter, .. }) = texture {
-                            let is_reduced = *filter == TextureFilter::Trilinear;
-                            if let Some(found) = element_texture(ElementTexture { consumer: cmd.element, id, is_reduced })? {
-                                *shown = Some(found.picture);
-                                pictures.is_moving |= found.is_moving;
-                            }
+                        let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
+                        let (id, asset) = match source {
+                            TextureSource::Element(id) => (id, None),
+                            TextureSource::Asset(name) => (name, Some(FillPicture::asked(size, magnitude))),
+                            TextureSource::Numbers { .. } => continue,
+                        };
+                        let is_reduced = *filter == TextureFilter::Trilinear;
+                        if let Some(found) = named_texture(NamedTexture { consumer: cmd.element, id, is_reduced, asset })? {
+                            *shown = found.picture;
+                            pictures.is_moving |= found.is_moving;
+                            self.awaits |= found.is_awaited;
+                            shows_element |= asset.is_none();
                         }
                     }
+                    if shows_element && self.fills.changes(element, program, size, magnitude, &pictures) {
+                        pictures.is_moving = true;
+                    }
+                    self.sharpens |= shows_element && pictures.is_moving && !program.moving;
                     if let Some(image) = self.fills.render_with_pictures(
                         snapshot.session,
                         element,
@@ -367,7 +398,7 @@ impl ScenePictures {
                 if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
                     continue;
                 }
-                let magnitude = turns.scale(scene, snapshot.layout, scale);
+                let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };
@@ -402,6 +433,7 @@ impl ScenePictures {
                     };
                     self.retained.push(Retained {
                         inputs: SceneInputs::default(),
+                        drawn: None,
                         identity,
                         raster: Renderer::default(),
                         ascii: None,
@@ -434,12 +466,16 @@ impl ScenePictures {
                 }
                 state.models = self.models.len();
                 let elapsed = world.clock.tick(now);
-                let refine = !std::mem::take(&mut world.moved)
+                let mut is_captured = false;
+                let is_same = !std::mem::take(&mut world.moved)
                     && !state.inputs.0.is_empty()
                     && (elapsed == 0. || !world.lively)
                     && size == world.size
                     && world.document.driver.raster_size == Some([width, height])
-                    && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
+                    && {
+                        is_captured = self.scratch.capture(snapshot, cmd.instance as usize).is_some();
+                        is_captured
+                    }
                     && self.scratch.0 == state.inputs.0;
                 world.document.driver.glyphs_available = self.glyph_mask.is_some();
                 world.document.driver.glyph_mask = self.glyph_mask;
@@ -477,10 +513,12 @@ impl ScenePictures {
                         wanted.push(name.to_owned());
                     }
                 }
+                let mut has_other_sprites = false;
                 state.sprites.retain(|old| {
                     let keep = wanted.iter().any(|name| name == old);
                     if !keep {
                         world.document.driver.texture(old, None);
+                        has_other_sprites = true;
                     }
                     keep
                 });
@@ -490,6 +528,7 @@ impl ScenePictures {
                     {
                         world.document.driver.texture(&name, Some(&tex));
                         state.sprites.push(name);
+                        has_other_sprites = true;
                     }
                 }
                 if !panels.is_empty() {
@@ -514,8 +553,19 @@ impl ScenePictures {
                     .map_err(|_| Error::Resource)?;
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
-                let refine = refine && (elapsed == 0. || !lively) && !drawn.picture.view.ascii;
-                let pixels = if drawn.picture.view.ascii {
+                let is_same = is_same && (elapsed == 0. || !lively);
+                let refine = is_same && state.raster.refining() && !drawn.picture.view.ascii;
+                let time = drawn.picture.detail.time;
+                let kept = state.drawn.as_ref().filter(|old| {
+                    is_same
+                        && !refine
+                        && !has_other_sprites
+                        && (old.is_rough || !drawn.reads_time || old.time == time)
+                });
+                let is_kept = kept.is_some();
+                let pixels = if let Some(old) = kept {
+                    old.pixels.clone()
+                } else if drawn.picture.view.ascii {
                     state.ascii.get_or_insert_with(Default::default).draw(
                         &mut state.raster, drawn.picture, [width, height],
                         drawn.ascii.ok_or(Error::Resource)?,
@@ -533,12 +583,16 @@ impl ScenePictures {
                 };
                 let duration = start.elapsed().as_secs_f64();
                 world.lively = lively;
-                if !refine || state.raster.refining() {
+                if !is_kept && (!refine || state.raster.refining()) {
                     world.clock.painted(now, duration, capture);
                 }
-                if !refine {
+                if !is_kept {
+                    let is_rough = refine || state.raster.refining();
+                    state.drawn = Some(Drawn { pixels: pixels.clone(), time, is_rough });
+                }
+                if !refine && !is_kept {
                     state.inputs.0.clear();
-                    if state.raster.refining() && self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                    if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
                         std::mem::swap(&mut state.inputs, &mut self.scratch);
                     }
                 }
@@ -569,7 +623,7 @@ impl ScenePictures {
             });
             first.world.0.lock().map_err(|_| Error::Resource)?.more = more;
         }
-        self.revision = Some(stamp);
+        self.revision = (!self.awaits).then_some(stamp);
         Ok(true)
     }
 }

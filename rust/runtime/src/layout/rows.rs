@@ -196,6 +196,9 @@ impl Rows {
             self.full_grid = false;
         }
         self.elements.clear();
+        if count > self.elements.capacity() {
+            self.elements.reserve_exact(count + (count / 8).max(64));
+        }
         self.elements.resize(count, NIL);
     }
 
@@ -230,9 +233,15 @@ impl Rows {
                 }
             })
             .collect();
+        if new_end > old_end {
+            crate::values::room(&mut self.heights, new_end - old_end);
+        }
         self.heights.splice(start..old_end, middle);
         let moved = old_end != new_end;
         if moved {
+            if new_end > old_end {
+                crate::values::room(&mut self.offsets, new_end - old_end);
+            }
             self.offsets.splice(start..old_end, std::iter::repeat_n(0.0, new_end - start));
         }
         if new_end > start || old_end > start {
@@ -445,11 +454,43 @@ impl Rows {
         }
         Some(self.offsets.partition_point(|&offset| offset <= y).saturating_sub(1))
     }
+
+    pub fn has_cells(&self) -> bool {
+        self.cells.is_some()
+    }
+
+    pub fn cell_at(&self, point: Point) -> Option<usize> {
+        let cells = self.cells?;
+        let last = self.index_at(max(point.y, *self.offsets.first()?))?;
+        let (start, is_header) = self.section_start(last);
+        if is_header {
+            return Some(last);
+        }
+        let start = last - (last - start) % cells.columns;
+        let pitch = cells.width + cells.spacing;
+        if pitch == 0.0 || point.x.is_nan() {
+            return Some(start);
+        }
+        let column = ((point.x + cells.spacing / 2.0) / pitch).clamp(0.0, (cells.columns - 1) as f64) as usize;
+        Some((start + column).min(last))
+    }
 }
 
 #[cfg(test)]
 mod hint_tests {
     use super::*;
+
+    fn apply_reflow(rows: &mut Rows) {
+        let from = rows.reflow_from;
+        let through = rows.reflow_through.unwrap().min(rows.count() - 1).max(from);
+        let start = if from == 0 {
+            rows.base
+        } else {
+            rows.offsets[from - 1] + rows.heights[from - 1]
+        };
+        rows.reflow(from, start, through, 0.0);
+        rows.clear_reflow();
+    }
 
     #[test]
     fn replacing_a_realized_height_with_a_hint_requires_measurement() {
@@ -462,5 +503,78 @@ mod hint_tests {
         rows.follow(&[1, 2], &[1, 2], 2, Some(Edit {start: 0, old_end: 1, new_end: 1}), false, |_| 81.0);
         assert!(!rows.placed);
         assert_eq!(rows.heights, [81.0, 10.0]);
+    }
+
+    #[test]
+    fn deletion_reflows_the_rows_after_the_removed_range() {
+        let mut rows = Rows::default();
+        rows.elements = (0..6).collect();
+        rows.heights = vec![10.0; 6];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 2, 3, 4, 5],
+            &[0, 1, 4, 5],
+            4,
+            Some(Edit {
+                start: 2,
+                old_end: 4,
+                new_end: 2,
+            }),
+            false,
+            |_| 10.0,
+        );
+        assert_eq!(rows.offsets, [0.0, 10.0, 40.0, 50.0]);
+        assert_eq!(rows.reflow_from, 2);
+        assert_eq!(rows.reflow_through, Some(1));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn insertion_reflows_the_shifted_suffix_and_height_change_reflows_the_tail() {
+        let mut rows = Rows::default();
+        rows.elements = (0..6).collect();
+        rows.heights = vec![10.0; 6];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 2, 3, 4, 5],
+            &[0, 1, 9, 2, 3, 4, 5],
+            7,
+            Some(Edit {
+                start: 2,
+                old_end: 2,
+                new_end: 3,
+            }),
+            false,
+            |_| 10.0,
+        );
+        assert_eq!(rows.reflow_through, Some(2));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+
+        rows.elements = (0..7).collect();
+        rows.heights = vec![10.0; 7];
+        rows.offsets = vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0];
+        rows.valid = true;
+        rows.placed = true;
+        rows.follow(
+            &[0, 1, 9, 2, 3, 4, 5],
+            &[0, 1, 9, 2, 3, 4, 5],
+            7,
+            Some(Edit {
+                start: 2,
+                old_end: 3,
+                new_end: 3,
+            }),
+            false,
+            |at| if at == 2 { 20.0 } else { 0.0 },
+        );
+        assert_eq!(rows.reflow_through, Some(2));
+        apply_reflow(&mut rows);
+        assert_eq!(rows.offsets, [0.0, 10.0, 20.0, 40.0, 50.0, 60.0, 70.0]);
     }
 }

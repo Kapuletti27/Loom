@@ -255,6 +255,49 @@ class PixelComparison(unittest.TestCase):
     def test_view_size_mismatch_retries_with_drawing_replies(self):
         self.check_repeated_replies(b"widthState", "drawing-hosts")
 
+    def test_keyboard_action_missing_after_view_size_retry_uses_the_drawn_calls(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(b"widthState")
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            error = "unrecorded host call after keyboard step: UnboundFunction(4)"
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[0] == "swift" and isinstance(command[-1], Path):
+                    command[-1].write_bytes(command[1].encode())
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                rust = command[0] == "rust"
+                stale = rust and command[2] == bundle / "hosts"
+                if rust and not stale:
+                    if command[2].read_bytes() == b"drawing-hosts":
+                        raise ValueError(error)
+                    self.assertEqual(command[2].read_bytes(), b"pixels")
+                    self.assertEqual(env["LOOM_PROOF_DRAWING_HOSTS"], "1")
+                data = bytearray()
+                for step in range(2):
+                    color = int(stale or (rust and step == 1 and scale == 2))
+                    pixels = bytes([color, 2, 3, 255, 5, 6, 7, 255]) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(result["1"]["status"], "equal")
+            self.assertEqual(result["1"]["nonuniformFrames"], 2)
+            self.assertEqual(result["2"]["status"], "different")
+            self.assertEqual(result["2"]["step"], 1)
+            for scale in ("1", "2"):
+                self.assertEqual(result[scale]["drawingError"], error)
+
     def test_a_page_that_measures_text_is_repeated_with_the_sizes_of_its_drawing(self):
         self.check_repeated_replies(b"text.measure", "pixels")
 
@@ -529,6 +572,34 @@ class PixelComparison(unittest.TestCase):
             diff = compare(io.BytesIO(stream), io.BytesIO(changed), 2, scale, [])
             self.assertEqual((diff["step"], diff["x"], diff["y"]), (1, width - 1, height - 1))
             self.assertEqual((diff["swiftRGBA"], diff["rustRGBA"]), ([0, 1, 2, 3], [0, 1, 2, 4]))
+
+    def test_count_pixels_continues_across_rows_and_steps_and_checks_the_end(self):
+        blank = bytes(2 * 33 * 4)
+        first = b"\x01\x02\x03\x04" + blank[4:-1] + b"\xff"
+        last = blank[:-4] + b"\x05\x06\x07\x08"
+
+        def stream(*images):
+            return b"".join(frame(step, 1, 2, 33, image) for step, image in enumerate(images))
+
+        left = stream(blank, blank, blank)
+        right = stream(first, blank, last)
+        result = compare(io.BytesIO(left), io.BytesIO(right), 3, 1, [], count_pixels=True)
+        self.assertEqual(result["status"], "different")
+        self.assertEqual(result["steps"], 3)
+        self.assertEqual([(d["step"], d["x"], d["y"], d["pixels"]) for d in result["differences"]],
+                         [(0, 0, 0, 2), (2, 1, 32, 1)])
+        self.assertEqual(result["differences"][1]["rustRGBA"], [5, 6, 7, 8])
+        for invalid in (right[:-1], right + b"x"):
+            with self.assertRaises(ValueError):
+                compare(io.BytesIO(left), io.BytesIO(invalid), 3, 1, [], count_pixels=True)
+
+    def test_count_preserves_the_first_pixel_and_finds_the_most_frequent_pair(self):
+        edge, ink, other = (bytes([x, 1, 2, 255]) for x in (10, 11, 12))
+        left = frame(0, 1, 1, 34, edge + ink * 33)
+        right = frame(0, 1, 1, 34, ink + other * 33)
+        diff = compare(io.BytesIO(left), io.BytesIO(right), 1, 1, [], count_pixels=True)["differences"][0]
+        self.assertEqual((diff["pixels"], diff["swiftRGBA"], diff["rustRGBA"]), (34, list(edge), list(ink)))
+        self.assertEqual(diff["commonRGBA"], [list(ink), list(other)])
 
     def test_content_scenario_uses_empty_inputs_and_respects_nonvisual_roots(self):
         states = 'state label = ""\nstate size = [0, 0]\nstate width = 42\nstate visible = false\n'

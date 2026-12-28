@@ -1,16 +1,11 @@
 use super::{Error, Frame, Label, Snapshot, StepFills, Value, packed};
-use loom_runtime::controls::{
-    Point,
-    pickers::{TimeLayout, TimeValue},
+use loom_runtime::{
+    controls::{
+        Point,
+        pickers::{TimeLayout, TimeValue},
+    },
+    layout::box_model::Size,
 };
-
-fn digits(n: i64) -> String {
-    if n < 10 {
-        format!("0{n}")
-    } else {
-        n.to_string()
-    }
-}
 
 impl StepFills {
     pub(super) fn time(
@@ -22,37 +17,17 @@ impl StepFills {
         line: &mut impl FnMut(&str, f32, f32) -> Result<Label, Error>,
     ) -> Result<Self, Error> {
         let time = TimeValue::read(page.session.values(), markers).map_err(|_| Error::Index)?;
-        let mut labels = Vec::with_capacity(3);
-        let mut fields = Vec::with_capacity(3);
-        for n in [Some(time.hours), Some(time.minutes), time.seconds]
-            .into_iter()
-            .flatten()
-        {
-            let label = line(&digits(n), 13., 400.)?;
-            fields.push(Point {
-                x: label.width.ceil() + 6.,
-                y: label.height + 4.,
-            });
+        let mut labels = Vec::with_capacity(4);
+        let size = Point { x: frame.width, y: frame.height };
+        let layout = TimeLayout::measured(time, size, |text| {
+            let label = line(text, TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT)?;
+            let size = Size { width: label.width, height: label.height };
             labels.push(label);
-        }
-        let colon = line(":", 13., 400.)?;
-        let mut layout = TimeLayout::default();
-        layout.update(
-            Point {
-                x: frame.width,
-                y: frame.height,
-            },
-            &fields,
-            Point {
-                x: colon.width.ceil(),
-                y: colon.height,
-            },
-        );
+            Ok::<_, Error>(size)
+        })?;
+        let colon = labels.pop().ok_or(Error::Index)?;
         let mut drawing = Self::default();
-        let ink = |token: &str| {
-            let alpha = if disabled { 0.5 } else { 1. };
-            packed(page.layout.theme.token(token), alpha)
-        };
+        let alpha = if disabled { 0.5 } else { 1. };
         let mut place = |label: Label, rect: Frame, token: &str| {
             let x = frame.x + rect.x + (rect.width - label.width) / 2.;
             let y = frame.y + rect.y + (rect.height - label.height) / 2.;
@@ -62,9 +37,9 @@ impl StepFills {
                     y: frame.y + rect.y,
                     ..rect
                 };
-                drawing.rect(field, ink("accent"), 4.);
+                drawing.rect(field, packed(page.layout.theme.token("accent"), alpha), 4.);
             }
-            drawing.label(label, x, y, ink(token));
+            drawing.label(label, x, y, packed(page.layout.theme.token(token), 1.));
         };
         for (field, (label, rect)) in labels.into_iter().zip(layout.fields).enumerate() {
             place(
@@ -79,16 +54,13 @@ impl StepFills {
         }
         place(colon, layout.separators[0], "secondary");
         if time.seconds.is_some() {
-            place(line(":", 13., 400.)?, layout.separators[1], "secondary");
+            place(line(":", TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT)?, layout.separators[1], "secondary");
+        }
+        if disabled {
+            for line in &mut drawing.text {
+                line.opacity = alpha as f32;
+            }
         }
         Ok(drawing)
     }
-}
-
-#[test]
-fn clock_fields_keep_the_time_value_digit_format() {
-    assert_eq!(digits(0), "00");
-    assert_eq!(digits(9), "09");
-    assert_eq!(digits(10), "10");
-    assert_eq!(digits(-1), "0-1");
 }

@@ -12,6 +12,9 @@ pub struct ChartSource<'a> {
     shown: Option<scale_motion::Shown>,
     chosen_range: Option<loom_charts::Span>,
     picked: Option<Vec<String>>,
+    hovered: Option<[f64; 2]>,
+    chip_shake: Option<(usize, f64)>,
+    pie_zoom: Option<(std::ops::Range<usize>, loom_charts::Span)>,
     values: Values<'a>,
     pub kind: ChartKind,
     pub axis: &'a [Value],
@@ -91,6 +94,9 @@ impl<'a> ChartSource<'a> {
     pub(crate) fn choose(&mut self, charts: &Charts, element: u32) {
         self.chosen_range = charts.range(element);
         self.picked = charts.picked(element).map(<[String]>::to_vec);
+        self.hovered = charts.hovered(element);
+        self.chip_shake = charts.chip_shake(element);
+        self.pie_zoom = charts.pie_zoom(element).map(|zoom| (zoom.window.clone(), zoom.range));
     }
 
     pub(crate) fn read(values: Values<'a>, properties: &[crate::session::EvaluatedProperty]) -> Result<Self> {
@@ -106,6 +112,9 @@ impl<'a> ChartSource<'a> {
             shown: None,
             chosen_range: None,
             picked: None,
+            hovered: None,
+            chip_shake: None,
+            pie_zoom: None,
             values,
             kind: ChartKind::parse(text(values, get(206))?.unwrap_or("line")),
             axis: list(values, get(208))?,
@@ -472,4 +481,5 @@ impl ChartPlot {
 
 mod step;
 mod scale_motion;
+pub use step::{ChartTooltipInk, ChartTooltipMark};
 pub(crate) use scale_motion::StepScales;

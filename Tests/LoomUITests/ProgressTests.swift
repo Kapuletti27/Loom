@@ -121,9 +121,7 @@ final class ProgressTests: XCTestCase {
         state p = 0.1
         ZStack { RadialProgress("fetching", progress: p).frame(width: 40, height: 40).background("#00000099").id("r") }
         """)
-        let window = RetinaTestWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = RetinaTestWindow(v, deferred: true)
         defer { window.close() }
         let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
         l.tick(at: l.horizon)
@@ -464,5 +462,19 @@ final class ProgressTests: XCTestCase {
         }
         XCTAssertNil(weakView)
         _ = weakLayer
+    }
+
+    func testRadialProgressSkipsSubpixelRingRedrawsUntilRest() throws {
+        let v = try view("state p = 0.0\nZStack { RadialProgress(\"fetching\", progress: p).frame(width: 40, height: 40).color(\"#ffffff\").id(\"r\") }")
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        v.runtime.set("p", .double(0.4)); v.updateNow()
+        let track = try XCTUnwrap(l.model.ring.progressTrack)
+        l.draw(at: track.start + track.duration * 0.001)
+        XCTAssertEqual(l.arc.part, .ring(RadialRingKey(alpha: 1, progress: 0)))
+        l.draw(at: track.start + track.duration * 0.5)
+        guard case let .ring(mid)? = l.arc.part else { return XCTFail("no ring") }
+        XCTAssertEqual(mid.progress, 0.2, accuracy: 0.001)
+        l.tick(at: l.horizon)
+        XCTAssertEqual(l.arc.part, .ring(RadialRingKey(alpha: 1, progress: 0.4)))
     }
 }

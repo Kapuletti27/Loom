@@ -477,7 +477,7 @@ public final class Element {
 
     func headerHeight(at index: Int) -> CGFloat {
         let height = rowHeights[index]
-        if LayoutEngine.measured(height) { return height }
+        if LoomRowGeometry.measured(height) { return height }
         return gridGeometry != nil && estimatedHeaderHeight > 0 ? estimatedHeaderHeight : rowHeightEstimate
     }
 
@@ -600,7 +600,7 @@ public final class Element {
             swap(&value, &storedKey)
         }
     }
-    public let scope: LocalScope
+    public internal(set) var scope: LocalScope
     public var locals: LocalScope { scope }
     var values: [Value] = []
 
@@ -1104,8 +1104,16 @@ public final class LoomGeometryTarget {
     }
 }
 
+package struct LoomPlatformNodes {
+    package typealias Node = (node: Int32, parent: Int32, properties: [(PropKey, Value)])
+    package let nodes: [Node], drops: Bool
+    package init(nodes: [Node], drops: Bool) { self.nodes = nodes; self.drops = drops }
+}
+
 package protocol LoomPageSession: AnyObject {
+    func platformNodes(pins: Bool) -> LoomPlatformNodes?
     func read(_ slot: Int) -> Value
+    func listCount(_ slot: Int) -> Int?
     func snapshot() -> [Value]
     func evaluate(_ expression: Int32, _ locals: [Value]) -> Value
     @discardableResult func send(_ event: [Value]) -> [Int]
@@ -1118,16 +1126,9 @@ public final class LoomRuntime {
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     private let shaderTextureLayers: Set<Int>?
-    public let hasPagers: Bool
-    public let declinesFocus: Bool
-    public let hasLoadMore: Bool
-    public let hasGeometryBindings: Bool
-    public let hasBlocksPaging: Bool
-    public let hasSwallowsScroll: Bool
-    public let hasDragThresholds: Bool
-    public let hasBusy: Bool
-    package let hasTransitions: Bool
-    package let hasOpacity: Bool
+    public let hasPagers, declinesFocus, hasLoadMore, hasGeometryBindings: Bool
+    public let hasBlocksPaging, hasSwallowsScroll, hasDragThresholds, hasBusy: Bool
+    package let hasTransitions, hasOpacity: Bool
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
     public private(set) var childGeneration = 0
@@ -1150,6 +1151,7 @@ public final class LoomRuntime {
     package var traceInput: ((String, String, [Value]) -> Void)?
     private var swiftSlots: [Value]
     package private(set) var pageSession: LoomPageSession?
+    package var rustOnly: Bool { LoomSwiftTrial.rustOnly && pageSession != nil }
     public private(set) var slots: [Value] {
         get { pageSession?.snapshot() ?? swiftSlots }
         set { swiftSlots = newValue }
@@ -1226,6 +1228,8 @@ public final class LoomRuntime {
         pageCalls.removeAll()
         for group in old.values { for token in group.values { token.cancel() } }
     }
+    private var platformNodes: [Int32: Element]?
+    package var usesPlatformNodes: Bool { platformNodes != nil }
     private var storedRoot: Element?
     public private(set) var root: Element! { get { storedRoot } set { storedRoot = newValue } }
     public weak var delegate: LoomRuntimeDelegate?
@@ -1269,9 +1273,12 @@ public final class LoomRuntime {
     private func meterLeave() {
         let now = meter.closing ? LoomTraceClock.uptimeNanoseconds() : 0
         meter.leave(at: now)
+        #if !LOOM_NO_SWIFT_ENGINE
         if meter.idle { callMemory?.clear() }
+        #endif
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     private var callMemory: CallMemory?
 
     @inline(__always)
@@ -1297,16 +1304,15 @@ public final class LoomRuntime {
     }
 
     func noteCall(_ i: Int, _ steps: Int) { if storedTrust == .app, steps >= LoomRuntime.expensiveSteps { compileNextTime(i, after: steps) } }
+    #endif
 
     private var meterExpired: Bool {
         guard meter.running else { return false }
         let now = LoomTraceClock.uptimeNanoseconds()
         return meter.expired(at: now)
     }
-    private var work = 0
-    private var nextCheck = 65_536
-    private var frameWorkStart = 0
-    private var actionWorkStart = 0
+    private var work = 0, nextCheck = 65_536
+    private var frameWorkStart = 0, actionWorkStart = 0
     private var slotSizes: [Int] = []
     private var remainingStateBytes = LoomRuntimeLimits.stateBytes
     public private(set) var lastActionError: String?
@@ -1320,7 +1326,7 @@ public final class LoomRuntime {
         }
     }
     package func answer(function name: String, _ args: [Value]) -> Value? { document.functions.firstIndex(of: name).map { (hostEnvironment ?? environment)?.host(Int32($0), args) ?? .null } }
-    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? { Builtin(rawValue: code).map { VM.call($0, args, hostEnvironment ?? environment) } }
+    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? { Builtin(rawValue: code).map { VM.hostValue($0, ValueBuffer(args), hostEnvironment ?? environment) } }
     package func functions(named name: String) -> [LoomFunction] { libraries?.functions(named: name) ?? [] }
     package func imageSizeValue(_ name: String) -> Value { VM.imageSizeValue(imageSizes?(name)) }
 
@@ -1342,9 +1348,11 @@ public final class LoomRuntime {
         stopSources()
         cancelPageCalls()
         asyncState?.cancelAll(close: true)
+        #if !LOOM_NO_SWIFT_ENGINE
         if storedTrust == .app, fusedCount > adoptedFuses {
             prepared?.publish(.init(exprs: fusedExprs, state: fuseState.map { $0 == LoomRuntime.treeReady ? $0 : 0 }, count: fusedCount))
         }
+        #endif
     }
 
     public var defaultAwaitTimeout: Double { get { asyncState?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout } set { ensureAsyncState().defaultAwaitTimeout = newValue } }
@@ -1393,8 +1401,13 @@ public final class LoomRuntime {
         guard exprs.indices.contains(Int(index)), arguments.count <= Int(UInt8.max) else { return nil }
         let call = Expr(code: arguments.map(Instr.push) + [.apply(index, UInt8(arguments.count))])
         var spent = 0
+        #if LOOM_NO_SWIFT_ENGINE
+        return RustExpressions(exprs + [call], slots: document.state.count).evaluate(Int32(exprs.count), slots: slots, locals: [], env: hostEnvironment ?? environment, work: &spent, app: trust == .app)
+        #else
+        if rustOnly { document.refused("vm.developer", #function, ""); return nil }
         let allowance = trust < .app ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps
         return VM.eval(call, slots: slots, locals: ValueBuffer([]), env: hostEnvironment ?? environment, program: exprs, work: &spent, allowance: allowance)
+        #endif
     }
 
     @_spi(LoomTools) public var developerTimers: [(id: String, kind: LoomTimerKind?, key: String?)] { actionTimers?.inventory ?? [] }
@@ -1557,8 +1570,20 @@ public final class LoomRuntime {
         pending.needsLayout = true
     }
 
+    func invalidate(where isOutdated: (Element) -> Bool) {
+        func visit(_ e: Element) {
+            if isOutdated(e) {
+                e.textLayout = nil
+                mark(e, [.paint, .layout])
+            }
+            e.children.forEach(visit)
+        }
+        visit(root)
+    }
+
     public func refreshEnvironment() {
-        guard !isPreparingLazyRowResource else { return }
+        rustRefreshes = true
+        guard !isPreparingLazyRowResource, !usesPlatformNodes else { return }
         refreshing = true
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
@@ -1647,7 +1672,7 @@ public final class LoomRuntime {
     }
 
     private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet(), rustDirtySlots = SlotSet(), rustFullSlots = SlotSet()
-    private var rustSyncing = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
+    private var rustSyncing = false, rustRefreshes = false, rustCurve: LoomCurve?, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
     package var deferLazyForRust = false
     private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
@@ -1870,6 +1895,29 @@ public final class LoomRuntime {
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
     package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
+    package var pageResourceLists: [Int32]? {
+        guard let resources = lazyRowResources else { return [] }
+        let bound = lazyForEaches.filter { resources.bindings[ObjectIdentifier($0)] != nil }
+        let nodes = bound.map(\.node)
+        let wanted = Set(nodes)
+        return wanted.count == resources.bindings.count && lazyForEaches.lazy.filter { wanted.contains($0.node) }.count == wanted.count ? nodes : nil
+    }
+    package func preparePageRow(_ id: UInt64, node: Int32, key: Value, item: Value) -> Bool {
+        guard let resources = lazyRowResources, !resources.preparing, let list = lazyForEaches.first(where: { $0.node == node }),
+              let binding = resources.bindings[ObjectIdentifier(list)] else { return false }
+        if resources.pageRows[id] == nil { resources.prepare(binding, list: ObjectIdentifier(list), key: key, item: item, peers: resources.live.values) { resources.pageRows[id] = $0 } }
+        return true
+    }
+    package func releasePageRows() {
+        guard let resources = lazyRowResources, !resources.pageRows.isEmpty else { return }
+        resources.recycled.append(contentsOf: resources.pageRows.values)
+        resources.pageRows.removeAll()
+    }
+    package func releasePageRow(_ id: UInt64) {
+        guard let resources = lazyRowResources, let lease = resources.pageRows.removeValue(forKey: id) else { return }
+        resources.recycled.append(lease)
+    }
+
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
     package func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
@@ -1942,6 +1990,7 @@ public final class LoomRuntime {
         for removal in resources.removals.values { detach(removal.root) }
         for lease in resources.takeRetiring(resources.removals.values.map(\.root)) { lease.end() }
         for lease in resources.live.values { lease.end() }
+        for lease in resources.pageRows.values { lease.end() }
         return true
     }
 
@@ -1969,6 +2018,28 @@ public final class LoomRuntime {
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
         noteLazyRowWindow(e)
+        return row
+    }
+
+    package func borrowRow(_ e: Element, row i: Int) -> Element? {
+        let node = nodes[Int(e.node)], kept = pending
+        guard !isPreparingLazyRowResource else { return nil }
+        let current: Value?
+        if pageSession != nil, case let .expr(expr)? = node.props.first(where: { $0.key == .items })?.value {
+            current = item(of: eval(expr, e.scope), at: i)
+        } else {
+            current = forEachItem(e, node: node, at: i)
+        }
+        guard let item = current else { return nil }
+        meterEnter()
+        defer { pending = kept; meterLeave() }
+        let row = Element(node: e.node, kind: .group, scope: rowScope(e, node: node, item: item, index: i))
+        row.parent = e
+        row.key = rowKey(node, scope: row.scope, item: item)
+        liveElements += 1
+        row.children = buildElements(node.children) { instantiate($0, scope: row.scope, parent: row) }
+        dropGeometryTargets(in: row)
+        liveElements -= unregisterSubtree(row)
         return row
     }
 
@@ -2283,11 +2354,7 @@ public final class LoomRuntime {
     private func prepareLazyRowResources(_ row: Element, list: Element, item: Value) {
         guard let resources = lazyRowResources, let binding = resources.bindings[ObjectIdentifier(list)], trust == .app, lazyAllowed else { return }
         precondition(Thread.isMainThread)
-        let lifetime = LoomLazyRowLifetime(key: row.key)
-        resources.live[ObjectIdentifier(row)] = LazyRowResources.Lease(lifetime: lifetime, retire: binding.retire)
-        resources.preparing = true
-        binding.prepare(lifetime, item)
-        resources.preparing = false
+        resources.prepare(binding, list: ObjectIdentifier(list), key: row.key, item: item, peers: resources.pageRows.values) { resources.live[ObjectIdentifier(row)] = $0 }
     }
 
     private func refreshReboundLazyRow(_ row: Element, elementCount: Int) {
@@ -2478,10 +2545,11 @@ public final class LoomRuntime {
     private var actionEffects = 0
     private var pendingAnimationCurve: LoomCurve?
     private let exprs: [Expr]
+    #if !LOOM_NO_SWIFT_ENGINE
     private var fusedExprs: [Expr] = []
     private var fuseState: [UInt8] = []
-    private var fusedCount = 0
-    private var adoptedFuses = 0
+    private var fusedCount = 0, adoptedFuses = 0
+    #endif
     private var propPlanIndex: [Int32] = []
     private var propPlanList: [NodePropPlan] = []
 
@@ -2630,6 +2698,7 @@ public final class LoomRuntime {
     }
     private let nodes: [Node]
     private let sharesStaticStyles: Bool
+    #if !LOOM_NO_SWIFT_ENGINE
     private var treeState: [UInt8] = []
 
     private func setTreeState(_ i: Int, _ v: UInt8) {
@@ -2776,13 +2845,17 @@ public final class LoomRuntime {
     var compiledTiers = true
     private var inPlaceState: [UInt8] = []
     private(set) var inPlaceKernels: [Int32: Kernel] = [:]
+    #endif
 
     @inline(__always)
     private func assign(_ s: Int32, _ e: Int32, _ locals: [Value]) {
+        #if !LOOM_NO_SWIFT_ENGINE
         if trust == .app, compiledTiers, assignInPlace(s, e, locals) { return }
+        #endif
         set(slot: Int(s), eval(e, locals))
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     private func assignInPlace(_ s: Int32, _ e: Int32, _ locals: [Value]) -> Bool {
         let i = Int(e)
         guard i >= 0, i < exprs.count, s >= 0, Int(s) < slots.count else { return false }
@@ -2932,6 +3005,7 @@ public final class LoomRuntime {
         kernelMissed(i, k)
         return nil
     }
+    #endif
 
     private let maximumElements: Int
 
@@ -2945,8 +3019,11 @@ public final class LoomRuntime {
 
     package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false, openSession: ((LoomRuntime) -> LoomPageSession?)? = nil) {
         let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
+        #if !LOOM_NO_SWIFT_ENGINE
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
+        costlyCalls = LoomCostlyCalls(prepared?.knownCostlyCalls() ?? [:])
+        #endif
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
         storedProfiler = profiler
         self.sharesStaticStyles = sharesStaticStyles
@@ -2959,17 +3036,18 @@ public final class LoomRuntime {
         self.document = document
         self.libraries = libraries
         storedTrust = trust
+        #if !LOOM_NO_SWIFT_ENGINE
         if trust == .app, let fused = prepared?.fusedExprs() {
             fusedExprs = fused.exprs
             fuseState = fused.state
             fusedCount = fused.count
             adoptedFuses = fused.count
         }
+        #endif
         self.lazyAllowed = lazy
         self.exprs = document.exprs
         self.nodes = document.nodes
         self.nodeReads = LoomNodeReadTable(document)
-        costlyCalls = LoomCostlyCalls(prepared?.knownCostlyCalls() ?? [:])
         let scan = projectionBatch?.scan ?? prepared?.scan ?? LoomDocumentScan(document)
         self.hasPagers = scan.hasPagers
         self.declinesFocus = scan.declinesFocus
@@ -2992,7 +3070,8 @@ public final class LoomRuntime {
         if let session = openSession?(self) { pageSession = session; swiftSlots = [] }
         deferLazyForRust = deferLazy
         meterEnter()
-        self.root = instantiate(document.root, scope: LocalScope.empty, parent: nil)
+        if lazy, !hasGeometryBindings, let plan = pageSession?.platformNodes(pins: document.hasRowPins) { adoptPlatformNodes(plan) }
+        if root == nil { root = instantiate(document.root, scope: .empty, parent: nil) }
         meterLeave()
         deferLazyForRust = false
         isBuildingInitialTree = false
@@ -3028,6 +3107,7 @@ public final class LoomRuntime {
     }
 
     public func value(of name: String) -> Value? { document.slot(named: name).map(slotValue) }
+    public func listCount(of name: String) -> Int? { document.slot(named: name).flatMap { listCount($0) } }
 
     public func set(_ name: String, _ value: Value) { if let s = document.slot(named: name) { set(slot: s, value) } }
 
@@ -4097,7 +4177,9 @@ public final class LoomRuntime {
 
     private func enterTurn() -> Bool {
         guard !running else { return true }
+        #if !LOOM_NO_SWIFT_ENGINE
         callMemory?.clear()
+        #endif
         running = true
         actionSteps = 0
         if trust < .app { beginRestrictedAction() }
@@ -4116,8 +4198,12 @@ public final class LoomRuntime {
     public static let actionStepLimit = 100_000
     private var running = false
     private var actionSteps = 0
+    #if LOOM_NO_SWIFT_ENGINE
+    private lazy var rustExpressions = RustExpressions(exprs, slots: document.state.count)
+    #else
     private var vmStack = VMValues()
     private var search = LoomSearch()
+    #endif
 
     private func beginRestrictedAction() {
         actionWorkStart = work
@@ -4141,47 +4227,27 @@ public final class LoomRuntime {
 
     private func eval(_ e: Int32, _ locals: ValueBuffer) -> Value {
         if let pageSession { return pageSession.evaluate(e, Array(locals)) }
-        #if DEBUG
-        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.expression") }
-        #endif
-        if let profiler { return profiledEval(e, locals, profiler) }
+        if rustSyncing { traceVM("vm.expression", #function) }
         stats.evaluations += 1
+        let i = Int(e)
+        guard exprs.indices.contains(i) else { return .null }
         if trust < .app {
             if exceeded != nil || (running && !actionCanProceed()) { return .null }
-            if !running && work - frameWorkStart > LoomRuntimeLimits.frameWork {
-                exceeded = "frame instruction limit"
-                return .null
-            }
-            if work >= nextCheck {
+            if !running && work - frameWorkStart > LoomRuntimeLimits.frameWork { exceeded = "frame instruction limit" }
+            else if work >= nextCheck {
                 nextCheck = work + 65_536
-                if meterExpired {
-                    exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
-                    return .null
-                }
+                if meterExpired { exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s" }
             }
-            let i = Int(e)
-            guard exprs.indices.contains(i) else { return .null }
-            let before = work
-            if let value = runKernel(i, locals, allowance: VM.stepLimit) { return running && !actionCanProceed() ? .null : value }
-            noteInterpreted(i)
-            var spent = 0
-            var stack = VMValues()
-            swap(&stack, &vmStack)
-            stack.calls = calls(i)
-            let value = fusedExprs.isEmpty
-                ? VM.eval(exprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: exprs, work: &spent, stack: &stack)
-                : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, stack: &stack)
-            stack.calls = nil
-            swap(&stack, &vmStack)
-            work += spent
-            if running {
-                if work - before > VM.stepLimit { lastActionError = "expression instruction limit" }
-                guard actionCanProceed() else { return .null }
-            }
-            return value
+            if let exceeded { recordLimit(exceeded, e, profiler); return .null }
+            #if !LOOM_NO_SWIFT_ENGINE
+            if profiler == nil, let value = runKernel(i, locals, allowance: VM.stepLimit) { return running && !actionCanProceed() ? .null : value }
+            #endif
+            return interpret(i, locals, profiler)
         }
-        let i = Int(e)
-        guard i >= 0 && i < exprs.count else { return .null }
+        #if LOOM_NO_SWIFT_ENGINE
+        return interpret(i, locals, profiler)
+        #else
+        if let profiler { return interpret(i, locals, profiler) }
         if stats.evaluations > LoomRuntime.treeWarm {
             if treeState.isEmpty { treeState = [UInt8](repeating: 0, count: exprs.count) }
             let state = treeState[i]
@@ -4209,29 +4275,60 @@ public final class LoomRuntime {
         let key = isCostly ? costlyKey(costlyCalls.calls[i], locals) : nil
         if let key, let known = prepared?.result(of: key) { work += known.steps; return .string(known.text) }
         let before = work
-        if let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) {
-            if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
-            return value
-        }
-        noteInterpreted(i)
+        let value = runKernel(i, locals, allowance: LoomRuntimeLimits.appExpressionSteps) ?? interpret(i, locals, nil)
+        if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
+        return value
+        #endif
+    }
+
+    private func recordLimit(_ message: String, _ e: Int32, _ profiler: LoomProfiler?) {
+        guard let profiler else { return }
+        profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+    }
+
+    private func interpret(_ i: Int, _ locals: ValueBuffer, _ profiler: LoomProfiler?) -> Value {
+        let probe = profiler?.probe, restricted = trust < .app, before = work
         var spent = 0
+        #if LOOM_NO_SWIFT_ENGINE
+        probe?.beginEvaluation(Int32(i))
+        let value = rustExpressions.evaluate(Int32(i), slots: exprs[i].deps.isEmpty ? [] : slots, locals: Array(locals), env: hostEnvironment ?? environment, work: &spent, app: !restricted)
+        let pending = probe?.endEvaluation()
+        work += spent
+        if !(restricted && running), spent > (restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps) { recordLimit("expression instruction limit", Int32(i), profiler) }
+        #else
+        if let probe { probe.prepare(exprs.count) } else { noteInterpreted(i) }
         var stack = VMValues()
         swap(&stack, &vmStack)
-        stack.calls = calls(i)
-        let value = fusedExprs.isEmpty
-            ? VM.eval(exprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: exprs, work: &spent, allowance: LoomRuntimeLimits.appExpressionSteps, stack: &stack)
-            : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, allowance: LoomRuntimeLimits.appExpressionSteps, stack: &stack)
+        stack.calls = probe == nil ? calls(i) : nil
+        stack.probe = probe
+        probe?.beginEvaluation(Int32(i))
+        let program = probe != nil || fusedExprs.isEmpty ? exprs : fusedExprs
+        let value = VM.eval(program[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: program, work: &spent,
+                            allowance: restricted ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps, stack: &stack)
+        let pending = probe?.endEvaluation()
         work += spent
-        if let calls = stack.calls {
-            spent -= calls.stepsInCalls
-            stack.calls = nil
-        }
+        spent -= stack.calls?.stepsInCalls ?? 0
+        stack.calls = nil
+        stack.probe = nil
         swap(&stack, &vmStack)
-        if spent >= LoomRuntime.expensiveSteps { compileNextTime(i, after: spent) }
-        if isCostly || work - before >= LoomCostlyCall.leastSteps { noteCost(i, locals, value, key, work - before) }
+        #endif
+        if let pending, let profiler {
+            profiler.record(profiler.trace(pending.fault, frames: pending.frames, arguments: pending.arguments, document: document, redactor: redactor()))
+        }
+        if restricted && running {
+            if work - before > VM.stepLimit { lastActionError = "expression instruction limit" }
+            guard actionCanProceed() else {
+                if pending == nil, let message = exceeded ?? lastActionError { recordLimit(message, Int32(i), profiler) }
+                return .null
+            }
+        }
+        #if !LOOM_NO_SWIFT_ENGINE
+        if !restricted, probe == nil, spent >= LoomRuntime.expensiveSteps { compileNextTime(i, after: spent) }
+        #endif
         return value
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     @inline(never)
     private func costlyKey(_ call: LoomCostlyCall?, _ locals: ValueBuffer) -> LoomCostlyCall.Key? {
         guard let call else { return nil }
@@ -4252,6 +4349,7 @@ public final class LoomRuntime {
         costlyCalls.insert(call, at: i)
         prepared.keep(text, steps: steps, of: key, call, at: i)
     }
+    #endif
 
     private lazy var callCancelAwaits: () -> Void = { [weak self] in
         self?.cancelPendingAwaits()
@@ -4261,10 +4359,7 @@ public final class LoomRuntime {
         DispatchQueue.main.async { self?.handle(name, values) }
     }
 
-    private func listCount(_ slot: Int) -> Int? {
-        if case let .list(l) = slots[slot] { return l.count }
-        return nil
-    }
+    private func listCount(_ slot: Int) -> Int? { if let pageSession { return pageSession.listCount(slot) }; return swiftSlots[slot].asList?.count }
 
     private func listItem(_ slot: Int, _ index: Value) -> (Int, Value)? {
         guard case let .list(l) = slots[slot], let i = index.asInt, i >= 0, i < l.count else { return nil }
@@ -4485,10 +4580,13 @@ public final class LoomRuntime {
         }
     }
 
+    private func traceVM(_ reason: String, _ caller: StaticString) {
+        if LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, String(describing: caller), reason) }
+    }
+
     private func run(_ ops: [ActionOp], locals: inout [Value]) {
-        #if DEBUG
-        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.action") }
-        #endif
+        if rustOnly { document.refused("vm.action", #function, ""); return }
+        if rustSyncing { traceVM("vm.action", #function) }
         guard locals.count <= LoomRuntimeLimits.actionLocals else { return }
         let scope = locals.count
         defer { if locals.count > scope { locals.removeLast(locals.count - scope) } }
@@ -4531,9 +4629,8 @@ public final class LoomRuntime {
     }
 
     private func performAsync(action: Int32, on element: Element?, initialLocals: [Value]) {
-        #if DEBUG
-        if rustSyncing, LoomSwiftTrial.enabled { _ = LoomSwiftTrial.write("wake", document.pageID, #function, "vm.async") }
-        #endif
+        if rustOnly { document.refused("vm.async", #function, element?.style.id ?? ""); return }
+        if rustSyncing { traceVM("vm.async", #function) }
         guard Int(action) < document.actions.count else { return }
         guard initialLocals.count <= LoomRuntimeLimits.actionLocals, asyncState?.closed != true, replacement == nil else { return }
         let act = document.actions[Int(action)]
@@ -4577,7 +4674,9 @@ public final class LoomRuntime {
             }
             canPause = true
             #endif
+            #if !LOOM_NO_SWIFT_ENGINE
             if trust == .app, compiledTiers { runLoopKernel(current, &locals) }
+            #endif
             let step = runAsyncOps(document.actions[Int(current)].ops, locals: &locals, exclusiveKey: exclusiveKey)
             switch step {
             case let .jump(next):
@@ -4887,16 +4986,16 @@ public final class LoomRuntime {
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
-    package var hasDeferredRust: Bool { !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
+    package var hasDeferredRust: Bool { usesPlatformNodes || !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
 
-    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
+    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustRefreshes = false; rustCurve = nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
 
     package func takeRustEvents() -> [Value] {
-        guard !rustDirtySlots.isEmpty else { return [] }
-        var events = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
-        for slot in rustFullSlots.slots where slot < slots.count { events.append(.list([.int(0), .int(slot), slots[slot]])) }
-        rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true)
-        return events
+        defer { setRustSync(rustSyncing) }
+        guard rustRefreshes || !rustDirtySlots.isEmpty else { return [] }
+        let time: [Value] = rustCurve.map { [.list([.int(11), .double($0.duration), .double($0.delay)] + $0.kind.values)] } ?? []
+        let edits = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
+        return time + edits + rustFullSlots.slots.filter(slots.indices.contains).map { .list([.int(0), .int($0), slots[$0]]) } + (rustRefreshes ? [.list([.int(10)])] : [])
     }
 
     package func deferFlushForRust() {
@@ -4904,16 +5003,23 @@ public final class LoomRuntime {
             var pass = 0
             while pass < 8 && refreshSources(changedSlots) { pass += 1 }
         }
+        _ = takeAnimation()
         guard !changedSlots.isEmpty else { return }
         deferredRustSlots.formUnion(changedSlots)
         changedSlots = SlotSet()
         changedFields.removeAll(keepingCapacity: true)
         pendingListOps.removeAll(keepingCapacity: true)
-        pendingAnimation = 0
-        pendingAnimationCurve = nil
     }
 
     package func restoreDeferredFlush() {
+        if platformNodes != nil {
+            isBuildingInitialTree = true
+            meterEnter()
+            root = instantiate(document.root, scope: .empty, parent: nil)
+            meterLeave()
+            for e in platformNodes?.values ?? [:].values where e.isLazy { lazyRowResources?.unregister(e); retireLazyList(e) }
+            platformNodes = nil; isBuildingInitialTree = false; pending.needsLayout = true
+        }
         guard !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty else { return }
         for target in boundLists.keys where deferredRustSlots.contains(target.slot) {
             setBoundListValues(for: target, to: .null)
@@ -4995,14 +5101,16 @@ public final class LoomRuntime {
         if !valueChanges.isEmpty { runValueChanges() }
         var result = UpdateResult()
         swap(&result, &pending)
-        result.animation = pendingAnimation
-        if var curve = pendingAnimationCurve, result.animation > 0 {
-            curve.duration = result.animation
-            result.animationCurve = curve
-        }
-        pendingAnimation = 0
-        pendingAnimationCurve = nil
+        (result.animation, result.animationCurve) = takeAnimation()
         return result
+    }
+
+    private func takeAnimation() -> (duration: Double, curve: LoomCurve?) {
+        defer { (pendingAnimation, pendingAnimationCurve) = (0, nil) }
+        guard pendingAnimation > 0 else { return (0, nil) }
+        pendingAnimationCurve?.duration = pendingAnimation
+        if rustSyncing, pendingAnimation > rustCurve?.duration ?? 0 { rustCurve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation) }
+        return (pendingAnimation, pendingAnimationCurve)
     }
 
     private func beginMarks() -> UInt32 {
@@ -5131,7 +5239,7 @@ public final class LoomRuntime {
         guard !x.needsLayout, !x.kind.isTransparent, !x.storedStyle.hidden, x.storedStyle.layoutBox == nil, x.kind != .fits, !x.bit(Element.widenedBit) else { return false }
         switch x.layoutParentKind {
         case .vstack?, .hstack?, .button?: return true
-        case .zstack?: return !belowWidenedZStack(x) || LayoutEngine.intrinsic(x, depth: 0)
+        case .zstack?: return !belowWidenedZStack(x) || SavedMeasures.intrinsic(x, depth: 0)
         default: return false
         }
     }
@@ -5258,9 +5366,34 @@ public final class LoomRuntime {
         }
     }
 
+    private func adoptPlatformNodes(_ plan: LoomPlatformNodes) {
+        var elements: [Int32: Element] = [:]
+        for entry in plan.nodes {
+            guard nodes.indices.contains(Int(entry.node)), entry.parent < 0 || elements[entry.parent] != nil else { return }
+            let e = Element(node: entry.node, kind: nodes[Int(entry.node)].kind, scope: .empty)
+            e.updateStyle { s in for (key, value) in entry.properties { s.apply(key, value) } }
+            if let parent = elements[entry.parent] { e.parent = parent; parent.children.append(e) }
+            elements[entry.node] = e
+        }
+        guard let root = elements[document.root] else { return }
+        self.root = root
+        for entry in plan.nodes {
+            guard let e = elements[entry.node] else { continue }
+            if e.kind == .scroll { registerScrollTarget(e) }
+            if e.kind == .forEach { e.lazyRows = []; e.rowHeights = []; registerLazyList(e) }
+        }
+        dropTargets = plan.drops
+        platformNodes = elements
+    }
+
     private func instantiate(_ index: Int32, scope: LocalScope, parent: Element?) -> Element {
         let node = nodes[Int(index)]
-        let e = Element(node: index, kind: node.kind, scope: node.kind == .bind ? LocalScope.make(capacity: Int(node.locals) + node.props.count) : scope)
+        let locals = node.kind == .bind ? LocalScope.make(capacity: Int(node.locals) + node.props.count) : scope
+        let e: Element
+        if let kept = platformNodes?.removeValue(forKey: index) {
+            e = kept; e.scope = locals; e.storedStyle = Style(); e.children = []
+            e.cachedLayoutChildren = nil; e.invalidateLayout()
+        } else { e = Element(node: index, kind: node.kind, scope: locals) }
         e.parent = parent
         if e.kind == .scroll { registerScrollTarget(e) }
         e.dirty = [.created, .paint, .layout]
@@ -5341,7 +5474,7 @@ public final class LoomRuntime {
 
     private func storedRowHeight(_ value: Value) -> CGFloat {
         guard let height = value.asFiniteDouble, height >= 0, height <= Double(Int32.max) else { return 0 }
-        return LayoutEngine.stored(CGFloat(height))
+        return LoomRowGeometry.stored(CGFloat(height))
     }
 
     private func directRowField(_ node: Node, _ prop: PropValue?) -> LoomFieldSite? {
@@ -5374,7 +5507,7 @@ public final class LoomRuntime {
             }
         default:
             guard let hint = rowHeightHint else { return [CGFloat](repeating: 0, count: items.count) }
-            return items.map { hint(e, $0).map(LayoutEngine.stored) ?? 0 }
+            return items.map { hint(e, $0).map(LoomRowGeometry.stored) ?? 0 }
         }
     }
 
@@ -5384,7 +5517,7 @@ public final class LoomRuntime {
         switch node.prop(.rowHeight) {
         case let .constant(value): return storedRowHeight(value)
         case let .expr(x): return storedRowHeight(eval(x, rowLocals(e, node: node, item: item, index: 0)))
-        default: return rowHeightHint?(e, item).map(LayoutEngine.stored) ?? 0
+        default: return rowHeightHint?(e, item).map(LoomRowGeometry.stored) ?? 0
         }
     }
 
@@ -5442,8 +5575,12 @@ public final class LoomRuntime {
     }
 
     public func rowKey(of row: Element) -> Value? {
-        guard let fe = row.parent, fe.isLazy, row.scope.count >= 2 else { return nil }
-        return rowKey(nodes[Int(fe.node)], scope: row.scope, item: row.scope[row.scope.count - 2])
+        row.parent?.isLazy == true ? loopKey(of: row) : nil
+    }
+
+    public func loopKey(of row: Element) -> Value? {
+        guard let loop = row.parent, loop.kind == .forEach, row.scope.count >= 2 else { return nil }
+        return rowKey(nodes[Int(loop.node)], scope: row.scope, item: row.scope[row.scope.count - 2])
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {
@@ -6610,7 +6747,7 @@ public final class LoomRuntime {
     private func projectedList(_ element: Element, before: Value, changed: SlotSet, localsChanged: Bool) -> (index: Int, value: Value)? {
         let id = ObjectIdentifier(element)
         var projection = takeProjection(id)
-        guard trust == .app, hasFlushListOps, !refreshing, !localsChanged,
+        guard trust == .app, hasFlushListOps, !rustOnly, !refreshing, !localsChanged,
               let prop = propPlan(Int(element.node)).dynamic.enumerated().first(where: { $0.element.key == .items && !$0.element.binding }) else { return nil }
         let expression = exprs[Int(prop.element.source)]
         let code = expression.code
@@ -6930,8 +7067,8 @@ public final class LoomRuntime {
         func updatedHint(for item: Value, replacing old: CGFloat, estimate: CGFloat) -> (height: CGFloat, reflow: Bool)? {
             let height = hintedHeight(e, item)
             guard old.bitPattern != height.bitPattern else { return nil }
-            let before = LayoutEngine.measured(old) ? old : estimate
-            let after = LayoutEngine.measured(height) ? height : estimate
+            let before = LoomRowGeometry.measured(old) ? old : estimate
+            let after = LoomRowGeometry.measured(height) ? height : estimate
             return (height, before != after)
         }
 
@@ -7693,6 +7830,7 @@ public final class LoomRuntime {
     }
 
     private func canBegin(_ id: String, with start: Expr, _ locals: [Value]) -> Bool {
+        if rustOnly { return true }
         stats.evaluations += 1
         guard case let .string(text) = VM.eval(start, slots: slots, locals: locals, env: nil),
               let (asked, byte) = zip(id.utf8, text.utf8).first(where: { $0 != $1 || $0 > 127 }) else { return true }
@@ -8580,58 +8718,5 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     func host(_ index: Int32, _ args: [Value]) -> Value {
         guard index >= 0, Int(index) < pure.count, let body = pure[Int(index)] else { return .null }
         return body(args)
-    }
-}
-
-extension LoomRuntime {
-    private func profiledEval(_ e: Int32, _ locals: ValueBuffer, _ profiler: LoomProfiler) -> Value {
-        stats.evaluations += 1
-        let i = Int(e)
-        guard i >= 0 && i < exprs.count else { return .null }
-        let failed = exceeded
-        if trust < .app {
-            if exceeded != nil || (running && !actionCanProceed()) { return .null }
-            if !running && work - frameWorkStart > LoomRuntimeLimits.frameWork {
-                exceeded = "frame instruction limit"
-                profiler.record(LoomRuntimeFault(message: "frame instruction limit", frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
-                return .null
-            }
-            if work >= nextCheck {
-                nextCheck = work + 65_536
-                if meterExpired {
-                    let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
-                    exceeded = message
-                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
-                    return .null
-                }
-            }
-        }
-        let probe = profiler.probe
-        probe.prepare(exprs.count)
-        let before = work
-        var spent = 0
-        var stack = VMValues()
-        swap(&stack, &vmStack)
-        stack.probe = probe
-        probe.beginEvaluation(e)
-        let value = VM.eval(exprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: exprs, work: &spent,
-                            allowance: trust < .app ? VM.stepLimit : LoomRuntimeLimits.appExpressionSteps, stack: &stack)
-        let pending = probe.endEvaluation()
-        stack.probe = nil
-        swap(&stack, &vmStack)
-        work += spent
-        if let pending {
-            profiler.record(profiler.trace(pending.fault, frames: pending.frames, arguments: pending.arguments, document: document, redactor: redactor()))
-        }
-        if trust < .app && running {
-            if work - before > VM.stepLimit { lastActionError = "expression instruction limit" }
-            guard actionCanProceed() else {
-                if failed == nil, pending == nil, let message = exceeded ?? lastActionError {
-                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
-                }
-                return .null
-            }
-        }
-        return value
     }
 }

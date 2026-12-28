@@ -20,6 +20,29 @@ impl Edit {
         (self.old_end - self.start) * 2 <= before && (self.new_end - self.start) * 2 <= now
     }
 
+    pub(crate) fn compose(self, next: Self) -> Self {
+        if self.is_nothing() {
+            return next;
+        }
+        if next.is_nothing() {
+            return self;
+        }
+        let start = self.start.min(next.start);
+        if next.old_end <= self.new_end {
+            Self {
+                start,
+                old_end: self.old_end,
+                new_end: self.new_end - next.old_end + next.new_end,
+            }
+        } else {
+            Self {
+                start,
+                old_end: self.old_end + (next.old_end - self.new_end),
+                new_end: next.new_end,
+            }
+        }
+    }
+
     pub fn place(self, row: usize) -> Option<usize> {
         if row < self.start {
             Some(row)
@@ -195,7 +218,7 @@ pub(super) fn equal_rows<'a>(
     }
 }
 
-fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
+pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
     if x == y && std::ptr::eq(a.arena, b.arena) {
         return Some(true);
     }

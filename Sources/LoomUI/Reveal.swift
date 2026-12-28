@@ -1,12 +1,15 @@
 import LoomCore
 
-extension LoomView: LoomPendingRevealHost {}
+extension LoomView: LoomPendingRevealHost {
+    func rustRevealReady(_ id: String) -> Bool? { loomRustControls ? rustPage?.revealReady(id) : nil }
+}
 
 extension LoomView {
     static var revealSerial = 0
 
     public func pulseFocus(id: String, since: TimeInterval) {
-        wakeSwiftLayout()
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.pulse(id, since) }
+        wakeSwiftLayout(id: id)
         if hasPendingUpdate { updateNow() }
         guard let row = element(id: id) else { return }
         drawForItself(row)
@@ -15,15 +18,17 @@ extension LoomView {
     }
 
     public func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
-        wakeSwiftLayout()
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.revealLocation(id, in: scroll).flatMap { $0.offset.isFinite ? CGFloat($0.offset) : nil } }
+        wakeSwiftLayout(id: id)
         guard let row = LoomRevealRow.find({ scroll.descendant(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return nil }
         return LoomRevealRuntimePlan.revealContentOffset(rowMinY: absoluteFrame(row).minY, scrollMinY: absoluteFrame(scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
     }
 
     @discardableResult
     public func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
-        withSwiftScrollSync {
-            cancelPendingMinimalReveal()
+        cancelPendingMinimalReveal()
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); return page.reveal(id, nil, "", animated, flash) }
+        return withSwiftScrollSync {
             guard let row = LoomRevealRow.find({ element(id: id) }, make: { runtime.realizeRow(withId: id) != nil }, update: { updateNow() }) else { return false }
             guard let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else {
                 if flash { flashRow(row, in: nil, delay: 0) }
@@ -47,7 +52,7 @@ extension LoomView {
             navigateScroll(scroll, by: target - scroll.scrollOffset.y)
             guard scroll.scrollOffset.y == target else {
                 layer.cancelReveal(keepMotion: true)
-                installScrollFlight(layer, bottom: false, target: scroll.scrollOffset.y, from: p0, to: -target,
+                installScrollFlight(layer, bottom: false, from: p0, to: -target,
                                     duration: LoomRevealMotion.duration, timing: LoomView.scrollTiming)
                 if flash { flashRow(row, in: scroll, delay: 0) }
                 return true
@@ -62,20 +67,14 @@ extension LoomView {
         let frame = absoluteFrame(row)
         let viewport = absoluteFrame(scroll)
         scroll.scrollOffset.y = LoomRevealRuntimePlan.anchoredScrollOffset(
-            frameMidY: frame.midY,
-            viewportMinY: viewport.minY,
-            viewportMaxY: viewport.maxY,
-            frameHeight: frame.height,
-            insetTop: scroll.contentInsetTop,
-            insetBottom: scroll.contentInsetBottom,
-            currentOffset: scroll.scrollOffset.y,
-            center: center,
-            scale: renderer.scale,
-            maxScrollOffset: scroll.maxScrollOffset
+            frameMidY: frame.midY, viewportMinY: viewport.minY, viewportMaxY: viewport.maxY, frameHeight: frame.height,
+            insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, currentOffset: scroll.scrollOffset.y,
+            center: center, scale: renderer.scale, maxScrollOffset: scroll.maxScrollOffset
         )
     }
 
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+        if loomRustControls, let page = rustPage, page.isLive { updateNow(); _ = page.reveal(id, edge, previous ?? "", true, false); return }
         withSwiftScrollSync {
             updateForMinimalReveal()
             guard let row = element(id: id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: row) else { return }
@@ -83,8 +82,7 @@ extension LoomView {
             if let previous, element(id: previous) == nil, runtime.realizeRow(withId: previous) != nil { updateNow() }
             let previousRow = previous.flatMap { element(id: $0) }
             let layer = scroll.renderObject as? ScrollLayer
-            let startPosition = layer?.content.position.y ?? 0
-            let presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
+            let startPosition = layer?.content.position.y ?? 0, presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
             let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previousRow, presentedOffset: presented)
             guard let target = alignment.nextOffset else { return }
 
@@ -99,7 +97,7 @@ extension LoomView {
 
     private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
         LoomView.revealSerial &+= 1
-        layer.installReveal(from: p0, to: target, near: near, offset: scroll.scrollOffset.y, serial: LoomView.revealSerial) { [weak self, weak scroll] in
+        layer.installReveal(from: p0, to: target, near: near, serial: LoomView.revealSerial) { [weak self, weak scroll] in
             guard let self, let scroll else { return }
             self.applyScroll(scroll)
         }

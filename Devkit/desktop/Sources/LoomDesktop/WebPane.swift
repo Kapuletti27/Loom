@@ -15,14 +15,19 @@ import WindowsClipboard
 import LoomSignalBridge
 #endif
 
-final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
+final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     weak var page: HostWebPage?
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
 
+    var coverage = (areas: [CGRect](), isReachable: true)
     func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
         windowID = window
+        #if os(Windows)
+        page?.show(in: window, area: frame, clip: clip, under: coverage.areas, isReachable: coverage.isReachable)
+        #else
         page?.show(in: window, area: frame, clip: clip)
+        #endif
     }
     func unplace() { page?.hide() }
     #if os(Windows)
@@ -62,16 +67,11 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     #if !LOOM_SIGNAL_BRIDGE
     private func view(_ host: PlatformHost?) -> LoomHostView? { host as? LoomHostView }
 
-    var exposedBounds: CGRect {
-        sequence(first: self as LoomHostView) { $0.superview }.reduce(bounds) { shown, view in
-            view.masksToBounds ? shown.intersection(convert(view.bounds, from: view)) : shown
-        }
-    }
+    var exposedBounds: CGRect { visibleRect }
     var isConcealed: Bool { isHiddenOrHasHiddenAncestor }
     var hostWindow: PlatformWindow? { window as? PlatformWindow }
     var parentHost: PlatformHost? { superview as? PlatformHost }
     var subhosts: [PlatformHost] { subviews.compactMap { $0 as? PlatformHost } }
-    var compositingSurface: PlatformSurface? { nil }
     func isWithin(_ ancestor: PlatformHost) -> Bool { view(ancestor).map { isDescendant(of: $0) } ?? false }
     func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { convert(point, to: view(target)) }
     func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { convert(point, from: view(source)) }
@@ -92,11 +92,13 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
 #if os(Linux)
 extension WebPane {
     private var opener: Screen? { Desktop.windows[windowID]?.stage.map { $0.embeddedScreens.first ?? $0.screen } }
+    var isDark: Bool { opener?.type.palette.isDark ?? false }
     var pasteTitle: String { LoomEditCommand.paste.title { opener?.localized($0) } }
 
     func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
+        let commands = ["cut": LoomEditCommand.cut, "copy": .copy, "paste": .paste, "selectAll": .selectAll, "copyLink": .copyLink]
         let rows = options.enumerated().map { index, option in
-            Value.record(["id": .int(index), "title": .string(option.title), "enabled": .bool(option.isEnabled), "header": .bool(option.isHeader), "checked": .bool(option.isChecked)])
+            Value.record(["id": .int(index), "title": .string(option.command.flatMap { commands[$0]?.title { opener?.localized($0) } } ?? option.title), "enabled": .bool(option.isEnabled), "header": .bool(option.isHeader), "checked": .bool(option.isChecked)])
         }
         list = window.flatMap { window in
             let area = area.map { convert($0, to: nil) } ?? CGRect(origin: window.mouseLocationOutsideOfEventStream, size: .zero)
@@ -124,7 +126,7 @@ extension WebPane: PaintedPane {
     var picture: UInt32? { page?.picture }
     var cursor: UInt32 { page?.cursor ?? 0 }
     func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { page?.mouse(kind, at: point, button: button, clicks: clicks, modifiers: modifiers) }
-    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) }
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) == true }
 }
 #endif
 #endif

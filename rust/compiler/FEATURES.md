@@ -135,7 +135,8 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `contentTransition` | Partly | It plays on a `Text`: `push`, `pushDown` and `pushUp` slide, and the rest fade, `textMorph` included. On a container it doesn't play yet. |
 | `speed`, `timeOffset`, `beginTime`, `scrub` | Supported | |
 | `keyframes(offset: …)`, `keyframes(settle: …)`, `keyframes(phase: …)` | Partly | They compile, and have no effect yet. In Swift Loom they start partway in, ease back when stopped, and play in step with every other item. |
-| `contentTransition("stream", …)`, `contentTransition("pushNumeric", …)` | Partly | They compile, and have no effect yet. In Swift Loom they reveal a changed text bit by bit, and slide a number up or down as it grows or shrinks. |
+| `contentTransition("stream", …)` | Partly | On Linux and Windows it reveals a changed line of text bit by bit, as in Swift Loom. On the Mac the text fades. |
+| `contentTransition("pushNumeric", …)` | Partly | It compiles, and has no effect yet. In Swift Loom it slides a number up or down as it grows or shrinks. |
 | `flightSource`, `flightTarget`, `onFlight` | Not yet | A view that flies from one page to another. |
 | An update from the app that animates | Not yet | Not in Swift Loom either. An item with its own `.animation` already animates when its size or place changes, so a message bubble can grow. But what it pushes away jumps, unless it has an `.animation` too: `withAnimation` is only for the page's own actions, and `meta structuralAnimation` only for rows that come, go or move. The app needs a way to say that an update it sends animates. |
 | A resize of the page that animates | Not yet | Not in Swift Loom either. Today the whole page jumps to its new size, also what has its own `.animation`. That is right while a window is dragged. But when the app changes the page's size at once, as when a side panel opens, it needs a way to say that this resize animates. |
@@ -263,8 +264,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `text` | `trimCharacters`, `find`, `replacing`, `double`, `glyphCount`, `rightToLeft`, `containerSize`, `drawingSize`, `measure`, `size`, `clusters`, `frames`, `lines`, `font`, `ink` | Not yet | Reading typed text, and measuring shaped text. |
 | `time` | `tick`, `now`, `frame`, `sleep`, `cancelAwaits`, `tzOffset`, `dateParts` | Supported | |
 | `time` | `media`, `dayStart` | Not yet | |
-| `motion` | `reduced` | Supported | |
-| `motion` | `springRemaining`, `springImpulse`, `springSettle`, `springSamples`, `ease` | Not yet | Spring and easing curves, for a page to sample. |
+| `motion` | `reduced`, `springRemaining`, `springImpulse`, `springSettle`, `springSamples`, `ease` | Supported | |
 | `scroll` | `to`, `toOffset` | Supported | |
 | `scroll` | `by`, `reveal` | Supported | |
 | `ui` | `pass`, `focus`, `returnFocus` | Supported | Not in Swift Loom. The app can add its own functions to `ui`, but not replace these. |

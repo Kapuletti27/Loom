@@ -3,7 +3,7 @@ use loom_render::{
     Frame,
     list::TextLine,
     page_font::LineHeight,
-    page_text::{QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
+    page_text::{KeptText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
 use std::{
@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct IdHash(u64);
+pub(super) struct IdHash(u64);
 
 impl Hasher for IdHash {
     fn finish(&self) -> u64 {
@@ -73,18 +73,19 @@ impl CachedLines {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FastSignature {
+pub(super) struct FastSignature {
     session_revision: u64,
     instance: u32,
     kind: u8,
     alignment: u8,
     natural: bool,
     indents_from_right: bool,
-    dims: [u64; 10],
+    dims: [u64; 11],
+    reveal: Option<[u64; 3]>,
 }
 
 impl FastSignature {
-    fn of(key: &TextFastKey) -> Self {
+    pub(super) fn of(key: &TextFastKey) -> Self {
         Self {
             session_revision: key.session_revision,
             instance: key.instance,
@@ -103,11 +104,13 @@ impl FastSignature {
                 key.color[1].to_bits(),
                 key.color[2].to_bits(),
                 key.color[3].to_bits(),
+                key.uncovered.to_bits(),
             ],
+            reveal: key.reveal.map(|r| [r.from.to_bits(), r.to.to_bits(), r.progress.to_bits()]),
         }
     }
 
-    fn matches(&self, next: &Self, reused_row: bool) -> bool {
+    pub(super) fn matches(&self, next: &Self, reused_row: bool) -> bool {
         if *self == *next {
             return true;
         }
@@ -118,11 +121,13 @@ impl FastSignature {
             && self.natural == next.natural
             && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
+            && self.reveal == next.reveal
     }
 }
 
 struct CachedEntry {
     stamp: u64,
+    command: u32,
     fast: FastSignature,
     key: Box<[u8]>,
     origin: [f64; 2],
@@ -133,10 +138,14 @@ struct CachedEntry {
     spoilers: Box<[Frame]>,
     quotes: Box<[QuoteBox]>,
     clip: Option<Frame>,
+    reveal_bands: Option<Box<[Frame]>>,
 }
 
 impl CachedEntry {
     fn emit(&self, frame: Frame, output: &mut TextOutput<'_>) -> Result<(), Error> {
+        if let Some(bands) = &self.reveal_bands {
+            output.place_reveal_bands(Some(bands.to_vec()));
+        }
         let dx = frame.x - self.origin[0];
         let dy = frame.y - self.origin[1];
         if dx == 0. && dy == 0. {
@@ -221,6 +230,19 @@ impl PreparedTextCache {
         self.scratch_valid = false;
     }
 
+    pub(super) fn reuse_kept(&mut self, text: KeptText, frame: Frame, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        let Some(entry) = self.entries.get_mut(&text.identity.0) else {
+            return Ok(false);
+        };
+        if entry.stamp == self.frame || entry.command != text.before {
+            return Ok(false);
+        }
+        entry.stamp = self.frame;
+        entry.command = text.command;
+        entry.emit(frame, output)?;
+        Ok(true)
+    }
+
     pub(super) fn reuse_fast(
         &mut self,
         key: &TextFastKey,
@@ -235,6 +257,7 @@ impl PreparedTextCache {
         }
         entry.stamp = self.frame;
         entry.fast = next;
+        entry.command = key.command;
         entry.emit(key.frame, output)?;
         Ok(true)
     }
@@ -258,8 +281,13 @@ impl PreparedTextCache {
         }
         entry.stamp = self.frame;
         entry.fast = FastSignature::of(&key.fast);
+        entry.command = key.fast.command;
         entry.emit(key.fast.frame, output)?;
         Ok(true)
+    }
+
+    pub(super) fn laid(&self, id: u64) -> Option<&[u8]> {
+        (self.scratch_valid && self.scratch_id == id).then_some(self.scratch.as_slice())
     }
 
     pub(super) fn store(
@@ -285,6 +313,7 @@ impl PreparedTextCache {
             id,
             CachedEntry {
                 stamp: self.frame,
+                command: key.fast.command,
                 fast: FastSignature::of(&key.fast),
                 key: self.scratch.as_slice().into(),
                 origin: [key.fast.frame.x, key.fast.frame.y],
@@ -295,6 +324,7 @@ impl PreparedTextCache {
                 spoilers: output.written_spoilers().into(),
                 quotes: output.written_quotes().into(),
                 clip: output.current_clip(),
+                reveal_bands: output.current_reveal_bands().map(Into::into),
             },
         );
         None
@@ -378,17 +408,13 @@ fn push_value(buf: &mut Vec<u8>, values: Values<'_>, value: Value, depth: usize)
 }
 
 fn affects_text(key: u16) -> bool {
-    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 271 | 272)
+    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 215 | 271 | 272)
 }
 
 fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
     buf.clear();
     let values = key.values;
-    let mut transition = Value::Null;
     for prop in key.properties.iter().filter(|p| p.action.is_none()) {
-        if prop.key == 149 {
-            transition = prop.value;
-        }
         if prop.key == 131 {
             let is_counter = match prop.value {
                 Value::String(id) => values.string(id).is_ok_and(|s| !s.is_empty()),
@@ -398,9 +424,6 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
                 return false;
             }
         }
-    }
-    if matches!(transition, Value::String(id) if values.string(id) == Ok("textMorph")) {
-        return false;
     }
     let mut encode = || -> Option<()> {
         let fast = &key.fast;
@@ -416,9 +439,19 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
             fast.color[1],
             fast.color[2],
             fast.color[3],
+            fast.uncovered,
         ];
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;
+        }
+        match fast.reveal {
+            None => push(buf, &[0])?,
+            Some(r) => {
+                push(buf, &[1])?;
+                for value in [r.from, r.to, r.progress] {
+                    push(buf, &value.to_bits().to_le_bytes())?;
+                }
+            }
         }
         let font = key.font;
         push_opt_str(buf, font.style)?;
@@ -481,7 +514,8 @@ mod tests {
             alignment: 0,
             natural: false,
             indents_from_right: false,
-            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1],
+            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1, 0],
+            reveal: None,
         }
     }
 
@@ -493,11 +527,14 @@ mod tests {
         let skipped = sample(12, 35);
         let mut resized = sample(11, 35);
         resized.dims[0] = 120;
+        let mut revealed = sample(11, 35);
+        revealed.reveal = Some([0_f64.to_bits(), 10_f64.to_bits(), 0.5_f64.to_bits()]);
 
         assert!(prev.matches(&same, false));
         assert!(prev.matches(&shifted, true));
         assert!(!prev.matches(&shifted, false));
         assert!(!prev.matches(&skipped, true));
         assert!(!prev.matches(&resized, true));
+        assert!(!prev.matches(&revealed, true));
     }
 }

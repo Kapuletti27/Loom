@@ -24,6 +24,7 @@ mod pattern;
 mod pixels;
 mod soft;
 mod still;
+pub mod strips;
 mod symbol;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/named_pictures.rs"]
@@ -51,7 +52,8 @@ pub fn release_hosted(session: u64, id: u32) {
 }
 
 #[cfg(test)]
-pub use still::loom_image_read;
+pub use still::{DerivedImage, loom_image_close_derived, loom_image_derive, loom_image_derived_exists, loom_image_read};
+pub use pattern::loom_pattern_paint;
 pub use pixels::{Cache as PixelCache, loom_pixels_paint, swap};
 use extent::Extent;
 use soft::{Soft, decoded, reduced};
@@ -388,6 +390,7 @@ struct Media {
     tick: i64,
     pixels: Option<Pixmap>,
     prepared: HashMap<u32, Arc<RenderImage>>,
+    strips: Vec<Arc<RenderImage>>,
     used: HashSet<u32>,
     painted: bool,
     pane: u32,
@@ -512,6 +515,7 @@ impl Media {
 
     fn retire(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         retired.extend(self.prepared.drain().map(|(_, image)| image));
+        retired.append(&mut self.strips);
         self.retire_soft(retired);
         self.retire_soft(retired);
         self.texture = None;
@@ -824,6 +828,7 @@ fn retire_idle(store: &mut Store) {
                 store
                     .retired
                     .extend(media.prepared.drain().map(|(_, image)| image));
+                store.retired.append(&mut media.strips);
             }
             if media.idle > 1 {
                 media.read_unseen(store.generation, index as u32);
@@ -1083,15 +1088,26 @@ pub fn loom_image_paint(
     opacity: f32,
     grows: f32,
 ) -> bool {
-    let shown = [iw, ih].map(|side| side * stage::scale());
-    let data = STORE.with_borrow_mut(|s| {
+    let data = image_data(id, time, iw, ih, tint, grows, stage::scale());
+    let Some(data) = data else { return false };
+    let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data };
+    match strips::place(id, seen(tint), &whole) {
+        Some(strips) => strips.into_iter().for_each(stage::image),
+        None => stage::image(whole),
+    }
+    true
+}
+
+pub(super) fn image_data(id: u32, time: f64, iw: f32, ih: f32, tint: u32, grows: f32, scale: f32) -> Option<Arc<RenderImage>> {
+    let shown = [iw, ih].map(|side| side * scale);
+    STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 && media.pixels.is_none() {
             media.expects = [0, 1].map(|axis| media.expects[axis].max(shown[axis] * grows));
             return None;
         }
-        media.show(iw, ih, stage::scale());
+        media.show(iw, ih, scale);
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
             if media.frames == 1 && !media.extent.scales {
@@ -1132,10 +1148,7 @@ pub fn loom_image_paint(
         }
         media.prepared.insert(tint, image.clone());
         Some(image)
-    });
-    let Some(data) = data else { return false };
-    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
-    true
+    })
 }
 
 fn seen(tint: u32) -> u32 {
@@ -1172,6 +1185,10 @@ pub mod tests {
 
     const SAMPLE_PNG: &[u8] = include_bytes!("../../../media/fixtures/sample.png");
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    pub fn take_painted(id: u32) -> bool {
+        STORE.with_borrow_mut(|s| std::mem::take(&mut s.items[id as usize - 1].painted))
+    }
 
     pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())

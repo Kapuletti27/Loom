@@ -1133,6 +1133,8 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_renderer_wgpu",
+ "icu_locale_core",
+ "icu_locale_fallback",
  "jni 0.22.5",
  "libc",
  "log",
@@ -1140,6 +1142,10 @@ dependencies = [
  "ndk",
  "raw-window-handle",
  "safer-ffi",
+ "skrifa 0.40.0",
+ "sys-locale",
+ "unicode-script",
+ "unicode-segmentation",
  "uuid",
 ]
 
@@ -1869,6 +1875,8 @@ dependencies = [
  "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",
+ "loom-code-editor",
+ "loom-compiler",
  "loom-game",
  "loom-glass",
  "loom-gltf",
@@ -1885,6 +1893,7 @@ dependencies = [
  "loom-shader-program",
  "loom-signatures",
  "loom-spelling",
+ "loom-strings",
  "loom-svg",
  "loom-terrain-particles",
  "loom-text-tools",
@@ -1896,6 +1905,32 @@ dependencies = [
 [[package]]
 name = "loom-charts"
 version = "0.1.0"
+
+[[package]]
+name = "loom-code-editor"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-strings",
+ "loom-text-tools",
+]
+
+[[package]]
+name = "loom-compiler"
+version = "0.1.0"
+dependencies = [
+ "loom-aseprite-import",
+ "loom-game",
+ "loom-numbers",
+ "loom-regex",
+ "loom-shader-program",
+ "loom-sorting",
+ "loom-strings",
+ "loom-svg",
+ "loom-tiled-import",
+ "loom-vectors",
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-game"
@@ -1982,6 +2017,7 @@ dependencies = [
  "loom-raster-3d",
  "loom-runtime",
  "loom-scene-3d",
+ "loom-text-tools",
  "loom-vectors",
 ]
 
@@ -2024,6 +2060,7 @@ dependencies = [
  "loom-model-payload",
  "loom-motion",
  "loom-physics",
+ "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
  "loom-shader-program",

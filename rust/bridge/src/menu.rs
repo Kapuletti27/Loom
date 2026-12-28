@@ -3,7 +3,7 @@ use loom_runtime::controls::{
     Point,
     menu::{self, MenuEntry},
     menu_events::{self, MenuContext, MenuEvent, MenuRoute},
-    popover,
+    popover, search,
     submenu::{self, Activation, Arm, Entry, Focus, Rows},
 };
 
@@ -246,12 +246,23 @@ use loom_runtime::controls::{
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     menu::{MenuAction, MenuKey, MenuKeyboard, MenuText, MenuTextUnavailable},
 };
+use loom_strings::{characters, equal};
+use loom_text_tools::{Kind, kind};
 
 struct Search;
 
+fn lowercased(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+fn starts_with(title: &str, query: &str) -> bool {
+    let mut letters = characters(title);
+    characters(query).all(|letter| letters.next().is_some_and(|next| equal(next, letter)))
+}
+
 impl MenuText for Search {
     fn typed<'a>(&self, text: &'a str) -> Result<&'a str, MenuTextUnavailable> {
-        Ok(text.trim_matches(|c: char| !c.is_alphanumeric()))
+        Ok(text.trim_matches(|c| kind(c) != Kind::Word))
     }
 
     fn find(
@@ -260,12 +271,12 @@ impl MenuText for Search {
         query: &str,
         enabled_only: bool,
     ) -> Result<Option<usize>, MenuTextUnavailable> {
-        let query = query.to_lowercase();
+        let query = lowercased(query);
         Ok(entries.iter().position(|e| {
             !e.separator
                 && !e.inert
                 && (!enabled_only || e.enabled)
-                && e.searchable.trim().to_lowercase().starts_with(&query)
+                && starts_with(&lowercased(search::query(e.searchable)), &query)
         }))
     }
 }
@@ -416,6 +427,31 @@ mod keyboard_tests {
         for action in [result, next, other, enter] {
             assert!(crate::free(action.state.id));
         }
+    }
+
+    #[test]
+    fn typed_letters_find_the_same_row_as_in_swift() {
+        let found = |titles: [&'static str; 2], typed: &[&str]| {
+            let rows = titles.map(|searchable| MenuEntry {
+                searchable,
+                ..item(4)
+            });
+            let mut keyboard = MenuKeyboard::new(true);
+            typed.iter().fold(None, |row, letter| {
+                match keyboard.type_text(&Search, letter, 1., &rows, row) {
+                    Ok(MenuAction::Search(Some(next))) => Some(next),
+                    _ => row,
+                }
+            })
+        };
+        assert_eq!(found(["\u{200b}Copy", "Cut"], &["c"]), Some(0));
+        let split = ["E\u{301}cole", "Echo"];
+        assert_eq!(found(split, &["é"]), Some(0));
+        assert_eq!(found(split, &["e"]), Some(1));
+        assert_eq!(found(["École", "Echo"], &["e\u{301}"]), Some(0));
+        let tones = ["\u{e19}\u{e01}", "\u{e19}\u{e49}\u{e33}"];
+        assert_eq!(found(tones, &["\u{e19}", "\u{e49}", "\u{e33}"]), Some(1));
+        assert_eq!(found(["Αποδοχή", "Αποστολή"], &["Α", "Π", "Ο", "Σ"]), Some(1));
     }
 }
 
@@ -630,47 +666,8 @@ pub fn path(parents: &mut [i64], row: isize) -> usize {
     path.len()
 }
 
-use loom_motion::{Preset, SpringCurve, TimingCurve};
-
-fn bubble_spring() -> SpringCurve {
-    SpringCurve::new(24.5, 0.84)
-}
-
-pub fn bubble_duration() -> f64 {
-    static DURATION: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *DURATION.get_or_init(|| {
-        let spring = bubble_spring();
-        let mut time = 0.7;
-        while time > 0. && spring.remaining(time).abs() <= 0.002 {
-            time -= 1. / 120.;
-        }
-        (time + 1. / 120.).clamp(0.2, 0.7)
-    })
-}
-
-pub fn frame_count(seconds: f64, count: usize) -> usize {
-    if count > 0 {
-        return count;
-    }
-    (seconds * 120.).ceil().clamp(1., 432_000.) as usize + 1
-}
-
-pub fn open(index: usize, count: usize) -> f64 {
-    if index >= count.saturating_sub(1) {
-        1.
-    } else {
-        1. - bubble_spring().remaining(index as f64 / (count - 1) as f64 * bubble_duration())
-    }
-}
-
-pub fn opacity(openness: f64) -> f64 {
-    let t = (openness / 0.35).clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-pub fn pill(radius: f64, width: f64, height: f64) -> f64 {
-    radius.max((width.min(height) / 2.).floor())
-}
+use loom_motion::menu_bubble as motion;
+pub use loom_motion::menu_bubble::{duration as bubble_duration, frame_count, open, opacity, pill};
 
 #[repr(C)]
 #[derive(Default)]
@@ -681,43 +678,27 @@ pub struct Bubble {
     radius: f64,
 }
 
-pub fn bubble(open: f64, fraction: f64, scale: f64, pill: f64, radius: f64) -> Bubble {
-    Bubble {
-        fraction,
-        scale: scale + (1. - scale) * open,
-        opacity: opacity(open),
-        radius: pill + (radius - pill) * open,
+impl From<Option<motion::Bubble>> for Bubble {
+    fn from(bubble: Option<motion::Bubble>) -> Self {
+        bubble.map_or(Self { fraction: -1., ..Self::default() }, |motion::Bubble { fraction, scale, opacity, radius }| Self {
+            fraction,
+            scale,
+            opacity,
+            radius,
+        })
     }
+}
+
+pub fn bubble(open: f64, fraction: f64, scale: f64, pill: f64, radius: f64) -> Bubble {
+    Some(motion::bubble(open, fraction, scale, pill, radius)).into()
 }
 
 pub fn frame(time: f64, scale: f64, radius: f64, width: f64, height: f64) -> Bubble {
-    let duration = bubble_duration();
-    if !(time < duration) {
-        return Bubble {
-            fraction: -1.,
-            ..Bubble::default()
-        };
-    }
-    let count = frame_count(duration, 0);
-    let fraction = (time / duration).max(0.);
-    let place = fraction * (count - 1) as f64;
-    let i = (place as usize).min(count - 2);
-    let a = open(i, count);
-    bubble(
-        a + (open(i + 1, count) - a) * (place - i as f64),
-        fraction,
-        scale,
-        pill(radius, width, height),
-        radius,
-    )
+    motion::frame(time, scale, radius, MenuSize { width, height }).into()
 }
 
 pub fn fade(time: f64) -> f64 {
-    if time < 0.2 {
-        1. - TimingCurve::new(Preset::Default.control_points()).value(time / 0.2)
-    } else {
-        -1.
-    }
+    motion::fade(time).unwrap_or(-1.)
 }
 
 pub fn unfold(fraction: f64, share: f64) -> f64 {
@@ -978,37 +959,10 @@ pub fn pose(
     width: f64,
     height: f64,
 ) -> Bubble {
-    let dismissed = !closed.is_nan();
-    let absent = Bubble {
-        fraction: -1.,
-        ..Bubble::default()
-    };
-    if opened.is_nan() || dismissed && still {
-        return absent;
-    }
-    let alpha = if dismissed { fade(time - closed) } else { 1. };
-    if alpha < 0. {
-        return absent;
-    }
-    let bubble = if still {
-        Bubble {
-            fraction: -1.,
-            ..Default::default()
-        }
-    } else {
-        frame(time - opened, 0.42, radius, width, height)
-    };
-    let active = bubble.fraction >= 0.;
-    Bubble {
-        fraction: if active || dismissed { 1. } else { 0. },
-        scale: if active { bubble.scale } else { 1. },
-        opacity: if active {
-            bubble.opacity * alpha
-        } else {
-            alpha
-        },
-        radius: if active { bubble.radius } else { radius },
-    }
+    let [opened, closed] = [opened, closed].map(|at| (!at.is_nan()).then_some(at));
+    let pose = motion::pose(opened, closed, time, still, radius, MenuSize { width, height });
+    pose.map(|motion::Pose { scale, opacity, radius, moves }| motion::Bubble { fraction: f64::from(moves), scale, opacity, radius })
+        .into()
 }
 #[repr(C)]
 #[derive(Default)]
@@ -1158,4 +1112,339 @@ mod levels_tests {
         assert!(purify(&[1, 0, 1, 1, 0, 1, 1], &mut kept));
         assert_eq!(kept, [0, 1, 1, 0, 1, 0, 0]);
     }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Selection {
+    value: isize,
+    change: bool,
+    reveal: bool,
+}
+pub fn selection(old: isize, next: isize, reveal: bool) -> Selection {
+    Selection {
+        value: next,
+        change: old != next,
+        reveal: old != next && reveal && next >= 0,
+    }
+}
+pub fn delay(kind: u8) -> f64 {
+    match kind {
+        0 => submenu::HOVER_DELAY,
+        1 => submenu::OPEN_DELAY,
+        2 => submenu::CLOSE_DELAY,
+        3 => 0.02,
+        _ => 0.3,
+    }
+}
+pub fn ready(closed: bool, present: bool, row: isize, actual: isize, count: isize) -> bool {
+    !closed && present && row >= 0 && row < count && row == actual
+}
+pub fn cancel(
+    revision: isize,
+    current: isize,
+    index: isize,
+    inside: bool,
+    parent: isize,
+    hit: isize,
+) -> bool {
+    revision == current && index > 0 && !inside && (parent < 0 || parent != hit)
+}
+pub fn hover_close(inside: bool, pending: bool) -> u8 {
+    if inside {
+        1
+    } else if pending {
+        0
+    } else {
+        2
+    }
+}
+pub fn child(
+    closed: bool,
+    index: isize,
+    count: isize,
+    parent: isize,
+    row: isize,
+    length: isize,
+) -> u8 {
+    if !ready(closed, index >= 0 && index < count, row, row, length) {
+        return 0;
+    }
+    if index + 1 >= count {
+        return 1;
+    }
+    if parent == row { 0 } else { 2 }
+}
+pub fn child_source(empty: bool, can_load: bool, pending: isize, row: isize) -> u8 {
+    if !empty {
+        1
+    } else if can_load && pending != row {
+        2
+    } else {
+        0
+    }
+}
+#[cfg(test)]
+mod delayed_rows {
+    use super::*;
+    #[test]
+    fn cancelled_or_obsolete_callbacks_do_nothing() {
+        assert!(ready(false, true, 3, 3, 4));
+        assert!(!ready(true, true, 3, 3, 4));
+        assert!(!ready(false, true, 3, 3, 3));
+        assert!(!ready(false, false, 3, 3, 4));
+        assert!(!ready(false, true, 3, 2, 4));
+        assert!(!cancel(2, 3, 1, false, 0, 1));
+        assert!(!cancel(2, 2, 1, false, 0, 0));
+        assert!(!cancel(2, 2, 1, true, 0, 1));
+        assert!(cancel(2, 2, 1, false, 0, 1));
+    }
+    #[test]
+    fn moving_between_child_rows_replaces_the_previous_level_once() {
+        assert_eq!(child(false, 0, 1, -1, 3, 4), 1);
+        assert_eq!(child(false, 0, 2, 3, 3, 4), 0);
+        assert_eq!(child(false, 0, 2, 3, 1, 4), 2);
+        assert_eq!(child(false, 0, 2, 3, 1, 0), 0);
+        assert_eq!(child_source(true, true, 2, 2), 0);
+        assert_eq!(child_source(true, true, 2, 1), 2);
+        assert_eq!(child_source(false, true, 2, 2), 1);
+        assert!(!selection(1, 1, true).change);
+        assert!(!selection(1, -1, true).reveal);
+        assert!(selection(1, 2, true).reveal);
+    }
+}
+
+impl HitRow {
+    pub const EMPTY: Self = Self {
+        hovered: -1,
+        highlighted: -1,
+        stop: false,
+    };
+}
+
+pub fn live_rows(page: u64, bits: &[u8], x: f64, y: f64, highlight: bool) -> HitRow {
+    let entries: Vec<_> = bits.iter().copied().map(entry).collect();
+    let Some(result) = crate::page::menu_rows(page, &entries, Point { x, y }, highlight) else {
+        return HitRow::EMPTY;
+    };
+    HitRow {
+        hovered: result.hovered.map_or(-1, |i| i as isize),
+        highlighted: result.highlighted.map_or(-1, |i| i as isize),
+        stop: result.hovered.is_some() && (!highlight || result.highlighted.is_some()),
+    }
+}
+
+#[test]
+fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
+    let page = crate::page::motion_tests::test_page(
+        r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.1") }"#,
+    );
+    let r = crate::page::popover_anchor(
+        page,
+        "menu.1",
+        ControlRect {
+            x: 0.,
+            y: 0.,
+            width: 420.,
+            height: 1360.,
+        },
+    )
+    .unwrap();
+    assert_eq!((r.width, r.height), (80., 80.));
+    let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], r.x + dx, r.y + 20., true);
+    assert_eq!(at(1., 4).hovered, 1);
+    assert_eq!(at(1., 4).highlighted, -1);
+    assert_eq!(at(10., 4).highlighted, 1);
+    assert_eq!(at(10., 2).hovered, -1);
+    assert_eq!(at(10., 1).hovered, -1);
+    assert_eq!(at(81., 4).hovered, -1);
+    assert!(crate::free(page));
+    assert_eq!(at(10., 4).hovered, -1);
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Opening {
+    show: bool,
+    press: bool,
+    pointer: bool,
+    button: bool,
+    keep: bool,
+    animate: bool,
+}
+
+pub fn numbered_event(kind: isize) -> bool {
+    matches!(kind, 0 | 2 | 3 | 5 | 6 | 8)
+}
+
+pub fn opening(
+    count: usize,
+    kind: isize,
+    numbered: bool,
+    hover: bool,
+    stay: bool,
+    motion: bool,
+) -> Opening {
+    Opening {
+        show: count != 0,
+        press: !hover,
+        pointer: numbered && numbered_event(kind),
+        button: hover,
+        keep: stay,
+        animate: !hover || motion,
+    }
+}
+
+pub fn panel_bounds(
+    rect: ControlRect,
+    owner: ControlRect,
+    screen: ControlRect,
+    parent: ControlRect,
+    inside: bool,
+    full: bool,
+    rtl: bool,
+    keep: bool,
+    stay: bool,
+) -> ControlRect {
+    use loom_motion::menu::{INSET, MARGIN, adjusted, constrained};
+    let parent = parent.optional();
+    let visible = if (parent.is_some() || !inside) && !full {
+        screen
+    } else {
+        owner
+    }
+    .menu_rect();
+    if keep {
+        let shade = if stay { MARGIN - INSET } else { 0. };
+        return constrained(rect.menu_rect(), visible.inset(shade, shade), false).into();
+    }
+    let placed = adjusted(rect.menu_rect(), visible, full, parent, rtl);
+    if full {
+        placed
+    } else {
+        constrained(placed, visible.inset(-INSET, -INSET), false)
+    }
+    .into()
+}
+
+#[test]
+fn presses_use_the_pointer_only_for_numbered_button_events() {
+    for kind in 0..22 {
+        let click = opening(1, kind, true, false, false, false);
+        assert!(click.show && click.press && click.animate && !click.button);
+        assert_eq!(click.pointer, kind < 9 && kind % 3 != 1);
+        let hover = opening(0, kind, false, true, true, false);
+        assert!(hover.keep && hover.button && !hover.animate && !hover.show && !hover.pointer);
+    }
+}
+
+pub fn child_focus(keyboard: bool, row: isize, parent: isize, flags: &[u8], wrap: bool) -> isize {
+    if !keyboard || row < 0 || parent != row {
+        return -2;
+    }
+    step(flags, -1, true, wrap)
+}
+
+#[test]
+fn submenu_uses_the_current_parent_and_skips_separator_rows() {
+    let page = crate::page::motion_tests::test_page(
+        r#"ZStack { Rect().frame(width: 80, height: 60).id("menu.4") }"#,
+    );
+    assert!(crate::page::menu_frame(page, 3).is_none());
+    let r = crate::page::menu_frame(page, 4).unwrap();
+    assert_eq!((r.x, r.y, r.width, r.height), (170., 650., 80., 60.));
+    assert_eq!(child_focus(true, 4, 4, &[1, 4], false), 1);
+    assert_eq!(child_focus(false, 4, 4, &[1, 4], true), -2);
+    assert_eq!(child_focus(true, 4, 3, &[1, 4], true), -2);
+    assert!(crate::free(page));
+    assert!(crate::page::menu_frame(page, 4).is_none());
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SliderBounds {
+    pub value: f64,
+    pub middle: f64,
+    pub valid: bool,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub fn slider(low: f64, high: f64, value: f64, has_mid: bool, mid: f64) -> SliderBounds {
+    let low = if low.is_finite() { low } else { 0. };
+    let high = if high.is_finite() { high } else { 1. };
+    if !(high > low) {
+        return SliderBounds::default();
+    }
+    let current = if value.is_finite() { value.clamp(low, high) } else { low };
+    let middle = if has_mid && mid.is_finite() {
+        mid.clamp(low, high)
+    } else {
+        low + (high - low) / 2.
+    };
+    SliderBounds { value: current, middle, valid: true }
+}
+
+pub fn segment_slot(x: f64, frames: &[ControlRect]) -> isize {
+    frames
+        .iter()
+        .position(|f| x >= f.x && x < f.x + f.width)
+        .map_or(-1, |i| i as isize)
+}
+
+pub fn menu_point(frame: ControlRect, has_local: bool, lx: f64, ly: f64) -> ControlRect {
+    let (x, y) = if has_local {
+        (lx, ly)
+    } else {
+        (frame.width / 2., frame.height / 2.)
+    };
+    ControlRect { x, y, width: frame.x + x, height: frame.y + y }
+}
+
+pub fn reveal_valid(values: &[f64], band: f64) -> bool {
+    values.len() >= 8
+        && values.len() <= 480
+        && values.len().is_multiple_of(4)
+        && (0. ..=1.).contains(&band)
+        && values.iter().all(|v| (0. ..=1.).contains(v))
+        && values.ends_with(&[1., 1., 1., 1.])
+}
+
+pub fn typed_span(text: &str) -> Span {
+    let Some(start) = text.find(char::is_alphanumeric) else { return Span::default() };
+    let end = text.rfind(char::is_alphanumeric).map_or(start, |i| i + text[i..].chars().next().map_or(0, char::len_utf8));
+    Span { start, end }
+}
+
+#[test]
+fn menu_control_geometry_and_validation_match_swift() {
+    let invalid = slider(2., 1., 1.5, false, 0.);
+    assert!(!invalid.valid);
+    let ok = slider(0., 2., 3., true, -1.);
+    assert!(ok.valid && ok.value == 2. && ok.middle == 0.);
+    let half = slider(1., 3., f64::NAN, false, 0.);
+    assert!(half.valid && half.value == 1. && half.middle == 2.);
+    let slots = [
+        ControlRect { x: 0., y: 0., width: 80., height: 30. },
+        ControlRect { x: 80., y: 0., width: 80., height: 30. },
+    ];
+    assert_eq!(segment_slot(79.9, &slots), 0);
+    assert_eq!(segment_slot(80., &slots), 1);
+    assert_eq!(segment_slot(160., &slots), -1);
+    let mid = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, false, 0., 0.);
+    assert_eq!((mid.x, mid.y, mid.width, mid.height), (50., 20., 60., 40.));
+    let at = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, true, 30., 12.);
+    assert_eq!((at.x, at.y, at.width, at.height), (30., 12., 40., 32.));
+    assert!(reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 1.], 0.25));
+    assert!(!reveal_valid(&[1., 1., 1., 1.], 0.25));
+    assert!(!reveal_valid(&[0.5, 0.3, 0., 0., 1., 1., 1., 0.9], 0.25));
+    let span = typed_span(" (FoL) ");
+    assert_eq!(&" (FoL) "[span.start..span.end], "FoL");
+    let empty = typed_span(" () ");
+    assert_eq!((empty.start, empty.end), (0, 0));
 }

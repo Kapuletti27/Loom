@@ -142,6 +142,37 @@ impl ChoiceInput {
         state.touch(Touch::Drag(point));
     }
 
+    pub(super) fn turns(&self, distance: f64) -> bool {
+        let Shape::Titles { offset, .. } = self.shape else {
+            return false;
+        };
+        let mut state = Segments::default();
+        self.follow(&mut state);
+        state.scroll_offset = offset;
+        state.touch(Touch::Scroll(distance));
+        state.scroll_offset != offset
+    }
+
+    pub(super) fn neighbour(&self, right: bool) -> Option<usize> {
+        let Shape::Titles { style, widths, .. } = &self.shape else {
+            return None;
+        };
+        let count = widths.len();
+        let forward = right != style.rtl;
+        match SegmentSelection::index(self.current, count, style.overlapping) {
+            Some(i) if forward => (i + 1 < count).then_some(i + 1),
+            Some(i) => i.checked_sub(1),
+            None if forward => (count > 0).then_some(0),
+            None => count.checked_sub(1),
+        }
+    }
+
+    pub(super) fn overflow(&self) -> f64 {
+        let mut state = Segments::default();
+        self.follow(&mut state);
+        state.layout.maximum
+    }
+
     pub(super) fn title(&self, point: Point) -> Option<usize> {
         let state = self.press(point)?;
         let slots: Vec<_> = state.layout.slots(state.scroll_offset).collect();

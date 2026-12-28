@@ -82,12 +82,14 @@ impl Capture {
         &mut self,
         revision: Revision,
         input: Input<'_>,
+        checkpoint: bool,
     ) -> Result<AnyWindowHandle, Error> {
         let presenter = self.presenter.clone();
         let surface = self.surface;
         let background = self.background;
         let mut result = Ok(());
         let mut effects = false;
+        let mut provisional = None;
         let handle = self
             .context
             .open_headless_window(
@@ -101,6 +103,7 @@ impl Capture {
                             scale: window.scale_factor(),
                             ..surface
                         };
+                        provisional = Some(initial.scale);
                         result = presenter
                             .borrow_mut()
                             .update(initial, revision, input)
@@ -118,8 +121,20 @@ impl Capture {
             .window(handle)
             .ok_or(Error::Surface)?
             .simulate_scale_factor_change(surface.scale);
+        if checkpoint && provisional.is_some_and(|scale| scale != surface.scale) {
+            // A checkpoint is a window of its own, drawn once in Swift. The
+            // first update ran at the scale the window had before it was
+            // resized and nothing shows it, so a blur drawn at the real scale
+            // is the first one of its frame and not one that moved.
+            self.presenter.borrow_mut().forget_blurs();
+        }
         result?;
         Ok(handle)
+    }
+
+    #[cfg(test)]
+    pub(super) fn pose(&mut self, pose: super::Pose) {
+        self.presenter.borrow_mut().pose(pose, std::iter::empty());
     }
 
     pub fn render_checkpoint<'a>(
@@ -129,7 +144,7 @@ impl Capture {
         input: impl Into<Input<'a>>,
     ) -> Result<Option<image::RgbaImage>, Error> {
         history.exchange(&mut self.presenter.borrow_mut());
-        let image = self.render(revision, input);
+        let image = self.render_as(revision, input, true);
         history.exchange(&mut self.presenter.borrow_mut());
         image
     }
@@ -139,6 +154,15 @@ impl Capture {
         revision: Revision,
         input: impl Into<Input<'a>>,
     ) -> Result<Option<image::RgbaImage>, Error> {
+        self.render_as(revision, input, false)
+    }
+
+    fn render_as<'a>(
+        &mut self,
+        revision: Revision,
+        input: impl Into<Input<'a>>,
+        checkpoint: bool,
+    ) -> Result<Option<image::RgbaImage>, Error> {
         if self.presenter.borrow().last == Some((self.surface, revision)) {
             return Ok(None);
         }
@@ -146,7 +170,7 @@ impl Capture {
         let first = self.handle.is_none();
         let handle = match self.handle {
             Some(handle) => handle,
-            None => self.first_draw(revision, input)?,
+            None => self.first_draw(revision, input, checkpoint)?,
         };
         let damage = self
             .context
@@ -156,7 +180,7 @@ impl Capture {
                 let damage = self
                     .presenter
                     .borrow_mut()
-                    .update(self.surface, revision, input);
+                    .update_scene(self.surface, revision, input, Some(super::damage::any));
                 media::read_asked();
                 damage
             })
@@ -165,6 +189,26 @@ impl Capture {
             return Ok(None);
         }
         self.expose().map(Some)
+    }
+
+    #[cfg(test)]
+    pub(super) fn blurs_on_the_graphics_card(&self) -> usize {
+        let presenter = self.presenter.borrow();
+        let items = presenter.scene.as_ref().map_or(&[][..], |scene| scene.items());
+        items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.shape,
+                    super::Shape::Group(crate::desktop::group::Group::Blur(_), _)
+                )
+            })
+            .count()
+    }
+
+    #[cfg(test)]
+    pub(super) fn replayed(&self) -> usize {
+        self.presenter.borrow().rows[0].replayed()
     }
 
     pub fn retried_media(&self) -> Vec<loom_render::runtime::DisplayLayer> {

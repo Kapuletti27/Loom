@@ -3,6 +3,7 @@ use crate::builtins::{
     batch::{Host, Reply, Request},
     canonical::Forms,
     graphemes::Cluster,
+    text_rows,
 };
 use crate::model::Value;
 use crate::session::Input;
@@ -38,6 +39,7 @@ pub struct Query<'a> {
     pub arguments: &'a [Value],
 }
 
+pub use crate::builtins::color::cube_root_inputs;
 pub use crate::builtins::format_batch::FormatBatch;
 pub use crate::builtins::locale_integer::LocaleInteger;
 
@@ -100,6 +102,7 @@ pub struct Environment<'a> {
     pub(crate) source_host: Option<&'a dyn crate::host::SourceHost>,
     pub(crate) millisecond_clock: bool,
     pub(crate) synchronous_sources: bool,
+    pub(crate) has_table: bool,
     pub(crate) snapshot: Option<std::sync::Arc<crate::session::SnapshotRead>>,
     pub(crate) opening_sources: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
@@ -109,6 +112,7 @@ pub struct Environment<'a> {
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     translations: Option<std::sync::Arc<Translations>>,
+    lookup: Option<std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
 }
 
@@ -165,6 +169,14 @@ impl<'a> Environment<'a> {
 
     pub fn with_translations(mut self, translations: std::sync::Arc<Translations>) -> Self {
         self.translations = Some(translations);
+        self
+    }
+
+    pub fn with_translation_lookup(
+        mut self,
+        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.lookup = Some(std::sync::Arc::new(lookup));
         self
     }
 
@@ -252,6 +264,11 @@ impl<'a> Environment<'a> {
         self
     }
 
+    pub fn with_table(mut self) -> Self {
+        self.has_table = true;
+        self
+    }
+
     pub fn with_library_host(mut self, host: std::sync::Arc<dyn crate::host::LibraryHost>) -> Self {
         self.library_host = Some(host);
         self
@@ -327,30 +344,31 @@ impl<'a> Environment<'a> {
         name: &str,
         args: &[Value],
     ) -> Result<Option<Value>> {
-        let Some(entries) = self.libraries.get(name) else {
-            return Ok(None);
-        };
-        for entry in entries {
+        for entry in self.libraries.get(name).into_iter().flatten() {
             if crate::host::arguments_match(c, a, entry.arguments, args)? {
                 let facts = entry
                     .facts
                     .iter()
                     .map(|v| v.value(c, a))
                     .collect::<Result<Vec<_>>>()?;
-                if matches!(name, "text.measure" | "text.size" | "text.drawingSize") {
+                if measures(name) {
                     return measurement(c, a, name, &facts).map(Some);
                 }
                 return crate::builtins::standard::resolve(c, a, name, args, &facts).map(Some);
             }
         }
-        Ok(None)
+        match self.pure {
+            Some(host) if measures(name) => measured(c, a, host, name, args),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn handles(&self, op: u8) -> bool {
         op == 55 && self.integers.is_some()
             || op == 106 && self.symbols.is_some()
             || matches!(op, 13 | 61)
-                && (!self.strings.is_empty()
+                && (self.lookup.is_some()
+                    || !self.strings.is_empty()
                     || self.translations.as_ref().is_some_and(|t| !t.0.is_empty()))
             || self.facts.contains_key(&op)
             || self.supplied(op)
@@ -362,6 +380,9 @@ impl<'a> Environment<'a> {
         a: &mut Arena,
         req: Request<'_>,
     ) -> Result<Option<Value>> {
+        if self.lookup.is_some() && matches!(req.opcode, 13 | 61) {
+            return self.localize(c, a, req).map(Some);
+        }
         if req.opcode == 106
             && let Some(draws) = self.symbols
             && let Some(&Value::String(id)) = req.arguments.first()
@@ -388,7 +409,12 @@ impl<'a> Environment<'a> {
         };
         let first = req.arguments.first().copied().unwrap_or(Value::Null);
         let mut args = Vec::with_capacity(req.arguments.len() + 1);
-        let (key, skip) = if req.opcode == 61 {
+        let lookup = |key: &str| {
+            self.translation(key)
+                .map(str::to_owned)
+                .or_else(|| self.lookup.as_ref()?(key))
+        };
+        let (template, skip) = if req.opcode == 61 {
             let (Value::String(id), Some(n)) =
                 (first, req.arguments.get(1).and_then(|&n| v.integer(n)))
             else {
@@ -399,22 +425,20 @@ impl<'a> Environment<'a> {
             let singular = format!("{base}_one");
             let other = format!("{base}_other");
             args.push(Value::Int(n));
-            let key = if n.unsigned_abs() == 1
-                && self.translation(&singular).is_some_and(|s| s != singular)
-            {
-                singular
+            let one = if n.unsigned_abs() == 1 {
+                lookup(&singular).filter(|s| *s != singular)
             } else {
-                other
+                None
             };
-            (key, 2)
+            (one.or_else(|| lookup(&other)).unwrap_or(other), 2)
         } else {
-            (v.text(first)?, 1)
+            let key = v.text(first)?;
+            (lookup(&key).unwrap_or(key), 1)
         };
-        let template = self.translation(&key).unwrap_or(&key);
         if template.len() > STRING_BYTES {
             return Ok(Value::Null);
         }
-        let format = a.string(template.to_owned())?;
+        let format = a.string(template)?;
         if req.opcode == 13 && req.arguments.len() == 1 {
             return Ok(format);
         }
@@ -430,6 +454,48 @@ fn exact(side: f64) -> Value {
     } else {
         Value::Double(side)
     }
+}
+
+pub fn asks_letters(name: &str) -> bool {
+    measures(name) || text_rows::answers(name)
+}
+
+fn measures(name: &str) -> bool {
+    matches!(name, "text.measure" | "text.size" | "text.drawingSize")
+}
+
+fn measured(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    host: &dyn crate::host::PureHost,
+    name: &str,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    let v = Values {
+        constants: c,
+        arena: a,
+    };
+    let text = text_rows::source(v, args)?;
+    let bounded = name != "text.drawingSize";
+    let query = text_rows::query(v, name, if bounded { args } else { &args[..args.len().min(2)] });
+    let measured = match host.text_facts(&query) {
+        Some(crate::host::TextFacts::Size(size, lines)) => Some((size, lines)),
+        _ => host.text_size(&text, query.max_width, query.line_limit),
+    };
+    let Some((size, lines)) = measured else {
+        return Ok(None);
+    };
+    let (size, lines) = if text.is_empty() {
+        ([0.; 2], 0)
+    } else {
+        (size, lines)
+    };
+    let facts = [
+        Value::Double(size[0]),
+        Value::Double(size[1]),
+        Value::Int(lines),
+    ];
+    measurement(c, a, name, &facts[..if bounded { 3 } else { 2 }]).map(Some)
 }
 
 fn measurement(c: &Constants<'_>, a: &mut Arena, name: &str, facts: &[Value]) -> Result<Value> {
@@ -621,6 +687,40 @@ impl Host for &Environment<'_> {
 mod image_size_tests {
     use super::*;
     use crate::host::PureHost;
+
+    #[test]
+    fn hosted_translations_use_raw_templates_and_rust_arguments() {
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let env = Environment::default()
+            .with_fact_host(&[13, 61], &Pictures)
+            .with_translation_lookup(|key| Some(match key {
+                "hello" => "Hello, %@!",
+                "item_one" => "%d item",
+                "item_other" => "%d items",
+                "day_other" => "%d d",
+                _ => key,
+            }.to_owned()));
+        let name = arena.string("hello".to_owned()).unwrap();
+        let req = Request { opcode: 13, arguments: &[name] };
+        let label = env.localize(&c, &mut arena, req).unwrap();
+        let values = Values { constants: &c, arena: &arena };
+        assert_eq!(values.text(label).unwrap(), "Hello, %@!");
+        let who = arena.string("World".to_owned()).unwrap();
+        for (opcode, key, arg, expected) in [
+            (13, "hello", who, "Hello, World!"),
+            (61, "item", Value::Int(1), "1 item"),
+            (61, "item_other", Value::Int(2), "2 items"),
+            (61, "day", Value::Int(1), "1 d"),
+        ] {
+            let name = arena.string(key.to_owned()).unwrap();
+            let req = Request { opcode, arguments: &[name, arg] };
+            let mut answers = Vec::new();
+            crate::builtins::batch::evaluate(&c, &mut arena, &[req], &mut &env, &mut answers).unwrap();
+            let values = Values { constants: &c, arena: &arena };
+            assert_eq!(values.text(answers[0]).unwrap(), expected);
+        }
+    }
 
     struct Pictures;
 

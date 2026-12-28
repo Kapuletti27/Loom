@@ -257,6 +257,10 @@ impl Emitter {
         }))
     }
 
+    pub(super) fn loops_image(&self) -> bool {
+        self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some())
+    }
+
     pub(super) fn is_plain(&self) -> bool {
         self.playing && self.keys.is_empty() && matches!(self.cells.as_slice(), [cell] if cell.art.is_none())
     }
@@ -487,13 +491,12 @@ pub(super) struct Emission {
     pub now: f64,
     delay: f64,
     runs: bool,
-    pub(super) drawn: bool,
 }
 
 impl Emission {
     pub(super) fn new(emitter: Arc<Emitter>, time: f64, runs: bool) -> Self {
         let flow = Flow::new(emitter, 0.);
-        let mut emission = Self { flow, now: 0., delay: 0., runs: true, drawn: true };
+        let mut emission = Self { flow, now: 0., delay: 0., runs: true };
         emission.move_to(time, runs);
         emission.flow.since = emission.now;
         emission
@@ -512,7 +515,6 @@ impl Emission {
     pub(super) fn advance(&mut self, emitter: &Arc<Emitter>, time: f64, runs: bool) -> f64 {
         self.move_to(time, runs);
         self.flow.take(emitter, self.now);
-        self.drawn = true;
         self.now - self.flow.since
     }
 }

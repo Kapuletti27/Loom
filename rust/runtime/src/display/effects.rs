@@ -1,4 +1,5 @@
 use super::backdrop::BackdropFilter;
+use super::depth::{Depth, Spin};
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
@@ -63,6 +64,7 @@ pub(crate) mod key {
     pub const GAME: u16 = 219;
     pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
+    pub const ROW_PIN: u16 = 292;
     pub const SCROLL_PATH: u16 = 293;
 }
 
@@ -116,6 +118,7 @@ pub struct Corners {
     pub radii: [f64; 4],
     pub smooth: bool,
     pub proportional: bool,
+    pub is_stroked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,8 +161,8 @@ pub struct Line {
     pub trim: Option<[f64; 2]>,
     pub dash: Vec<f64>,
     pub phase: f64,
-    pub cap: Cap,
-    pub join: Join,
+    pub cap: Option<Cap>,
+    pub join: Option<Join>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,9 +200,11 @@ pub(crate) struct ExtraEffects {
     pub(super) soft: Option<Arc<physics::soft::Spec>>,
     pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
+    pub(super) implicit_segment_panel: bool,
     pub(super) ring: Option<Box<super::infinite::Ring>>,
     pub(super) toggle: Option<Box<super::toggle::Toggle>>,
     pub(super) slider: Option<Box<super::slider::Slider>>,
+    pub(super) code_field: Option<Box<(Box<str>, bool)>>,
     pub(crate) wallpaper: Option<Box<Wallpaper>>,
     pub(crate) spaced: Option<Box<Spaced>>,
     pub(crate) shader: Option<Box<Shader>>,
@@ -212,13 +217,15 @@ pub(crate) struct ExtraEffects {
     pub(crate) replicas: Option<Box<Replicas>>,
     pub(crate) morphology: Option<Box<super::Morphology>>,
     pub(crate) matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
+    pub(super) depth: Option<Arc<Depth>>,
     pub(crate) tilt: Option<Arc<super::pointer_tilt::Tilt>>,
     pub(super) glass_group: Option<f64>,
     pub(crate) glass: Option<Box<super::GlassStyle>>,
     pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(crate) text_roll: Option<Box<super::text_roll::Spec>>,
-    pub(super) cube: Option<Box<super::cube::Cube>>,
+    pub(crate) cube: Option<Box<super::cube::Cube>>,
     pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
+    pub(crate) timing: Option<super::view_clock::ViewTiming>,
 }
 
 impl ExtraEffects {
@@ -279,9 +286,9 @@ pub struct Effects {
     pub anchor: Option<Anchor>,
     pub guarded: bool,
     pub(super) one_sided: bool,
-    pub(super) hides_turned_back: bool,
     pub time_offset: f64,
     pub missing: u16,
+    pub(super) loses_particles: bool,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
     pub(crate) extra: Option<Box<ExtraEffects>>,
@@ -291,8 +298,8 @@ static DEFAULT_LINE: Line = Line {
     trim: None,
     dash: Vec::new(),
     phase: 0.0,
-    cap: Cap::Butt,
-    join: Join::Miter,
+    cap: None,
+    join: None,
 };
 
 static EMPTY_EFFECTS: Effects = Effects {
@@ -313,9 +320,9 @@ static EMPTY_EFFECTS: Effects = Effects {
     anchor: None,
     guarded: false,
     one_sided: false,
-    hides_turned_back: false,
     time_offset: 0.0,
     missing: 0,
+    loses_particles: false,
     plain_shadow: 0.0,
     motions: None,
     extra: None,
@@ -410,7 +417,7 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
         ink: fields
             .input("color")?
             .text()
-            .map_or(Ink::NONE, |name| theme.ink(name, true)),
+            .map_or(Ink::NONE, |name| theme.ink(name, false)),
         radius,
         opacity: fields.length("opacity")?.map_or(0.18, |v| f64::from(v as f32)),
         offset: [
@@ -421,7 +428,7 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
     }))
 }
 
-fn turned(angle: f64) -> f64 {
+pub(super) fn turned(angle: f64) -> f64 {
     use std::f64::consts::TAU;
     if angle.is_finite() && angle % TAU != 0.0 {
         angle.sin().atan2(angle.cos())
@@ -519,23 +526,19 @@ pub(super) fn matrix_of(count: usize, number: impl Fn(usize) -> f64) -> Option<l
     }
 }
 
-fn rotation_3d(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
-    use loom_motion::transforms::Matrix;
+fn rotation_3d(fields: &Fields<'_>) -> Result<Option<Spin>> {
     let raw = fields.find("value")?.or(fields.find("angle")?).unwrap_or(fields.record);
     let Some(angle) = fields.values.double(raw).filter(|n| n.is_finite() && *n != 0.) else {
         return Ok(None);
     };
-    let mut axis = [0.; 3];
+    let mut degrees = [0.; 3];
     let name = fields.input("axis")?;
     let name = name.text().unwrap_or("y");
     let i = if name.eq_ignore_ascii_case("x") { 0 } else if name.eq_ignore_ascii_case("z") { 2 } else { 1 };
-    axis[i] = angle;
+    degrees[i] = angle;
     let distance = fields.find("perspective")?.and_then(|v| fields.values.double(v)).unwrap_or(500.);
-    let mut matrix = Matrix::IDENTITY;
-    if distance.is_normal() && distance > 0. {
-        matrix.0[11] = -1. / distance;
-    }
-    Ok(Some(matrix.rotated(angle.abs() / 180. * std::f64::consts::PI, axis)))
+    let depth = if distance.is_normal() && distance > 0. { -1. / distance } else { 0. };
+    Ok(Some(Spin { degrees, depth }))
 }
 
 fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
@@ -555,10 +558,13 @@ fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
         *radius = number(name)?.unwrap_or(all).max(0.0);
     }
     let curve = fields.input("curve")?;
+    let largest = radii.into_iter().fold(0.0, f64::max);
+    let is_uneven = radii.iter().any(|&radius| radius > 0.0 && radius != largest);
     Ok(Some(Corners {
         radii,
         smooth: curve.text() == Some("continuous"),
         proportional: curve.text() == Some("path"),
+        is_stroked: is_uneven || curve.text() == Some("drawn") || curve.text() == Some("path") && largest > 0.0,
     }))
 }
 
@@ -842,7 +848,7 @@ impl Effects {
     }
 
     #[inline(always)]
-    pub(super) fn pie(&self) -> Option<&Arc<super::pie::Pie>> {
+    pub(crate) fn pie(&self) -> Option<&Arc<super::pie::Pie>> {
         self.extra.as_deref().and_then(|e| e.pie.as_ref())
     }
 
@@ -862,12 +868,17 @@ impl Effects {
     }
 
     #[inline(always)]
+    pub(super) fn code_field(&self) -> Option<(&str, bool)> {
+        self.extra.as_deref().and_then(|e| e.code_field.as_deref()).map(|(t, d)| (t.as_ref(), *d))
+    }
+
+    #[inline(always)]
     pub(super) fn radial(&self) -> Option<&super::radial::Meter> {
         self.extra.as_deref().and_then(|e| e.radial.as_deref())
     }
 
     #[inline(always)]
-    pub(super) fn picker(&self) -> Option<Option<u32>> {
+    pub(crate) fn picker(&self) -> Option<Option<u32>> {
         self.extra.as_deref().and_then(|e| e.picker)
     }
 
@@ -956,6 +967,10 @@ impl Effects {
         self.extra.as_deref().and_then(|e| e.shader.as_deref())
     }
 
+    pub(super) fn shader_mut(&mut self) -> Option<&mut Shader> {
+        self.extra.as_deref_mut().and_then(|e| e.shader.as_deref_mut())
+    }
+
     #[inline(always)]
     pub(crate) fn shimmer(&self) -> Option<&super::shimmer::Shimmer> {
         self.extra.as_deref().and_then(|e| e.shimmer.as_deref())
@@ -972,8 +987,18 @@ impl Effects {
     }
 
     #[inline(always)]
+    pub(crate) fn timing(&self) -> Option<super::view_clock::ViewTiming> {
+        self.extra.as_deref().and_then(|e| e.timing)
+    }
+
+    #[inline(always)]
     pub(crate) fn sides(&self) -> Option<[f64; 4]> {
         self.extra.as_deref().and_then(|e| e.sides.as_deref().copied())
+    }
+
+    pub(crate) fn strokes_border(&self, kind: Kind) -> bool {
+        kind != Kind::Segments && self.path().is_none() && self.sides().is_none()
+            && (!self.line().dash.is_empty() || kind != Kind::Circle && self.corners.is_some_and(|corners| corners.is_stroked))
     }
 
     #[inline(always)]
@@ -999,6 +1024,11 @@ impl Effects {
     #[inline(always)]
     pub(crate) fn matrix(&self) -> Option<&Arc<loom_motion::transforms::Matrix>> {
         self.extra.as_deref().and_then(|e| e.matrix.as_ref())
+    }
+
+    #[inline(always)]
+    pub(super) fn depth(&self) -> Option<&Depth> {
+        self.extra.as_deref().and_then(|e| e.depth.as_deref())
     }
 
     #[inline(always)]
@@ -1055,7 +1085,6 @@ impl Effects {
             && self.anchor.is_none()
             && !self.guarded
             && !self.one_sided
-            && !self.hides_turned_back
             && self.time_offset == 0.0
             && self.missing == 0
             && self.plain_shadow == 0.0
@@ -1134,6 +1163,7 @@ impl Effects {
                 | key::CUBE
                 | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
+                | key::ROW_PIN
                 | key::SCROLL_PATH
         )
     }
@@ -1162,6 +1192,7 @@ impl Effects {
             key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
+            key::LINE_CAP | key::LINE_JOIN if kind == Kind::Svg => value.text().is_some_and(|name| !name.is_empty()),
             key::LINE_CAP => matches!(value.text(), Some("round" | "square")),
             key::LINE_JOIN => matches!(value.text(), Some("round" | "bevel")),
             key::ANCHOR => !matches!(kind, Kind::Scroll | Kind::HScroll),
@@ -1215,6 +1246,18 @@ impl Effects {
         if kind == Kind::FireTimer {
             found.extra_mut().timer = Some(Box::new(super::fire_timer::Timer::read(values, props, theme)?));
         }
+        if kind == Kind::CodeField {
+            let mut text = String::new();
+            let mut disabled = false;
+            for prop in props.iter().filter(|p| p.action.is_none()) {
+                match prop.key {
+                    0 | 37 => values.write_text(prop.value, &mut text)?,
+                    58 => disabled = values.truth(prop.value)?,
+                    _ => {}
+                }
+            }
+            found.extra_mut().code_field = Some(Box::new((text.into_boxed_str(), disabled)));
+        }
         if kind == Kind::RadialProgress { found.extra_mut().radial = Some(Box::new(super::radial::Meter::read(values, props)?)); }
         if kind == Kind::ColorPicker {
             let text = props.iter().rev().find(|p| p.key == 66 && p.action.is_none()).map(|p| p.value);
@@ -1233,8 +1276,10 @@ impl Effects {
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
         let mut spin = None;
+        let mut is_pinned = false;
         let mut bends = None;
         let mut scrub = None;
+        let mut tinted_material = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
             if prop.key == 199 && let Some(g) = values.double(prop.value).filter(|v| v.is_finite() && *v >= 0.) {
@@ -1303,16 +1348,12 @@ impl Effects {
                     found.has_gradient = prop.value != Value::Null;
                     let kind = fields.input("type")?;
                     if kind.text() == Some("shimmer") {
-                        let read = Shimmer::read(&fields, theme)?;
-                        if read.is_some_and(|shimmer| shimmer.outside.is_some()) {
-                            found.missing = key::GRADIENT;
-                        }
-                        if let Some(shimmer) = read {
+                        if let Some(shimmer) = Shimmer::read(&fields, theme)? {
                             found.extra_mut().shimmer = Some(Box::new(shimmer));
+                            continue;
                         } else if let Some(extra) = found.extra.as_deref_mut() {
                             extra.shimmer = None;
                         }
-                        continue;
                     }
                     if kind.text() == Some("wallpaper") {
                         if let Some(wallpaper) = Wallpaper::read(&fields, theme, limits.duration)? {
@@ -1353,6 +1394,7 @@ impl Effects {
                 }
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
                 key::BACKDROP => {
+                    tinted_material = None;
                     if let Some(extra) = found.extra.as_deref_mut() {
                         extra.glass = None;
                         extra.backdrop = None;
@@ -1371,10 +1413,22 @@ impl Effects {
                         found.extra_mut().glass = Some(Box::new(panel));
                     } else if prop.value != Value::Null {
                         let filter = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
-                        if found.bends_below || !filter.blurs() {
+                        let tinted = fields.find("tint")?.is_some();
+                        if found.bends_below {
                             found.missing = key::BACKDROP;
-                        }
-                        if !found.bends_below {
+                        } else if !filter.blurs() && tinted {
+                            found.extra_mut().glass = Some(Box::new(glass(&fields, theme)?));
+                        } else {
+                            if !filter.blurs() {
+                                found.missing = key::BACKDROP;
+                            }
+                            if tinted {
+                                match filter.cover {
+                                    super::Cover::Plain(_) => found.extra_mut().glass = Some(Box::new(glass(&fields, theme)?)),
+                                    super::Cover::Material(_) => tinted_material = Some(fields),
+                                    _ => {}
+                                }
+                            }
                             found.extra_mut().backdrop = Some(Box::new(filter));
                         }
                     }
@@ -1404,22 +1458,22 @@ impl Effects {
                     }
                 }
                 key::LINE_CAP => {
-                    let cap = match value.text() {
-                        Some("round") => Cap::Round,
-                        Some("square") => Cap::Square,
+                    let cap = value.text().filter(|name| !name.is_empty()).map(|name| match name {
+                        "round" => Cap::Round,
+                        "square" => Cap::Square,
                         _ => Cap::Butt,
-                    };
-                    if cap != Cap::Butt || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
+                    });
+                    if cap.is_some() || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
                         found.extra_mut().line.get_or_insert_default().cap = cap;
                     }
                 }
                 key::LINE_JOIN => {
-                    let join = match value.text() {
-                        Some("round") => Join::Round,
-                        Some("bevel") => Join::Bevel,
+                    let join = value.text().filter(|name| !name.is_empty()).map(|name| match name {
+                        "round" => Join::Round,
+                        "bevel" => Join::Bevel,
                         _ => Join::Miter,
-                    };
-                    if join != Join::Miter || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
+                    });
+                    if join.is_some() || found.extra.as_deref().is_some_and(|e| e.line.is_some()) {
                         found.extra_mut().line.get_or_insert_default().join = join;
                     }
                 }
@@ -1484,6 +1538,7 @@ impl Effects {
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.extra_mut().cube = Some(Box::new(super::cube::Cube::read(&fields)?));
                 }
+                key::ROW_PIN => is_pinned = limits.draws_pins && prop.value != Value::Null,
                 key::SCROLL_PATH => {
                     if let Some(scroll_path) = super::scroll_path::ScrollPath::read(&fields)?.map(Arc::new) {
                         found.extra_mut().scroll_path = Some(scroll_path);
@@ -1515,9 +1570,12 @@ impl Effects {
                             extra.dust = None;
                         }
                     }
+                    found.loses_particles = found.emitter().is_none() && found.dust().is_none();
                 }
                 key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
-                key::TRANSFORM | key::SPEED | key::BEGIN_TIME => found.missing = prop.key,
+                key::SPEED => found.extra_mut().timing.get_or_insert_default().speed = or(value.finite(), 1.0),
+                key::BEGIN_TIME => found.extra_mut().timing.get_or_insert_default().begin = or(value.finite(), 0.0),
+                key::TRANSFORM => found.missing = prop.key,
                 key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
                     let limit = limits.morphology.min(limits.blur);
                     let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };
@@ -1542,18 +1600,24 @@ impl Effects {
         if let Some(record) = bends {
             found.corners = corners(&Fields { values, record }, radius)?;
         }
-        let combined_matrix = match (matrix, spin) {
-            (Some(base), Some(rotation)) => Some(base.concat(rotation)),
-            (matrix, spin) => matrix.or(spin),
-        }.map(std::sync::Arc::new);
-        if let Some(m) = combined_matrix {
-            found.extra_mut().matrix = Some(m);
+        if matrix.is_some() || spin.is_some() {
+            let depth = Depth { matrix, spin: spin.unwrap_or_default() };
+            let extra = found.extra_mut();
+            (extra.matrix, extra.depth) = (depth.whole().map(Arc::new), Some(Arc::new(depth)));
         }
-        found.hides_turned_back = found.one_sided
-            && found.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.turns());
-        found.one_sided &= found.matrix().is_some_and(|m| m.faces_away());
+        if is_pinned && found.scroll_path().is_none() {
+            found.extra_mut().scroll_path = Some(Arc::new(super::scroll_path::ScrollPath::still()));
+        }
         found.plain_shadow = plain;
-        if found.shadow.is_none() && plain > 0.0 {
+        let has_path = found.path().is_some();
+        if has_path && let Some(fields) = tinted_material {
+            let extra = found.extra_mut();
+            extra.backdrop = None;
+            extra.glass = Some(Box::new(glass(&fields, theme)?));
+        }
+        if let Some(shadow) = &mut found.shadow {
+            shadow.follows_content |= has_path;
+        } else if plain > 0.0 {
             found.shadow = Some(Shadow {
                 ink: theme.ink("#000000ff", true),
                 radius: plain,
@@ -1565,15 +1629,12 @@ impl Effects {
         if let Some(motions) = &mut found.motions {
             motions.scrub = scrub;
         }
-        let has_path = found.path().is_some();
-        if let Some(shadow) = &mut found.shadow {
-            shadow.follows_content |= has_path;
-        }
         if kind == Kind::Segments {
             let segments = Box::new(super::SegmentTitles::read(values, props)?);
             let extra = found.extra_mut();
             extra.segments = Some(segments);
             if extra.glass.is_none() && extra.backdrop.is_none() && extra.path.is_none() {
+                extra.implicit_segment_panel = true;
                 let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
                 panel.radius = Some(999.);
                 panel.lens = true;
@@ -1592,9 +1653,9 @@ impl Effects {
     }
 
     pub(crate) fn stand_alone(&mut self) {
-        (self.blur, self.mixing, self.one_sided, self.hides_turned_back) = (0., None, false, false);
+        (self.blur, self.mixing, self.one_sided) = (0., None, false);
         if let Some(extra) = self.extra.as_deref_mut() {
-            (extra.matrix, extra.tilt) = (None, None);
+            (extra.matrix, extra.depth, extra.tilt) = (None, None, None);
             if *extra == ExtraEffects::default() {
                 self.extra = None;
             }
@@ -1611,7 +1672,11 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.extra.as_deref().is_some_and(ExtraEffects::roams)
+        self.motions.is_some() || self.strays()
+    }
+
+    pub(super) fn strays(&self) -> bool {
+        self.extra.as_deref().is_some_and(ExtraEffects::roams)
     }
 }
 
@@ -1639,6 +1704,49 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
+    }
+
+    fn tinted_backdrop(material: Option<&str>, path: bool) -> Effects {
+        use crate::session::Input;
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let filter = match material {
+            Some(name) => ("material", Input::Text(name)),
+            None => ("blur", Input::Double(12.)),
+        };
+        let backdrop = Input::Record(&[filter, ("tint", Input::Text("#E7458099"))])
+            .value(&constants, &mut arena).unwrap();
+        let outline = Input::Text("M0 0L4 0L4 4Z").value(&constants, &mut arena).unwrap();
+        let props = [
+            EvaluatedProperty { key: key::BACKDROP, value: backdrop, action: None, binding: None },
+            EvaluatedProperty { key: key::PATH_DATA, value: outline, action: None, binding: None },
+        ];
+        let values = Values { constants: &constants, arena: &arena };
+        Effects::read(values, &mut Theme::standard(false), Kind::Rect, &props[..if path { 2 } else { 1 }], &MotionLimits::TRUSTED).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_tinted_plain_blur_keeps_its_filter_and_panel_fallback() {
+        let plain = tinted_backdrop(None, false);
+        assert_eq!(plain.backdrop().unwrap().blur, 12.);
+        assert_eq!(plain.glass().unwrap().tint, Some([231. / 255., 69. / 255., 128. / 255., 0.6]));
+    }
+
+    #[test]
+    fn an_unknown_tinted_material_uses_the_glass_panel() {
+        let panel = tinted_backdrop(Some("other"), false);
+        assert!(panel.backdrop().is_none());
+        assert_eq!(panel.glass().unwrap().tint, Some([231. / 255., 69. / 255., 128. / 255., 0.6]));
+    }
+
+    #[test]
+    fn a_tinted_menu_keeps_its_material_on_a_box_and_its_tint_on_a_path() {
+        let menu = tinted_backdrop(Some("menu"), false);
+        assert!(menu.glass().is_none());
+        assert!(menu.backdrop().unwrap().plate().is_some());
+        let path = tinted_backdrop(Some("menu"), true);
+        assert_eq!(path.glass().unwrap().tint, Some(menu.backdrop().unwrap().tint));
+        assert!(path.backdrop().is_none());
     }
 
     #[test]

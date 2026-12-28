@@ -1,3 +1,4 @@
+use super::fills::FillImage;
 use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
 use loom_shader_program::Detail;
 use std::{array::from_fn, sync::Arc};
@@ -69,6 +70,13 @@ impl PartialEq for FillPicture {
 }
 
 impl FillPicture {
+    pub fn asked(size: [f64; 2], magnitude: f64) -> [f64; 2] {
+        let [across, down] = size.map(|side| (side * magnitude).ceil().max(1.));
+        let pixels = ((MAX_PIXELS - 4096) as f64 / (across * down)).min(1.).sqrt();
+        let fit = pixels.min(MAX_SIDE as f64 / across.max(down));
+        size.map(|side| side * fit)
+    }
+
     pub fn fits(columns: usize, rows: usize) -> bool {
         let sides = 1..=MAX_SIDE;
         sides.contains(&columns) && sides.contains(&rows) && columns * rows <= MAX_PIXELS
@@ -171,6 +179,33 @@ pub(super) fn sample_rgba(columns: usize, rows: usize, rgba: &[u8], uv: [f32; 2]
     })
 }
 
+pub(super) fn sample_layer(image: &FillImage, at: [f32; 2], size: [f32; 2]) -> Color {
+    let density = [image.width as f32 / size[0], image.height as f32 / size[1]];
+    let [x, y] = from_fn(|i| at[i] * density[i] - 0.5);
+    if !(x > -1. && y > -1. && x < image.width as f32 && y < image.height as f32) {
+        return [0.; 4];
+    }
+    let (left, top) = ((x + 1.) as i32 - 1, (y + 1.) as i32 - 1);
+    let (right, bottom) = (x - left as f32, y - top as f32);
+    let (above, below) = ((1. - bottom) / 255., bottom / 255.);
+    let texel = |x: i32, y: i32| {
+        let place = place(TextureWrap::Zero, x, image.width as i32).zip(place(TextureWrap::Zero, y, image.height as i32));
+        place.map_or([0; 4], |(x, y)| image.pixels.as_chunks::<4>().0[y * image.width + x])
+    };
+    let mut color = [0.; 4];
+    for (pixel, share) in [
+        (texel(left, top), (1. - right) * above),
+        (texel(left + 1, top), right * above),
+        (texel(left, top + 1), (1. - right) * below),
+        (texel(left + 1, top + 1), right * below),
+    ] {
+        for (sum, v) in color.iter_mut().zip(pixel) {
+            *sum += f32::from(v) * share;
+        }
+    }
+    color
+}
+
 pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPicture>, uv: [f32; 2], detail: Detail) -> Color {
     let Some(texture) = texture.filter(|_| uv.iter().all(|v| v.is_finite())) else { return [0.; 4] };
     match &texture.source {
@@ -179,7 +214,7 @@ pub(super) fn sample(texture: Option<&ShaderTexture>, picture: Option<&FillPictu
             filtered(texture.wrap, texture.filter, [*width as usize, *height as usize], uv, |at| [number(at), 0., 0., 1.])
         }
         TextureSource::Numbers { .. } => [0.; 4],
-        TextureSource::Element(_) => {
+        TextureSource::Element(_) | TextureSource::Asset(_) => {
             let Some(picture) = picture else { return [0.; 4] };
             let sampled = |level: &Level| {
                 let color = |at: Option<usize>| at.map_or([0.; 4], |at| level.colors[at].map(|v| f32::from(v) / 255.));
@@ -215,6 +250,16 @@ mod tests {
         assert_eq!(at(Detail::Level(9.)), [85, 85, 0, 170].map(|v: u8| f32::from(v) / 255.));
         assert_eq!(at(Detail::Step { across: [2. / 3., 0.], down: [0.; 2] }), at(Detail::Level(1.)));
         assert_eq!(at(Detail::Step { across: [0.1, 0.], down: [0.; 2] }), at(Detail::Level(0.)));
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_in_points_and_never_larger_than_a_texture() {
+        assert_eq!(FillPicture::asked([64., 40.], 2.), [64., 40.]);
+        assert_eq!(FillPicture::asked([0.2, 0.1], 1.), [0.2, 0.1]);
+        assert_eq!(FillPicture::asked([4096., 10.], 1.), [2048., 5.]);
+        let [width, height] = FillPicture::asked([2000., 1000.], 2.);
+        assert_eq!(width, 2000. * (1_044_480_f64 / 8_000_000.).sqrt());
+        assert!(FillPicture::fits((width * 2.).ceil() as usize, (height * 2.).ceil() as usize));
     }
 
     #[test]

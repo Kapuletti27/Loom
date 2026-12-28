@@ -120,9 +120,7 @@ final class ListStabilityHarness {
         self.seed = seed
         let doc = try Document(data: LoomCompiler.compile(ListStabilityHarness.source(mode: mode, spacing: spacing)).encoded())
         view = LoomView(document: doc, frame: NSRect(origin: .zero, size: size))
-        window = RetinaTestWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        window = RetinaTestWindow(view, style: .titled)
         view.adoptBacking(of: window)
         testRenderer = NSScreen.screens.isEmpty ? ListTestRenderer(layer: view.content) : nil
         view.content.speed = 0
@@ -166,8 +164,7 @@ final class ListStabilityHarness {
     }
 
     func push() {
-        view.runtime.set("items", value())
-        view.updateNow()
+        set(view, "items", value())
     }
 
     var scroll: Element { view.firstScroll()! }
@@ -483,7 +480,7 @@ final class ListStabilityHarness {
     func rowModelRange(_ i: Int) -> ClosedRange<CGFloat>? {
         guard let fe = list, i < fe.rowOffsets.count, let l = fe.layoutParent else { return nil }
         let h = fe.rowHeights[i]
-        guard LayoutEngine.measured(h) || fe.lazyRows?[i] != nil else { return nil }
+        guard LoomRowGeometry.measured(h) || fe.lazyRows?[i] != nil else { return nil }
         let listTop = view.absoluteFrame(l).minY + l.style.padding.top
         let y = listTop + fe.rowOffsets[i]
         return y...(y + h)
@@ -517,7 +514,7 @@ final class ListStabilityHarness {
     }
 
     func update(_ what: String, animated: Bool, moved: Set<Int> = [], _ change: () -> Void) {
-        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\($0.target) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
+        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\(scroll.scrollPosition) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
         let before = snapshot()
         view.structuralAnimation = animated ? 0.2 : 0
         let interrupting = navigating

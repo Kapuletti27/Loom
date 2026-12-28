@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod code_digit;
 mod counter_roll;
 mod counter_text;
 mod curve;
@@ -22,6 +23,7 @@ mod swipe;
 mod swipe_layout;
 mod text_roll;
 
+pub use code_digit::{CodeDigit, CodeDigitCells, CodeDigitMotion, CodeDigitPose};
 pub use counter_roll::{COUNTER_ROLL, ContentPose, CounterGlyph, CounterLine, CounterRoll};
 pub use counter_text::{CounterMatch, CounterSegment, digit, is_format, is_nondecreasing, numeric_value, segments};
 pub use curve::{Curve, CurveKind, Preset, SpringCurve, Timing, TimingCurve, bezier};
@@ -64,7 +66,9 @@ pub use text_roll::RollingDigit;
 pub mod directional_slide;
 pub mod effects;
 pub mod follow;
+pub mod letter_morph;
 pub mod menu;
+pub mod menu_bubble;
 pub mod modal;
 pub mod pages;
 pub mod placement;
@@ -72,6 +76,7 @@ pub mod policy;
 pub mod scale;
 pub mod scheduler;
 pub mod scroll_bend;
+pub mod text_stream;
 pub mod transforms;
 pub mod swipe_scene;
 pub mod layer_motion;

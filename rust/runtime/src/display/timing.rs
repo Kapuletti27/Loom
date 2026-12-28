@@ -44,6 +44,10 @@ fn clamped([a, b, c, d]: [f64; 4]) -> Option<Timing> {
     Some(Timing::Bezier([across(a), along(b), across(c), along(d)]))
 }
 
+fn space(c: char) -> bool {
+    matches!(c, '\t' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+}
+
 fn cubic(name: &str) -> Option<Timing> {
     let inside = name.strip_suffix(')')?;
     let (function, arguments) = inside.split_at_checked(inside.find('(')?)?;
@@ -54,7 +58,7 @@ fn cubic(name: &str) -> Option<Timing> {
     let mut points = [0.0; 4];
     let mut count = 0;
     for part in arguments[1..].split(',').filter(|part| !part.is_empty()) {
-        *points.get_mut(count)? = crate::number::parse_double(part.trim_matches([' ', '\t']))?;
+        *points.get_mut(count)? = crate::number::parse_double(part.trim_matches(space))?;
         count += 1;
     }
     if count == 4 { clamped(points) } else { None }
@@ -195,11 +199,12 @@ pub struct MotionLimits {
     pub morphology: f64,
     pub argument: f64,
     pub samples: bool,
+    pub draws_pins: bool,
 }
 
 impl MotionLimits {
-    pub const TRUSTED: Self = Self { duration: 600.0, repeats: f32::INFINITY, blur: 200.0, replicas: 1000, morphology: 64., argument: f32::MAX as f64, samples: true };
-    pub const UNTRUSTED: Self = Self { duration: 10.0, repeats: 100.0, blur: 30.0, replicas: 64, morphology: 8., argument: 64.0, samples: false };
+    pub const TRUSTED: Self = Self { duration: 600.0, repeats: f32::INFINITY, blur: 200.0, replicas: 1000, morphology: 64., argument: f32::MAX as f64, samples: true, draws_pins: false };
+    pub const UNTRUSTED: Self = Self { duration: 10.0, repeats: 100.0, blur: 30.0, replicas: 64, morphology: 8., argument: 64.0, samples: false, draws_pins: false };
 
     pub fn of(trust: Trust) -> Self {
         if trust == Trust::Untrusted { Self::UNTRUSTED } else { Self::TRUSTED }

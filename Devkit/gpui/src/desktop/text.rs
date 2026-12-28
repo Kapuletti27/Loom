@@ -1,6 +1,6 @@
 use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
+    App, Bounds, DecorationRun, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{
@@ -8,10 +8,12 @@ use icu_properties::{
     props::{BidiMirroringGlyph, LineBreak},
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use kept_lines::KeptLines;
+pub(super) use kept_lines::ShownLines;
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, VecDeque},
     hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
@@ -135,12 +137,18 @@ struct Line {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomTextGlyph {
-    left: f32,
-    right: f32,
-    start: u32,
-    glyphs: u32,
-    backwards: bool,
-    emoji: bool,
+    pub(crate) left: f32,
+    pub(crate) right: f32,
+    pub(crate) start: u32,
+    pub(crate) glyphs: u32,
+    pub(crate) backwards: bool,
+    pub(crate) emoji: bool,
+}
+
+impl LoomTextGlyph {
+    pub(crate) fn edges(&self) -> [f32; 2] {
+        [self.left, self.right]
+    }
 }
 
 struct QuickClasses;
@@ -268,6 +276,7 @@ struct Source {
     text: String,
     spans: Vec<Span>,
     base: Style,
+    is_outdated: Cell<bool>,
 }
 
 enum Storage {
@@ -283,6 +292,10 @@ impl Storage {
             _ => None,
         }
     }
+}
+
+fn system_line(size: f32) -> Option<[f32; 2]> {
+    (!cfg!(target_os = "macos")).then(|| [1950., 494.].map(|units| (f64::from(size) * units / 2048.) as f32))
 }
 
 pub struct Block {
@@ -451,6 +464,15 @@ impl State {
         self.feature_cache.insert(key, built.clone());
         built
     }
+
+    fn forget_measured(&mut self) {
+        self.face_metrics.clear();
+        self.cluster_cache.clear();
+        self.cluster_order.clear();
+        self.recent.clear();
+        self.recent_order.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 pub(in crate::desktop) fn generation() -> u64 {
@@ -463,18 +485,16 @@ thread_local! {
 
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 
+mod kept_lines;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod registered;
+mod zoomed;
+pub(super) use zoomed::{sweep, waits};
 
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
         if s.system.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &system)) {
-            s.face_metrics.clear();
-            s.cluster_cache.clear();
-            s.cluster_order.clear();
-            s.recent.clear();
-            s.recent_order.clear();
-            s.generation = s.generation.wrapping_add(1);
+            s.forget_measured();
         }
         s.system = Some(system);
     });
@@ -539,6 +559,29 @@ pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
     STATE.with_borrow(|s| s.platform.clone())
 }
 
+pub(super) fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if params.font_size <= Pixels::ZERO {
+        return Some((Bounds::default(), Vec::new()));
+    }
+    let system = platform()?;
+    let place = system.glyph_raster_bounds(params).ok()?;
+    if place.is_empty() {
+        return Some((place, Vec::new()));
+    }
+    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
+    Some((Bounds::new(place.origin, size), pixels))
+}
+
+pub(super) fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    let (place, mut pixels) = raster(params)?;
+    for [colors @ .., alpha] in pixels.as_chunks_mut::<4>().0 {
+        for color in colors {
+            *color = ((u16::from(*color) * u16::from(*alpha) + 127) / 255) as u8;
+        }
+    }
+    Some((place, pixels))
+}
+
 pub struct FrozenLine(pub u32);
 
 impl FrozenLine {
@@ -584,6 +627,7 @@ pub fn reset() {
             ..State::default()
         };
     });
+    zoomed::reset();
 }
 
 fn f32_key(value: f32) -> u32 {
@@ -610,6 +654,30 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
         (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub fn outdate(letters: &[String]) {
+    STATE.with_borrow_mut(|s| {
+        let mut outdated = Vec::new();
+        for (&id, block) in &s.blocks {
+            if let Some(source) = block.source.as_ref()
+                && letters.iter().any(|letter| source.text.contains(letter))
+            {
+                source.is_outdated.set(true);
+                outdated.push((id, block.clone()));
+            }
+        }
+        for (id, block) in outdated {
+            remove_source(s, id, &block);
+        }
+        s.forget_measured();
+    });
+}
+
+#[ffi_export]
+pub fn loom_text_is_outdated(id: u32) -> bool {
+    STATE.with_borrow(|s| s.blocks.get(&id).and_then(|block| block.source.as_ref()).is_some_and(|source| source.is_outdated.get()))
 }
 
 fn remove_source(s: &mut State, id: u32, block: &Block) {
@@ -1199,7 +1267,9 @@ impl<'a> Shaper<'a> {
         } else {
             hidden.end - 1
         });
-        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), base.clone())]);
+        // Core Text draws the truncation token without the line's underline or strikethrough.
+        let bare = Style { underline: false, strike: false, ..base.clone() };
+        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), bare)]);
         dots.len = 0;
         let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
@@ -1971,6 +2041,12 @@ impl Block {
         self.drawing(line).map(|(line, segments, _)| (line, segments)).filter(|(_, segments)| segments.iter().any(|s| s.layout.is_some()))
     }
 
+    fn line_height(&self) -> [f32; 2] {
+        let base = self.source.as_ref().map(|source| &source.base);
+        let system = base.filter(|base| base.font.family == ".SystemUIFont").and_then(|base| system_line(base.size));
+        system.unwrap_or([self.ascent, self.descent])
+    }
+
     pub fn area(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
         let (line, _) = self.drawn_line(line)?;
         let (top, bottom) = (line.reach_top.min(-self.ascent * 1.5), line.reach_bottom.max(self.descent * 1.5));
@@ -1996,14 +2072,15 @@ impl Block {
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, window: &mut Window, cx: &mut App) {
         let mut letters = Letters::default();
-        self.paint_with(line, x, baseline, scale, zooms, opacity, ink, &mut letters, window, cx);
+        self.paint_with(0, line, x, baseline, scale, zooms, opacity, ink, &mut letters, window, cx);
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn paint_with(&self, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, letters: &mut Letters, window: &mut Window, cx: &mut App) {
+    pub(super) fn paint_with(&self, block: u32, line: usize, x: f32, baseline: f32, scale: f32, zooms: bool, opacity: f32, ink: Option<Hsla>, letters: &mut Letters, window: &mut Window, cx: &mut App) {
         if !(opacity > 0.) {
             return;
         }
+        let look = Look { block, line, x, scale, device: window.scale_factor(), zooms, opacity, ink };
         let (Some(area), Some((line, segments, part))) = (self.area(line, x, baseline, scale), self.drawing(line)) else { return };
         if !area.intersects(&window.content_mask().bounds) {
             return;
@@ -2015,7 +2092,9 @@ impl Block {
                 }
             });
         }
-        let device = window.scale_factor();
+        if let Some(kept) = &mut letters.kept && kept.line(look, segments, part, window).paint(baseline, window, cx) {
+            return;
+        }
         let count: usize = segments.iter().filter_map(|s| s.layout.as_ref()).flat_map(|layout| part.runs(layout)).map(|run| part.glyphs(run).len()).sum();
         if count == 0 {
             return;
@@ -2031,17 +2110,47 @@ impl Block {
                 }
             });
         }
+        look.gather(segments, part, baseline, letters, |letters, emoji| {
+            letters.paint(window, cx);
+            let Some((s, font, glyphs)) = emoji else { return };
+            for glyph in glyphs {
+                s.paint_glyph(font, glyph, x, baseline, scale, zooms, opacity, ink, window);
+            }
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    block: u32,
+    line: usize,
+    x: f32,
+    scale: f32,
+    device: f32,
+    zooms: bool,
+    opacity: f32,
+    ink: Option<Hsla>,
+}
+
+impl Look {
+    fn gather(&self, segments: &[Segment], part: &Part, baseline: f32, letters: &mut Letters, mut finish: impl FnMut(&mut Letters, Option<(&Segment, FontId, &[ShapedGlyph])>)) {
+        let Self { x, scale, device, zooms, opacity, ink, .. } = *self;
         letters.reset();
+        let is_apart = zooms || zoomed::settles();
         for s in segments {
             let Some(layout) = &s.layout else { continue };
             let size = s.styles[0].1.size * scale;
             let uniform = ink.or_else(|| (s.styles.len() == 1).then_some(s.styles[0].1.color)).map(|color| color.opacity(opacity));
             for run in part.runs(layout) {
-                for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
+                for glyphs in part.glyphs(run).chunk_by(|a, b| !is_apart || a.is_emoji == b.is_emoji) {
                     let emoji = glyphs[0].is_emoji;
+                    if is_apart && emoji {
+                        finish(letters, Some((s, run.font_id, glyphs)));
+                        continue;
+                    }
                     let side = raster_size(size, zooms, emoji, device);
                     if side != letters.line.font_size {
-                        letters.paint(window, cx);
+                        finish(letters, None);
                         letters.line.font_size = side;
                     }
                     let mut out = letters.take_glyphs(glyphs.len());
@@ -2065,8 +2174,13 @@ impl Block {
                 }
             }
         }
-        letters.paint(window, cx);
+        finish(letters, None);
     }
+}
+
+#[cfg(test)]
+pub fn prepared_lines() -> usize {
+    kept_lines::PREPARED.get()
 }
 
 const SPARE_GLYPH_RUNS: usize = 16;
@@ -2076,9 +2190,46 @@ pub(super) struct Letters {
     line: LineLayout,
     colors: Vec<DecorationRun>,
     spare_glyphs: Vec<Vec<ShapedGlyph>>,
+    kept: Option<KeptLines>,
 }
 
 impl Letters {
+    pub(super) fn after(last: Rc<ShownLines>) -> Self {
+        Self { kept: Some(KeptLines::after(last)), ..Self::default() }
+    }
+
+    pub(super) fn shown<'a>(all: impl Iterator<Item = &'a RefCell<Self>>) -> Option<Rc<ShownLines>> {
+        let mut lines: Option<ShownLines> = None;
+        for letters in all {
+            if let Some(kept) = &letters.borrow().kept {
+                lines.get_or_insert_default().add(kept);
+            }
+        }
+        lines.map(Rc::new)
+    }
+
+    pub(super) fn begin_frame(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.begin_frame();
+        }
+    }
+
+    pub(super) fn end_frame(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.end_frame();
+        }
+    }
+
+    fn keep(&mut self, font: &Font, window: &Window) -> Option<ShapedLine> {
+        if self.line.runs.is_empty() {
+            return None;
+        }
+        let runs: Vec<_> = self.colors.drain(..).map(|run| TextRun { color: run.color, ..plain_run(1, font) }).collect();
+        let mut line = window.text_system().shape_line(" ".repeat(runs.len()).into(), px(1.), &runs, None);
+        *line = Arc::new(std::mem::take(&mut self.line));
+        Some(line)
+    }
+
     fn reset(&mut self) {
         self.line.font_size = Pixels::ZERO;
         self.recycle_runs();
@@ -2122,9 +2273,13 @@ impl Letters {
 }
 
 impl Segment {
-    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+    fn glyph_origin(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32) -> Point<Pixels> {
         let gx = self.x + f32::from(glyph.position.x);
-        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+        point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale))
+    }
+
+    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+        let origin = self.glyph_origin(glyph, x, baseline, scale);
         if glyph.is_emoji { emoji_spot(origin, device) } else { spot(origin, side, device) }
     }
 
@@ -2138,7 +2293,10 @@ impl Segment {
         let result = if !glyph.is_emoji {
             window.paint_glyph(at, font, glyph.id, side, color)
         } else if color.a > 0. {
-            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, font, glyph.id, side))
+            window.with_element_opacity(Some(color.a), |window| {
+                let origin = if zooms { self.glyph_origin(glyph, x, baseline, scale) } else { at };
+                if zoomed::paint(origin, font, glyph.id, style.size, scale, zooms, window)? { Ok(()) } else { window.paint_emoji(at, font, glyph.id, side) }
+            })
         } else {
             Ok(())
         };
@@ -2310,7 +2468,25 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
     }
 }
 
+#[cfg(target_os = "linux")]
+fn installed(family: SharedString) -> SharedString {
+    static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
+    if family.as_ref() != "DejaVu Sans Mono" {
+        return family;
+    }
+    let choose = || {
+        let system = shared();
+        match system.font_id(&font(family.clone())) {
+            Ok(_) => family,
+            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        }
+    };
+    MONOSPACED.get_or_init(choose).clone()
+}
+
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    #[cfg(target_os = "linux")]
+    let family = installed(family);
     let mut face: Font = font(family);
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -2432,6 +2608,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         text: std::mem::take(&mut s.text),
         spans: std::mem::take(&mut s.spans),
         base,
+        is_outdated: Cell::default(),
     }));
     store(s, Rc::new(block))
 }
@@ -2633,12 +2810,7 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
     STATE.with_borrow_mut(|s| {
         s.features.insert(set, tags);
         s.feature_cache.clear();
-        s.face_metrics.clear();
-        s.cluster_cache.clear();
-        s.cluster_order.clear();
-        s.recent.clear();
-        s.recent_order.clear();
-        s.generation = s.generation.wrapping_add(1);
+        s.forget_measured();
     });
 }
 
@@ -2679,10 +2851,10 @@ fn measure_face(family: &str, size: f32, weight: f32, flags: u32) -> LoomTextFac
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LoomTextInk {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 #[ffi_export]
@@ -2740,14 +2912,18 @@ fn read_line<T: Default>(id: u32, line: u32, f: impl FnOnce(&Line) -> T) -> T {
     read(id, |b| b.lines.get(line as usize).map_or_else(T::default, |l| f(l)))
 }
 
+pub(crate) fn line_bytes(id: u32, line: u32) -> Range<usize> {
+    read_line(id, line, |l| l.row.range.clone())
+}
+
 #[ffi_export]
 pub fn loom_text_ascent(id: u32) -> f32 {
-    read(id, |b| b.ascent)
+    read(id, |b| b.line_height()[0])
 }
 
 #[ffi_export]
 pub fn loom_text_descent(id: u32) -> f32 {
-    read(id, |b| b.descent)
+    read(id, |b| b.line_height()[1])
 }
 
 #[ffi_export]
@@ -3159,7 +3335,7 @@ pub mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone(), is_outdated: Cell::default() }));
             block
         };
         let old = layout("call", None);
@@ -3621,7 +3797,7 @@ pub mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone(), is_outdated: Cell::default() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
@@ -3725,6 +3901,20 @@ pub mod tests {
         assert_eq!(edges(&line, 0..6), [
             (5., 17., 0, false), (5., 17., 0, false), (5., 17., 0, false), (17., 25., 3, false), (17., 25., 3, false), (17., 25., 3, false),
         ]);
+    }
+
+    #[test]
+    fn the_ellipsis_of_a_cut_line_gets_no_underline_or_strike() {
+        let system = system();
+        let text = "one two three";
+        let look = Style { underline: true, strike: true, ..style(400., 0.) };
+        let spans = [Span { range: 0..text.len(), style: look.clone() }];
+        let shaper = Shaper::new(&system, text, &spans);
+        let line = shaper.line(&Row { range: 0..text.len(), cut: Some(3..8) }, &look);
+        let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
+        assert!(dots.bars(&line, 0..0, &dots.styles[0].1, &system).next().is_none());
+        let head = &line.segments[0];
+        assert_eq!(head.bars(&line, 0..3, &head.styles[0].1, &system).count(), 2);
     }
 
     #[test]
@@ -4165,6 +4355,24 @@ pub mod tests {
         .unwrap();
         install(bundled());
         assert!(!loom_ink_begin());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn code_has_one_width_for_every_letter() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            if super::shared().generic_font_family(gpui::GenericFontFamily::Monospace).is_none() {
+                return;
+            }
+            let [narrow, wide] = [c"iiii", c"mmmm"].map(|text| {
+                let count = loom_text_shape(text.into(), c"DejaVu Sans Mono".into(), 20., 400., 0, 0.);
+                (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
+            });
+            assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

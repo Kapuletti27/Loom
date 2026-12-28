@@ -3,25 +3,38 @@ use super::{
     batch::Scene,
     hit::HitWalk,
     scroll::{ScrollPosition, Scroller},
-    swift_max,
 };
+use crate::identity::InstanceId;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Bars {
+    pub shown: Option<InstanceId>,
+    pub scrolled: Option<(InstanceId, f64)>,
+}
+
+impl Bars {
+    pub fn show(&mut self, next: Option<InstanceId>, time: f64) {
+        if self.shown != next {
+            self.scrolled = self.shown.map(|old| (old, time)).or(self.scrolled);
+            self.shown = next;
+        }
+    }
+}
 
 impl Scene<'_> {
-    pub(super) fn scroller(&self, instance: u32) -> Option<(ScrollPosition, Scroller)> {
-        let t = self.targets.get(instance as usize)?;
-        let s = t.scroll.filter(|s| !s.horizontal)?;
-        let [top, bottom] = t.scroller_insets.map(|inset| swift_max(0., inset));
-        let bar = Scroller {
-            start: top,
-            track: s.viewport - top - bottom,
-            visible: s.viewport,
-            content: s.viewport + s.furthest,
-        };
-        (!t.hides_indicators && !t.control.busy && bar.track > 0. && bar.needed())
-            .then_some((s, bar))
+    pub(super) fn above(&self, instance: u32) -> impl Iterator<Item = u32> {
+        std::iter::successors(Some(instance), |&at| self.tree.nodes[at as usize].parent.filter(|p| *p < at))
     }
 
-    pub(super) fn bar_at(
+    pub(super) fn scroller(&self, instance: u32) -> Option<(ScrollPosition, Scroller)> {
+        let t = self.targets.get(instance as usize)?;
+        let s = t.tokens.or(t.scroll)?;
+        let margin = if t.tokens.is_some() { Scroller::TOKENS_MARGIN } else { 0. };
+        let bar = Scroller::over(&s, t.scroller_insets, margin)?;
+        (!t.hides_indicators && !t.control.busy).then_some((s, bar))
+    }
+
+    pub(crate) fn bar_at(
         &self,
         walk: &mut HitWalk,
         point: Point,
@@ -31,7 +44,7 @@ impl Scene<'_> {
             let Some(t) = self.targets.get(hit.instance as usize) else {
                 return false;
             };
-            let scrolls = t.scroll.is_some_and(|s| !s.horizontal && s.furthest > 0.);
+            let scrolls = t.tokens.or(t.scroll).is_some_and(|s| !s.horizontal && s.furthest > 0.);
             if scrolls
                 || t.covers
                 || t.swallows_scroll

@@ -2,9 +2,9 @@ use super::super::{
     Contours, Frame as Recorded, LoomPathPlace, Outline, PathStyleKey, Step, loom_path_begin, loom_path_trace, outline, path_key, replay,
 };
 use super::{
-    Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
+    Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, scene_batch::Sweep, soft, stage,
 };
-use loom_render::drawing;
+use loom_render::{drawing, geometry::Affine, motion::element_transition::Pose, turns::even};
 use std::{ops::Range, rc::Rc};
 
 pub(super) struct Lens {
@@ -89,7 +89,7 @@ impl Arrival {
         let items = &self.record.items;
         let grouped = matches!(items.last().map(|i| &i.shape), Some(Shape::Group(Group::Over(_), _)));
         for (i, item) in items.iter().enumerate() {
-            let mut shape = copy_shape(&item.shape, &self.record, frame, 0, Default::default())?;
+            let mut shape = copy_shape(&item.shape, &self.record, frame, 0, Default::default(), 1.)?;
             if !grouped {
                 adjust_opacity(&mut shape, &mut frame.stops, alpha);
             } else if i + 1 == items.len() && let Shape::Group(Group::Over(a), _) = &mut shape {
@@ -127,7 +127,29 @@ impl Whole {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Hosted {
+    element: u64,
+    place: gpui::Bounds<gpui::Pixels>,
+    image: gpui::ImageId,
+}
+
+impl Hosted {
+    pub(super) fn drawn(element: u64, at: usize) -> Option<Self> {
+        stage(|s| match s.frame.items.get(at..)? {
+            [Item { shape: Shape::Image(draw), .. }] => Some(Self { element, place: draw.image, image: draw.data.id }),
+            _ => None,
+        })
+    }
+
+    fn shows(&self, draw: &super::media::Draw) -> bool {
+        self.place == draw.image && self.image == draw.data.id
+    }
+}
+
 pub(super) struct Source {
+    space: Affine,
+    page_alpha: f64,
     wholes: Vec<Whole>,
     waves: Vec<(usize, Wave)>,
     arrivals: Vec<(usize, Rc<Arrival>)>,
@@ -138,6 +160,7 @@ pub(super) struct Source {
     id: u64,
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
+    media: std::collections::BTreeMap<usize, Hosted>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     scales: Vec<(Range<usize>, drawing::ExitScale)>,
@@ -145,7 +168,10 @@ pub(super) struct Source {
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
     slides: Vec<(Range<usize>, Slide)>,
+    cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
+    sweeps: Vec<(Range<usize>, Rc<Sweep>)>,
     saved: Option<Rc<Recorded>>,
+    entered: Option<Pose>,
 }
 
 impl Source {
@@ -172,6 +198,12 @@ impl Source {
         for (part, _) in &mut self.slides {
             *part = span(part);
         }
+        for (part, ..) in &mut self.cuts {
+            *part = span(part);
+        }
+        for (part, _) in &mut self.sweeps {
+            *part = span(part);
+        }
         for (at, _) in &mut self.lenses {
             *at = shift(*at);
         }
@@ -185,7 +217,7 @@ impl Source {
         let mut whole = Recorded::default();
         for (record, items) in [(first, &self.items), (second, &below.items)] {
             for item in &record.items[items.clone()] {
-                let Ok(shape) = copy_shape(&item.shape, record, &mut whole, 0, Default::default()) else { return };
+                let Ok(shape) = copy_shape(&item.shape, record, &mut whole, 0, Default::default(), 1.) else { return };
                 whole.items.push(Item { clip: item.clip, shape, curve: item.curve });
             }
         }
@@ -202,7 +234,10 @@ impl Source {
         self.colors.extend(below.colors);
         self.matched.extend(below.matched);
         self.slides.extend(below.slides);
+        self.cuts.extend(below.cuts);
+        self.sweeps.extend(below.sweeps);
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
+        self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
         self.shadow_alphas.extend(below.shadow_alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
     }
@@ -220,6 +255,36 @@ impl Source {
             adjust_opacity(shape, stops, factor);
         }
     }
+}
+
+#[derive(Clone)]
+pub(super) struct Cut {
+    at: usize,
+    items: Range<usize>,
+    frame: Frame,
+    radii: [f64; 4],
+    outer: gpui::Bounds<gpui::Pixels>,
+}
+
+impl Cut {
+    fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
+        let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
+        (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
+    }
+
+    fn sides(&self, slid: drawing::Slid, scale: f64) -> [f32; 4] {
+        let Frame { x, y, width, height } = self.frame;
+        let ([width, height], radii) = grown(slid, [width, height], self.radii);
+        let mut frame = Frame { x: x + slid.by[0], y: y + slid.by[1], width, height };
+        if radii != [0.; 4] {
+            frame = loom_render::geometry::Edges::frame(frame).device(scale, false).points(scale);
+        }
+        sides(&gpui::bounds(gpui::point(gpui::px(frame.x as f32), gpui::px(frame.y as f32)), gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32))))
+    }
+}
+
+fn sides(bounds: &gpui::Bounds<gpui::Pixels>) -> [f32; 4] {
+    [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
 #[derive(Default)]
@@ -290,7 +355,7 @@ pub(super) fn walk(
     for (index, &cut) in cuts.iter().enumerate() {
         let before = stage(|s| s.frame.items.len());
         let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty()) {
-            ghosts.draw(scene, batch, false, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
+            ghosts.draw(scene, batch, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
             stage(|s| s.frame.items.len())
         } else {
             before
@@ -301,6 +366,9 @@ pub(super) fn walk(
         }
     }
     batch.keeps_wholes = keeps_wholes;
+    if !batch.exit_space.straight() {
+        return Ok(());
+    }
     let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
     let items = |range: &Range<usize>| Ok::<_, Error>(boundary(range.start)?.end..boundary(range.end)?.start);
     for source in sources() {
@@ -310,7 +378,7 @@ pub(super) fn walk(
             .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
             .map(|(_, slot, child)| (*slot - start, child.clone()))
             .collect();
-        if end < start || end == start && joined.is_empty() && arrivals.is_empty() {
+        if end < start || end == start && joined.is_empty() && arrivals.is_empty() || source.is_unseen || batch.sources.iter().any(|kept| kept.id == source.id) {
             continue;
         }
         let mut scales = Vec::new();
@@ -331,26 +399,9 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
-        let is_drawn = |(at, wave): &&(usize, Wave)| {
-            (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
-        };
-        let waves = batch.waves.iter().filter(is_drawn).copied().collect();
-        let stops = batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect();
-        let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
-        let shadow_alphas = batch.exit_shadows.range(start..end)
-            .map(|(&at, &alpha)| (at - start, alpha))
-            .collect();
-        let clip = stage(|s| s.clips.last().copied());
-        let wholes = batch.wholes[first_whole..].iter()
-            .filter(|whole| whole.depth == batch.depth && whole.clip == clip && start <= whole.items.start && whole.items.end <= end)
-            .cloned()
-            .collect();
-        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, 0, scene, source, start..end) };
-        batch.sources.push(Source {
-            wholes, waves, scroll_snap: batch.scroll_snap, lenses, joined, alpha, id: source.id, stops, items: start..end,
-            arrivals, drops, shadow_alphas, scales, fades, colors, matched, slides, saved: None,
-        });
+        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, [0; 2], scene, source, start..end) };
+        let cuts = moving_cuts(batch, [0; 2], scene, source, start..end);
+        batch.sources.push(captured(batch, source.id, start..end, [base, first_whole], alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, cuts, entered: source.entered }));
     }
     for source in sources().filter(|source| source.is_unseen) {
         hold_unseen(batch, scene, source, alpha, &mut draw)?;
@@ -371,21 +422,26 @@ fn hold_unseen(
     let (wholes, depth, clip) = (batch.wholes.len(), batch.depth, stage(|s| s.clips.last().copied()));
     let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
     let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
-    let marked = batch.marks.found.len();
+    let (marked, swept) = (batch.marks.count(), batch.sweeps.len());
     draw(batch, source.start + 1..source.end)?;
     batch.keeps_wholes = keeps_wholes;
     let items = start..marks().0;
-    let slides = slides(batch, marked, scene, source, items.clone());
-    batch.marks.found.truncate(marked);
+    let (slides, cuts) = (slides(batch, marked, scene, source, items.clone()), moving_cuts(batch, marked, scene, source, items.clone()));
+    batch.marks.truncate(marked);
+    let arrivals: Vec<_> = batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect();
+    let sweeps = sweeps(batch, items.clone(), &arrivals);
     batch.sources.push(Source {
         wholes: batch.wholes.split_off(wholes).into_iter().filter(|whole| whole.depth == depth && whole.clip == clip).collect(),
         waves: batch.waves.split_off(waves),
-        arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
+        arrivals,
         scroll_snap: batch.scroll_snap,
+        media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
+        space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
         stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
@@ -394,10 +450,14 @@ fn hold_unseen(
         colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
         matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
         slides,
+        cuts,
+        sweeps,
         items,
         saved: None,
+        entered: None,
     });
     preserve(&mut batch.sources[held..]);
+    batch.sweeps.truncate(swept);
     let mut index = 0;
     batch.sources.retain(|source| {
         index += 1;
@@ -413,7 +473,7 @@ fn hold_unseen(
 
 fn slides(
     batch: &Batch<'_>,
-    from: usize,
+    [from, _]: [usize; 2],
     scene: &drawing::Scene,
     source: &drawing::ExitSource,
     items: Range<usize>,
@@ -427,6 +487,188 @@ fn slides(
         (!span.is_empty()).then(|| (span, Slide { motion: motion.clone(), part, since: scene.exits.time, grows }))
     });
     found.collect()
+}
+
+pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) -> Option<usize> {
+    let &(at, ..) = batch.marks.found.last().filter(|_| batch.marks.depth > 0)?;
+    let (start, outer) = stage(|s| Some((s.frame.items.len(), *s.clips.last()?)))?;
+    let magnitude = space.magnitude();
+    batch.marks.cuts.push(Cut {
+        at,
+        items: start..start,
+        frame: space.bounds(shell.frame),
+        radii: shell.radii.map(|radius| radius * magnitude),
+        outer,
+    });
+    Some(batch.marks.cuts.len() - 1)
+}
+
+pub(super) fn close(batch: &mut Batch<'_>, cut: Option<usize>) {
+    if let Some(cut) = cut.and_then(|at| batch.marks.cuts.get_mut(at)) {
+        cut.items.end = stage(|s| s.frame.items.len());
+    }
+}
+
+fn moving_cuts(
+    batch: &Batch<'_>,
+    [_, from]: [usize; 2],
+    scene: &drawing::Scene,
+    source: &drawing::ExitSource,
+    items: Range<usize>,
+) -> Vec<(Range<usize>, Cut, Option<Slide>)> {
+    let motion = &scene.exits.slides;
+    if source.slides.is_empty() {
+        return Vec::new();
+    }
+    let found = batch.marks.cuts.get(from..).unwrap_or_default().iter().filter(|cut| (source.start..source.end).contains(&cut.at));
+    let cuts: Vec<_> = found.filter_map(|cut| {
+        let span = cut.items.start.max(items.start)..cut.items.end.min(items.end);
+        let slide = || Some(Slide { motion: motion.clone(), part: motion.find(source.slides.clone(), cut.at)?, since: scene.exits.time, grows: true });
+        (!span.is_empty()).then(|| (span, cut.clone(), slide()))
+    }).collect();
+    if cuts.iter().any(|(.., slide)| slide.is_some()) { cuts } else { Vec::new() }
+}
+
+fn sweeps(batch: &Batch<'_>, items: Range<usize>, arrivals: &[(usize, Rc<Arrival>)]) -> Vec<(Range<usize>, Rc<Sweep>)> {
+    let mut found: Vec<(Range<usize>, Rc<Sweep>)> = Vec::new();
+    for (at, sweep) in batch.sweeps.iter().rev().filter(|(at, _)| items.contains(at)) {
+        let Some(place) = stage(|s| {
+            let shown = s.frame.items.get(*at..items.end)?;
+            let first = shown.windows(sweep.clips.len()).position(|items| {
+                Some(std::mem::discriminant(&items[0].shape)) == sweep.first && items.iter().map(|item| item.clip).eq(sweep.clips.iter().copied())
+            })?;
+            Some(at + first..at + first + sweep.clips.len())
+        }) else { continue };
+        let is_free = found.iter().all(|(taken, _)| place.end <= taken.start || taken.end <= place.start);
+        if is_free && !arrivals.iter().any(|(slot, _)| place.contains(&(items.start + slot))) {
+            found.push((place, sweep.clone()));
+        }
+    }
+    found.sort_unstable_by_key(|(place, _)| place.start);
+    found
+}
+
+#[derive(Default)]
+struct Marked {
+    joined: Vec<Rc<Lens>>,
+    arrivals: Vec<(usize, Rc<Arrival>)>,
+    scales: Vec<(Range<usize>, drawing::ExitScale)>,
+    fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
+    colors: Vec<(Range<usize>, drawing::ExitColor)>,
+    matched: Vec<(Range<usize>, u32)>,
+    slides: Vec<(Range<usize>, Slide)>,
+    cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
+    entered: Option<Pose>,
+}
+
+fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]: [usize; 2], alpha: f64, marked: Marked) -> Source {
+    let Range { start, end } = items;
+    let Marked { joined, arrivals, scales, fades, colors, matched, slides, cuts, entered } = marked;
+    let is_drawn = |(at, wave): &&(usize, Wave)| {
+        (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
+    };
+    let clip = stage(|s| s.clips.last().copied());
+    let sweeps = sweeps(batch, start..end, &arrivals);
+    Source {
+        wholes: batch.wholes[first_whole..].iter()
+            .filter(|whole| whole.depth == batch.depth && whole.clip == clip && start <= whole.items.start && whole.items.end <= end)
+            .cloned()
+            .collect(),
+        waves: batch.waves.iter().filter(is_drawn).copied().collect(),
+        space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
+        scroll_snap: batch.scroll_snap,
+        lenses: batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect(),
+        joined,
+        alpha,
+        id,
+        stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
+        items: start..end,
+        arrivals,
+        media: batch.exit_media.range(start..end).map(|(&at, &hosted)| (at - start, hosted)).collect(),
+        drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
+        shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
+        scales,
+        fades,
+        colors,
+        matched,
+        slides,
+        cuts,
+        sweeps,
+        saved: None,
+        entered,
+    }
+}
+
+pub(super) fn keep_settled(
+    batch: &mut Batch<'_>,
+    scene: &drawing::Scene,
+    commands: Range<usize>,
+    alpha: f64,
+    draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let leaving: Vec<_> = scene.exits.sources.iter().filter(|source| {
+        source.start == commands.start && source.end == commands.end
+            && source.scales.is_empty() && source.fades.is_empty() && source.colors.is_empty() && source.matched.is_empty()
+    }).collect();
+    if leaving.is_empty() {
+        return Ok(());
+    }
+    let count = || stage(|s| s.frame.items.len());
+    let (start, base, before) = (count(), batch.lenses.len(), batch.sources.len());
+    let (arrivals, marks, wholes) = (batch.arrivals.len(), batch.marks.count(), batch.wholes.len());
+    let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
+    unshown(batch, |batch| {
+        let drawn = draw(batch);
+        batch.keeps_wholes = keeps_wholes;
+        drawn?;
+        let end = count();
+        if start < end {
+            let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
+            let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), cuts: moving_cuts(batch, marks, scene, source, start..end), ..Marked::default() };
+            let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, [base, wholes], alpha, marked(source))).collect();
+            preserve(&mut kept);
+            batch.sources.truncate(before);
+            batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn keep(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>) -> Result<(), Error> {
+    let before = batch.sources.len();
+    unshown(batch, |batch| {
+        draw(batch)?;
+        preserve(&mut batch.sources[before..]);
+        let kept = batch.sources.split_off(before);
+        batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
+        Ok(())
+    })
+}
+
+fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>) -> Result<(), Error> {
+    let start = stage(|s| s.frame.items.len());
+    let (lenses, wholes, waves, stops) = (batch.lenses.len(), batch.wholes.len(), batch.waves.len(), batch.stops.len());
+    let (arrivals, marks, joined, swaps) = (batch.arrivals.len(), batch.marks.count(), batch.joined.len(), batch.swapped.len());
+    let sweeps = batch.sweeps.len();
+    let bending = batch.bending.take();
+    let drawn = draw(batch);
+    batch.bending = bending;
+    drawn?;
+    batch.lenses.truncate(lenses);
+    batch.wholes.truncate(wholes);
+    batch.waves.truncate(waves);
+    batch.stops.truncate(stops);
+    batch.arrivals.truncate(arrivals);
+    batch.marks.truncate(marks);
+    batch.joined.truncate(joined);
+    batch.swapped.truncate(swaps);
+    batch.sweeps.truncate(sweeps);
+    batch.exit_media.split_off(&start);
+    batch.exit_drops.split_off(&start);
+    batch.exit_shadows.split_off(&start);
+    super::swap_groups::rewind(start);
+    Ok(())
 }
 
 pub(super) fn preserve(sources: &mut [Source]) {
@@ -447,7 +689,7 @@ pub(super) fn preserve(sources: &mut [Source]) {
             let stops = local.stops.len();
             let mut ok = true;
             for item in items {
-                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default()) {
+                match copy_shape(&item.shape, &s.frame, &mut local, 0, Default::default(), 1.) {
                     Ok(shape) => local.items.push(Item {
                         clip: item.clip,
                         shape,
@@ -500,11 +742,11 @@ pub(super) fn clipped(
     draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !scene.exits.samples.is_empty()
+        && scene.exits.opens(body.start)
         && let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0)
     {
-        groups.draw(scene, batch, true, None, Some(alpha), |sample| sample.host == Some(element))?;
         walk(batch, scene, body, alpha, draw)?;
-        groups.draw(scene, batch, false, None, Some(alpha), |sample| sample.host == Some(element))
+        groups.draw(scene, batch, None, Some(alpha), |sample| sample.host == Some(element))
     } else {
         walk(batch, scene, body, alpha, draw)
     }
@@ -553,9 +795,8 @@ impl Groups {
         batch: &mut Batch<'_>,
         clip: Option<Frame>,
     ) -> Result<(), Error> {
-        self.draw(scene, batch, true, None, None, |sample| sample.host.is_none())?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None, None, |sample| sample.host.is_none())?;
+        self.draw(scene, batch, None, None, |sample| sample.host.is_none())?;
         runtime_batch::front(frame, scene, batch)
     }
 
@@ -563,7 +804,6 @@ impl Groups {
         &self,
         scene: &drawing::Scene,
         batch: &mut Batch<'_>,
-        sinks: bool,
         before: Option<usize>,
         alpha: Option<f64>,
         belongs: impl Fn(&drawing::ExitSample) -> bool,
@@ -572,22 +812,18 @@ impl Groups {
             .exits
             .samples
             .iter()
-            .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
+            .filter(|s| s.before == before && belongs(s))
         {
-            let pose = sample.pose;
+            let posed = |source: &Source| source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
+            let space = batch.exit_space;
             if let Some(bending) = &mut batch.bending {
-                let rect = sample.frame;
-                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
-                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5);
-                let place = |area: Frame| Frame {
-                    x: area.x * pose.scale + x,
-                    y: area.y * pose.scale + y,
-                    width: area.width * pose.scale,
-                    height: area.height * pose.scale,
-                };
+                let (rect, [across, down]) = (sample.frame, sample.anchor);
+                let place = |from: Affine, pose: Pose| placed(from, pose, [rect.x + rect.width * across, rect.y + rect.height * down], space);
                 let sources = || self.previous.iter().map(|(source, _)| source).filter(|source| source.id == sample.id);
-                if pose.blur_radius > 0. && bending.stop(place(rect), 3. * pose.blur_radius)
-                    || sources().flat_map(|source| &source.stops).any(|&(area, reach)| bending.stop(place(area), reach * pose.scale))
+                let blur = sample.pose.blur_radius;
+                if blur > 0. && bending.stop(place(Affine::IDENTITY, sample.pose).bounds(rect), 3. * blur * space.magnitude())
+                    || sources().flat_map(|source| source.stops.iter().map(|&(area, reach)| (place(source.space, posed(source)), area, reach)))
+                        .any(|(place, area, reach)| bending.stop(place.bounds(area), reach * place.magnitude()))
                 {
                     return Ok(());
                 }
@@ -597,10 +833,11 @@ impl Groups {
                 .iter()
                 .filter(|(source, _)| source.id == sample.id)
             {
+                let pose = posed(source);
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
-                let share = alpha.map_or(1., |alpha| alpha / source.alpha);
+                let share = alpha.map_or(batch.pose.alpha / source.page_alpha, |alpha| alpha / source.alpha);
                 let (boost, opacity) = ((pose.opacity * share).max(1.), (pose.opacity * share).min(1.));
                 let geometry = sample.geometry.filter(|_| items.iter().all(|item| {
                     matches!(&item.shape, Shape::Image(image) if image.radii == Default::default() && covers(&item.clip, &item.shape))
@@ -610,7 +847,12 @@ impl Groups {
                 for (_, child) in &source.arrivals {
                     batch.spend(child.record.items.len())?;
                 }
+                for (_, sweep) in &source.sweeps {
+                    batch.spend(sweep.record.items.len())?;
+                }
+                let (from, to) = (source.space, batch.exit_space);
                 if geometry.is_some()
+                    && [from, to] == [Affine::IDENTITY; 2]
                     && source.matched.is_empty()
                     && source.fades.is_empty()
                     && source.colors.is_empty()
@@ -620,33 +862,37 @@ impl Groups {
                 {
                     continue;
                 }
-                let [dx, dy] = source.scroll_snap;
+                let ([dx, dy], [across, down]) = (source.scroll_snap, sample.anchor);
                 let [dx, dy] = geometry.map_or([dx, dy], |sample| {
                     [dx * sample.delta.a, dy * sample.delta.d]
                 });
-                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5) + (batch.scroll_snap[0] - pose.scale * dx);
-                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5) + (batch.scroll_snap[1] - pose.scale * dy);
+                let turn = placed(from, pose, [rect.x + rect.width * across, rect.y + rect.height * down], to);
+                let is_even = even(turn);
+                let near = |value: f64, goal: f64| if (value - goal).abs() < 1e-9 { goal } else { value };
+                let size = near(turn.a, 1.);
+                let x = near(turn.tx, 0.) + (batch.scroll_snap[0] - size * dx);
+                let y = near(turn.ty, 0.) + (batch.scroll_snap[1] - size * dy);
                 let blur = pose.blur_radius > 0.;
-                let transformed = x != 0. || y != 0. || pose.scale != 1.;
+                let transformed = !is_even || x != 0. || y != 0. || size != 1.;
                 let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
                 let frosted = items.iter().any(|i| matches!(i.shape, Shape::Backdrop(_)));
                 let masks = mask_parts(items);
-                let direct = pose.scale == 1. || frosted || items.iter().any(|i| matches!(i.shape, Shape::Blend(..)));
+                let direct = size == 1. || frosted || items.iter().any(|i| matches!(i.shape, Shape::Blend(..) | Shape::Pattern(_)));
                 let whole = |index: usize| source.wholes.iter().find(|whole| whole.items.contains(&index));
                 let is_plain = geometry.is_none() && sample.zoom.is_none() && source.scales.is_empty() && source.colors.is_empty() && source.slides.is_empty();
-                let reaches_corner = transformed && batch.depth != 0 && {
+                let reaches_corner = transformed && is_even && batch.depth != 0 && {
                     let scale = stage(|s| f64::from(s.scale));
                     let reaches = |rect: Frame| {
                         let moved = Frame {
-                            x: rect.x * pose.scale + x,
-                            y: rect.y * pose.scale + y,
-                            width: rect.width * pose.scale,
-                            height: rect.height * pose.scale,
+                            x: rect.x * size + x,
+                            y: rect.y * size + y,
+                            width: rect.width * size,
+                            height: rect.height * size,
                         };
                         let area = loom_render::geometry::Edges::frame(moved).device(scale, false);
                         batch.clips[..batch.depth].iter().any(|clip| clip.reaches(area))
                     };
-                    reaches(rect) && !(is_plain && source.items.clone().zip(items).all(|(index, item)| match &item.shape {
+                    reaches(from.bounds(rect)) && !(is_plain && source.items.clone().zip(items).all(|(index, item)| match &item.shape {
                         Shape::Quad(bounds, ..) => whole(index).is_some() || !reaches(Frame {
                             x: f32::from(bounds.origin.x).into(),
                             y: f32::from(bounds.origin.y).into(),
@@ -657,26 +903,32 @@ impl Groups {
                         _ => false,
                     }))
                 };
+                let placement = |delta: drawing::Affine| {
+                    let shift = |by: f64, factor: f64, start: f64| by + (1. - factor) * start;
+                    drawing::Affine { tx: shift(delta.tx * from.a, delta.a, from.tx), ty: shift(delta.ty * from.d, delta.d, from.ty), ..delta }
+                };
                 let reaches_corner = geometry.map_or(reaches_corner, |geometry| {
-                    if batch.depth == 0 { return false; }
+                    if batch.depth == 0 || !is_even { return false; }
                     let backing = stage(|s| f64::from(s.scale));
                     items.iter().any(|item| {
                         let Shape::Image(image) = &item.shape else { return false };
-                        let bounds = placed_image(image.bounds, geometry.delta);
+                        let bounds = placed_image(image.bounds, placement(geometry.delta));
                         let moved = Frame {
-                            x: f64::from(f32::from(bounds.origin.x)) * pose.scale + x,
-                            y: f64::from(f32::from(bounds.origin.y)) * pose.scale + y,
-                            width: f64::from(f32::from(bounds.size.width)) * pose.scale,
-                            height: f64::from(f32::from(bounds.size.height)) * pose.scale,
+                            x: f64::from(f32::from(bounds.origin.x)) * size + x,
+                            y: f64::from(f32::from(bounds.origin.y)) * size + y,
+                            width: f64::from(f32::from(bounds.size.width)) * size,
+                            height: f64::from(f32::from(bounds.size.height)) * size,
                         };
                         let area = loom_render::geometry::Edges::frame(moved).device(backing, false);
                         batch.clips[..batch.depth].iter().any(|clip| clip.reaches(area))
                     })
                 });
                 let scales = transformed
+                    && is_even
                     && !reaches_corner
                     && source.items.clone().zip(items).all(|(index, i)| match i.shape {
-                    Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) => true,
+                    Shape::Quad(..) | Shape::Shadow(..) | Shape::Text(..) | Shape::Image(_) | Shape::Path(..) => true,
+                    Shape::Group(group, _) => !matches!(group, crate::desktop::group::Group::Blur(_)),
                     Shape::Glass(_) => lens(index).is_some(),
                     ref shape => direct && shifts(shape),
                 });
@@ -689,22 +941,20 @@ impl Groups {
                         && items.iter().all(|i| {
                             matches!(i.shape, Shape::Quad(..) | Shape::Text(..) | Shape::Image(_))
                         })
-                });
+                }).map(|(factor, [x, y])| (factor, from.apply(x, y).into()));
                 let moved: Vec<_> = source.waves.iter().filter_map(|(at, wave)| {
                     let now = scene.waves_leaving.iter().find(|now| now.id == wave.id)?;
                     let path = now.paths.get(wave.layer)?;
                     Some((*at, path.and_then(|path| wave.outline(scene, path))))
                 }).collect();
                 let cuts_anew = scales && is_plain && batch.depth != 0;
-                let mut replay = |opacity: f64| {
-                    let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
-                    for lens in &source.joined {
-                        let bytes = lens.program_at(opacity, scale, by).ok_or(Error::Effect)?;
-                        crate::desktop::glass::loom_glass(bytes.as_slice().into());
-                    }
+                let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
+                let mut part = |span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
+                    let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
+                    let has_edge = batch.has_edge || swept.is_some();
                     let repositions = scales || geometry.is_some();
-                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || batch.has_edge);
-                    if repositions && seen.is_none() {
+                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || has_edge);
+                    if (repositions || transformed || has_edge) && seen.is_none() {
                         return Ok(());
                     }
                     let has_skipped = !scene.exits.skipped.is_empty()
@@ -713,14 +963,15 @@ impl Groups {
                     let mut child_scales = source.scales.iter().peekable();
                     let mut fades = source.fades.iter().peekable();
                     let mut slides = source.slides.iter().peekable();
-                    let mut arrivals = source.arrivals.iter().peekable();
-                    let mut remaining = 0..=items.len();
+                    let mut arrivals = source.arrivals.iter().filter(|(at, _)| swept.is_none() && span.contains(at)).peekable();
+                    let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
-                        for local in remaining.by_ref() {
+                        for at in remaining.by_ref() {
+                            let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
                                 child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
                             }
-                            let Some(item) = items.get(local) else { break };
+                            let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
@@ -743,8 +994,11 @@ impl Groups {
                             let slid = slides
                                 .peek()
                                 .filter(|(span, _)| geometry.is_none() && span.contains(&index))
-                                .map(|(_, slide)| slide.at(sample.time));
+                                .map(|(_, slide)| slide.at(sample.time, from.a));
                             let masks_only = masks.iter().any(|part| part.contains(&local));
+                            let own = source.clip(index, &item.clip, slid.map_or([0.; 2], |slid| slid.by), sample.time, f64::from(s.scale))
+                                .filter(|_| geometry.is_none());
+                            let within = own.unwrap_or(item.clip);
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     batch.quad(s, whole.placed(scale, by), whole.opacity * fade * opacity)?;
@@ -757,7 +1011,7 @@ impl Groups {
                                 && s.fades_part_by_part()
                             {
                                 let place = |v: f32, axis: usize| (f64::from(v) * scale + by[axis]) as f32;
-                                let clip = stretched(&item.clip, scale, place).intersect(seen);
+                                let clip = stretched(&within, scale, place).intersect(seen);
                                 let factor = if masks_only { 1. } else { fade * opacity };
                                 let mut drop = *drop;
                                 if let Some(slid) = slid {
@@ -765,7 +1019,16 @@ impl Groups {
                                 }
                                 return Ok(Some((drop, factor, clip, item.curve)));
                             }
-                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
+                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default(), 1.)?;
+                            if let Shape::Image(image) = &mut shape
+                                && let Some((_, hosted)) = source.media.range(..=local).rev().find(|(_, hosted)| hosted.shows(image))
+                                && let Some(picture) = batch.runtime.and_then(|f| f.resources.grouped_media().iter()
+                                    .find(|(owner, media)| *owner == sample.id && media.element == hosted.element)
+                                    .and_then(|(_, media)| media.picture))
+                                && let Some(data) = super::media::image_data(picture.handle, picture.time, image.image.size.width.into(), image.image.size.height.into(), picture.tint.unwrap_or(0), picture.grows, s.scale)
+                            {
+                                image.data = data;
+                            }
                             match moved.iter().find(|(at, _)| *at == index) {
                                 Some((_, Some(outline))) => redraw(&mut shape, outline),
                                 Some((_, None)) => continue,
@@ -780,10 +1043,10 @@ impl Groups {
                             if let Some((span, track)) = child_scales.peek()
                                 && span.contains(&index)
                                 && matches!(shape, Shape::Quad(..))
-                                && let Some((factor, center)) = track.sample(sample.time)
+                                && let Some((factor, [x, y])) = track.sample(sample.time)
                                 && factor != 1.
                             {
-                                rescale(&mut shape, factor, center);
+                                rescale(&mut shape, factor, from.apply(x, y).into());
                             }
                             if let Some(slid) = slid {
                                 slide(&mut shape, slid);
@@ -794,36 +1057,56 @@ impl Groups {
                             if let Some(geometry) = geometry
                                 && let Shape::Image(image) = &mut shape
                             {
-                                image.bounds = placed_image(image.bounds, geometry.delta);
-                                image.image = placed_image(image.image, geometry.delta);
+                                image.bounds = placed_image(image.bounds, placement(geometry.delta));
+                                image.image = placed_image(image.image, placement(geometry.delta));
                             }
                             if let Shape::Glass(ref mut glass) = shape {
+                                if !source.joined.is_empty() && lens(index).is_none() {
+                                    continue;
+                                }
                                 let factor = opacity * fade;
                                 if factor != 1. || scales || slid.is_some() {
                                     let slid = slid.unwrap_or_default().by;
                                     let by = [by[0] + slid[0] * scale, by[1] + slid[1] * scale];
-                                    let bytes = lens(index)
-                                        .and_then(|lens| lens.program_at(factor, scale, by))
-                                        .ok_or(Error::Effect)?;
+                                    let lens = lens(index).ok_or(Error::Effect)?;
+                                    let Some(bytes) = lens.program_at(factor, scale, by) else {
+                                        continue;
+                                    };
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
                                 }
                             } else {
                                 let factor = fade * opacity;
                                 if factor != 1. && !masks_only {
-                                    source.fade(local, &mut shape, &mut s.frame.stops, factor);
+                                    if swept.is_some() {
+                                        adjust_opacity(&mut shape, &mut s.frame.stops, factor);
+                                    } else {
+                                        source.fade(local, &mut shape, &mut s.frame.stops, factor);
+                                    }
                                 }
                             }
-                            let mut clip = item.clip;
+                            let mut clip = within;
                             if let Some(seen) = &seen && scales {
-                                let place = |value: f32, axis: usize| (f64::from(value) * pose.scale + [x, y][axis]) as f32;
-                                stretch(&mut shape, pose.scale, place);
+                                let place = |value: f32, axis: usize| (f64::from(value) * size + [x, y][axis]) as f32;
+                                stretch(&mut shape, size, place);
                                 if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
                                     *zooms = s.zooms(*scale);
                                 }
-                                clip = if geometry.is_some() || covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, pose.scale, place).intersect(seen) };
+                                clip = if geometry.is_some() || own.is_none() && covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, size, place).intersect(seen) };
                             } else if let Some(seen) = &seen {
-                                clip = if geometry.is_some() { *seen } else { clip.intersect(seen) };
+                                clip = if geometry.is_some() || transformed && own.is_none() && covers(&item.clip, &item.shape) { *seen } else { clip.intersect(seen) };
+                            }
+                            if scales && let Shape::Group(_, bounds) = &mut shape {
+                                *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
+                                clip = *bounds;
+                            }
+                            if let Shape::Path(outline, _) = &mut shape
+                                && slid.and_then(|slid| slid.sides).is_some_and(|sides| sides.rests())
+                            {
+                                rest_on_pixels(outline, f64::from(s.scale));
+                            }
+                            if let Shape::Path(outline, _) = &shape {
+                                s.layers.record(s.keeps_steps(&outline.area), s.frame.items.len(), &outline.contours);
                             }
                             s.frame.items.push(Item {
                                 clip,
@@ -847,10 +1130,40 @@ impl Groups {
                     }
                     Ok(())
                 };
+                let mut replay = |opacity: f64| {
+                    for lens in &source.joined {
+                        if let Some(bytes) = lens.program_at(opacity, scale, by) {
+                            crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        }
+                    }
+                    let mut at = 0;
+                    for (place, sweep) in &source.sweeps {
+                        let [start, end] = [place.start, place.end].map(|index| index - source.items.start);
+                        part(at..start, opacity, None)?;
+                        for (strip, share) in sweep.strips(sweep.band(sample.time), scale, by) {
+                            let [x, y, w, h] = super::placement(strip);
+                            super::super::loom_clip_push(x, y, w, h);
+                            let drawn = part(start..end, opacity * share, Some(sweep));
+                            super::super::loom_clip_pop();
+                            drawn?;
+                        }
+                        at = end;
+                    }
+                    part(at..items.len() + 1, opacity, None)
+                };
+                let start = stage(|s| s.frame.items.len());
                 if !transformed && !frosted && opacity != 1. && super::layer::loom_fade_begin() {
                     replay(1.)?;
                     if !super::layer::loom_fade_end(opacity as f32) {
                         replay(opacity)?;
+                        #[cfg(feature = "capture")]
+                        if let Some(frame) = batch.runtime {
+                            for (owner, media) in frame.resources.grouped_media() {
+                                if *owner == sample.id && media.picture.is_none() {
+                                    batch.swapped_media.push(media.source.clone());
+                                }
+                            }
+                        }
                     }
                 } else {
                     if transformed && !soft::loom_turn_begin() {
@@ -858,7 +1171,6 @@ impl Groups {
                     }
                     replay(if transformed { boost } else { boost * opacity })?;
                 }
-                let scale = pose.scale as f32;
                 if transformed {
                     if batch.depth != 0 {
                         let scale = stage(|s| f64::from(s.scale));
@@ -869,14 +1181,102 @@ impl Groups {
                             soft::loom_turn_clip(x, y, w, h, a, b, c, d);
                         }
                     }
-                    soft::loom_turn_end(scale, 0., 0., scale, x as f32, y as f32, opacity as f32);
+                    if is_even {
+                        soft::loom_turn_end(size as f32, 0., 0., size as f32, x as f32, y as f32, opacity as f32);
+                    } else {
+                        turned_layer(batch, start, turn, opacity)?;
+                    }
                 }
-                if blur && !soft::loom_blur_end(pose.blur_radius as f32) {
-                    return Err(Error::Effect);
+                if blur {
+                    soft::loom_blur_end((pose.blur_radius * to.a) as f32);
                 }
             }
         }
         Ok(())
+    }
+}
+
+fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
+    let inner = Affine { a: 1. / from.a, d: 1. / from.d, tx: -from.tx / from.a, ty: -from.ty / from.d, ..Affine::IDENTITY };
+    let pose = Affine {
+        a: pose.scale,
+        d: pose.scale,
+        tx: pose.offset.x + (1. - pose.scale) * x,
+        ty: pose.offset.y + (1. - pose.scale) * y,
+        ..Affine::IDENTITY
+    };
+    inner.then(pose).then(to)
+}
+
+fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64) -> Result<(), Error> {
+    use super::super::Fill;
+    enum Piece {
+        Quad(super::Quad),
+        Path(Outline, gpui::Hsla),
+    }
+    let packed = |color: gpui::Hsla| u32::from(gpui::Rgba::from(color));
+    let pieces: Vec<_> = stage(|s| {
+        let items = s.frame.items.get(start..).unwrap_or_default().iter();
+        items.filter_map(|item| match &item.shape {
+            Shape::Quad(bounds, radii, Fill::Solid(color), edges, border) => {
+                let [x, y, width, height] = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|v| f64::from(f32::from(v)));
+                let radii = [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left].map(f32::from);
+                Some(Piece::Quad(super::Quad {
+                    shape: super::BoxShape { frame: Frame { x, y, width, height }, radii, ..Default::default() },
+                    color: packed(*color),
+                    border: edges.top.into(),
+                    border_color: packed(*border),
+                    ..Default::default()
+                }))
+            }
+            Shape::Path(outline, Fill::Solid(color)) => Some(Piece::Path(outline.clone(), *color)),
+            _ => None,
+        }).collect()
+    });
+    let [a, b, c, d, x, y] = [turn.a, turn.b, turn.c, turn.d, turn.tx, turn.ty].map(|v| v as f32);
+    if soft::loom_turn_end(a, b, c, d, x, y, opacity as f32) {
+        return Ok(());
+    }
+    for piece in pieces {
+        match piece {
+            Piece::Quad(quad) => batch.exact_quad(quad, turn, opacity)?,
+            Piece::Path(path, color) => turned_path(&path, turn, super::faded(packed(color), opacity)),
+        }
+    }
+    Ok(())
+}
+
+fn turned_path(path: &Outline, turn: Affine, color: u32) {
+    let point = |x: f32, y: f32| {
+        let (x, y) = turn.apply(x.into(), y.into());
+        [x as f32, y as f32]
+    };
+    loom_path_begin();
+    let size = turn.magnitude() as f32;
+    stage(|s| {
+        s.steps.extend(path.contours.steps.iter().map(|step| match *step {
+            Step::Move(x, y) => {
+                let [x, y] = point(x, y);
+                Step::Move(x, y)
+            }
+            Step::Line(x, y) => {
+                let [x, y] = point(x, y);
+                Step::Line(x, y)
+            }
+            Step::Cubic([a, b, c, d, x, y]) => {
+                let ([a, b], [c, d], [x, y]) = (point(a, b), point(c, d), point(x, y));
+                Step::Cubic([a, b, c, d, x, y])
+            }
+            Step::Close => Step::Close,
+        }));
+        s.dash.extend(path.contours.dash.iter().map(|dash| dash * size));
+    });
+    match path.contours.style {
+        PathStyleKey::Fill(even_odd) => super::super::loom_path_fill(color, even_odd),
+        PathStyleKey::Stroke { width, cap, join, miter } => {
+            super::super::loom_path_miter(f32::from_bits(miter));
+            super::super::loom_path_stroke(color, f32::from_bits(width) * size, cap, join);
+        }
     }
 }
 
@@ -957,10 +1357,42 @@ fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
     parts
 }
 
+impl Source {
+    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, by: [f64; 2], time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let mut kept = sides(clip);
+        let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
+        cuts.iter().find(|(.., slide)| slide.is_some())?;
+        let is_near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let outer = sides(&cuts[0].1.outer);
+        for (at, side) in kept.iter_mut().enumerate() {
+            if cuts.iter().any(|(_, cut, _)| is_near(cut.sides(Default::default(), scale)[at], *side)) {
+                *side = outer[at];
+            } else if !is_near(outer[at], *side) {
+                *side += by[at % 2] as f32;
+            }
+        }
+        for (_, cut, slide) in &cuts {
+            let now = cut.sides(slide.as_ref().map(|slide| slide.at(time, self.space.a)).unwrap_or_default(), scale);
+            kept = std::array::from_fn(|at| if at < 2 { kept[at].max(now[at]) } else { kept[at].min(now[at]) });
+        }
+        let [left, top, right, bottom] = kept.map(gpui::px);
+        Some(gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right.max(left), bottom.max(top))))
+    }
+}
+
 impl Slide {
-    fn at(&self, time: f64) -> drawing::Slid {
+    fn at(&self, time: f64, size: f64) -> drawing::Slid {
         let slid = self.motion.at(self.part, self.since, time);
-        if self.grows { slid } else { drawing::Slid { by: slid.by, ..Default::default() } }
+        let by = slid.by.map(|side| side * size);
+        if !self.grows {
+            return drawing::Slid { by, ..Default::default() };
+        }
+        drawing::Slid {
+            by,
+            growth: slid.growth.map(|side| side * size),
+            radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
+            sides: slid.sides.map(|sides| sides.scaled(size)),
+        }
     }
 }
 
@@ -980,14 +1412,71 @@ fn slide(shape: &mut Shape, slid: drawing::Slid) {
     };
     match shape {
         Shape::Quad(bounds, radii, ..) | Shape::Blend(_, bounds, radii, _) | Shape::Shadow(bounds, radii, _) => grow(bounds, radii),
+        Shape::Backdrop(drop) => grow(&mut drop.bounds, &mut drop.radii),
         Shape::Image(image) => {
             if image.image == image.bounds {
                 grow(&mut image.image, &mut image.radii.clone());
             }
             grow(&mut image.bounds, &mut image.radii);
         }
+        Shape::Path(outline, _) => {
+            if let Some(sides) = slid.sides {
+                slide_sides(outline, sides);
+            }
+        }
         _ => {}
     }
+}
+
+fn slide_sides(outline: &mut Outline, sides: drawing::SlidSides) {
+    let mut steps = outline.contours.steps.to_vec();
+    let starts: Vec<_> = (0..steps.len()).filter(|&at| matches!(steps[at], Step::Move(..))).collect();
+    for (side, &start) in starts.iter().enumerate() {
+        let Some([x, y, width, height]) = sides.get(side) else { return };
+        let end = starts.get(side + 1).copied().unwrap_or(steps.len());
+        let Step::Move(left, top) = steps[start] else { return };
+        for step in &mut steps[start..end] {
+            *step = placed_step(*step, &|value, axis| {
+                let (first, by, growth) = if axis == 0 { (left, x, width) } else { (top, y, height) };
+                (f64::from(value) + by + if value > first { growth } else { 0. }) as f32
+            });
+        }
+    }
+    redraw_steps(outline, &steps);
+}
+
+fn rest_on_pixels(outline: &mut Outline, scale: f64) {
+    let mut steps = outline.contours.steps.to_vec();
+    for side in steps.chunk_by_mut(|_, next| !matches!(next, Step::Move(..))) {
+        let [left, top, right, bottom] = reached(side).map(f64::from);
+        let on = loom_render::geometry::Edges { left, top, right, bottom }.device(scale, false);
+        for step in side {
+            *step = placed_step(*step, &|value, axis| {
+                let (first, start, end) = if axis == 0 { (left, on.left, on.right) } else { (top, on.top, on.bottom) };
+                (if f64::from(value) > first { end } else { start } / scale) as f32
+            });
+        }
+    }
+    redraw_steps(outline, &steps);
+}
+
+fn reached(steps: &[Step]) -> [f32; 4] {
+    let points = steps.iter().filter_map(|step| match *step {
+        Step::Move(x, y) | Step::Line(x, y) => Some([x, y]),
+        _ => None,
+    });
+    points.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |edges, [x, y]| {
+        [edges[0].min(x), edges[1].min(y), edges[2].max(x), edges[3].max(y)]
+    })
+}
+
+fn redraw_steps(outline: &mut Outline, steps: &[Step]) {
+    let style = outline.contours.style;
+    let [left, top, right, bottom] = reached(steps);
+    let bounds = gpui::Bounds::from_corners(gpui::point(gpui::px(left), gpui::px(top)), gpui::point(gpui::px(right), gpui::px(bottom)));
+    (outline.bounds, outline.area) = (bounds, bounds);
+    outline.key = path_key(style, &[], steps);
+    outline.contours = Contours::new(style, steps, &[]);
 }
 
 fn slide_drop(drop: &mut super::scene_batch::Frost, slid: drawing::Slid) {
@@ -1024,7 +1513,7 @@ pub(super) fn outline_key(shape: &Shape) -> Option<u64> {
 fn recolor(shape: &mut Shape, color: impl Fn(f64) -> loom_render::runtime::Rgba) {
     use super::super::Fill;
     match shape {
-        Shape::Quad(_, _, Fill::Solid(old), ..) | Shape::Path(_, Fill::Solid(old)) => {
+        Shape::Quad(_, _, Fill::Solid(old), ..) | Shape::Path(_, Fill::Solid(old)) | Shape::Blend(.., Fill::Solid(old)) => {
             *old = gpui::rgba(loom_render::runtime::packed(color(f64::from(old.a)), 1.)).into();
         }
         Shape::Masked(inner, _) => recolor(inner, color),
@@ -1043,7 +1532,7 @@ fn redraw(shape: &mut Shape, outline: &Outline) {
 fn shifts(shape: &Shape) -> bool {
     match shape {
         Shape::Masked(inner, _) => shifts(inner),
-        Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Shadow(..) | Shape::Backdrop(_) | Shape::Blend(..) | Shape::Group(..) | Shape::Path(..) => true,
+        Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Shadow(..) | Shape::Backdrop(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Group(..) | Shape::Path(..) => true,
         _ => false,
     }
 }
@@ -1100,10 +1589,23 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
             scaled(&mut image.image);
             image.radii *= factor as f32;
         }
-        Shape::Shadow(bounds, ..) | Shape::Group(_, bounds) => scaled(bounds),
+        Shape::Shadow(bounds, radii, shadow) => {
+            scaled(bounds);
+            *radii *= factor as f32;
+            shadow.offset.x *= factor as f32;
+            shadow.offset.y *= factor as f32;
+            shadow.blur_radius *= factor as f32;
+            shadow.spread_radius *= factor as f32;
+        }
+        Shape::Group(_, bounds) => scaled(bounds),
         Shape::Blend(_, bounds, radii, _) => {
             scaled(bounds);
             *radii *= factor as f32;
+        }
+        Shape::Pattern(pattern) => {
+            scaled(&mut pattern.bounds);
+            scaled(&mut pattern.tile);
+            pattern.radii *= factor as f32;
         }
         Shape::Backdrop(drop) => drop.place(stretched(&drop.bounds, factor, place), factor as f32, 1.),
         Shape::Path(outline, _) => {
@@ -1169,11 +1671,14 @@ pub(super) fn adjust_opacity(
             adjust_fill(fill, stops);
             packed(&mut border.a);
         }
-        Shape::Path(_, fill) => adjust_fill(fill, stops),
+        Shape::Path(_, fill) | Shape::Blend(.., fill) => adjust_fill(fill, stops),
         Shape::Shadow(_, _, shadow) => packed(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
+        Shape::Pattern(pattern) => adjust(&mut pattern.opacity),
+        Shape::Turned(turned) => adjust(&mut Rc::make_mut(turned).opacity),
         Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor as f32),
+        Shape::Glass(glass) => return replay::fade_glass(glass, factor),
         Shape::Masked(inner, _) => return adjust_opacity(inner, stops, factor),
         _ => return false,
     }
@@ -1186,13 +1691,14 @@ pub(super) fn copy_shape(
     next: &mut Recorded,
     depth: usize,
     by: gpui::Point<gpui::Pixels>,
+    scale: f32,
 ) -> Result<Shape, Error> {
     if depth > super::MAX_GROUP_DEPTH {
         return Err(Error::Limit);
     }
     let still = by == Default::default();
     let mut valid = true;
-    let mut copy_stops = |start: u32, len: u16| {
+    let copy_stops = |start: u32, len: u16| {
         let at = next.stops.len();
         let range = start as usize..(start as usize).saturating_add(len as usize);
         if let Some(stops) = old.stops.get(range)
@@ -1205,36 +1711,14 @@ pub(super) fn copy_shape(
         at as u32
     };
     let copied = match shape {
-        Shape::Glass(glass) if still => Shape::Glass(glass.clone()),
+        Shape::Glass(glass) => Shape::Glass(replay::place_glass(glass, by, scale).ok_or(Error::Effect)?),
         Shape::Turned(v) if still => Shape::Turned(v.clone()),
         Shape::Backdrop(v) if still => Shape::Backdrop(v.clone()),
         Shape::Specks(v) if still => Shape::Specks(v.clone()),
         Shape::Masked(value, clips) if still => Shape::Masked(
-            Box::new(copy_shape(value, old, next, depth + 1, by)?),
+            Box::new(copy_shape(value, old, next, depth + 1, by, scale)?),
             clips.clone(),
         ),
-        Shape::Blend(blend, bounds, radii, fill) if still => {
-            use super::Fill;
-            let fill = match *fill {
-                Fill::Gradient { angle, start, len } => Fill::Gradient {
-                    angle,
-                    start: copy_stops(start, len),
-                    len,
-                },
-                solid => solid,
-            };
-            Shape::Blend(*blend, *bounds, *radii, fill)
-        }
-        Shape::Pattern(p) if still => Shape::Pattern(Box::new(super::super::Pattern {
-            blend: p.blend,
-            bounds: p.bounds,
-            radii: p.radii,
-            tile: p.tile,
-            columns: p.columns,
-            opacity: p.opacity,
-            id: p.id,
-            picture: p.picture.clone(),
-        })),
         other => replay::moved(other, by, copy_stops).ok_or(Error::Effect)?,
     };
     valid.then_some(copied).ok_or(Error::Index)
@@ -1265,6 +1749,36 @@ mod tests {
         assert!(moved == outline(stroke(1.), &steps, &[2.], bounds));
         assert!(moved.contours.steps == steps);
         assert_eq!((moved.bounds, moved.area), (bounds, bounds));
+    }
+
+    #[test]
+    fn a_wallpaper_pattern_moves_grows_and_fades_with_the_view_that_leaves() {
+        use super::super::super::Pattern;
+        use super::super::rect;
+        use crate::desktop::blend::Blend;
+        use gpui::{Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, point, px};
+        let texture = EffectTexture { size: [1, 1], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(vec![255; 4]) });
+        let pattern = |bounds, tile, radius, opacity| {
+            Shape::Pattern(Box::new(Pattern {
+                blend: Blend::new(8, false).unwrap(),
+                bounds,
+                radii: Corners::all(px(radius)),
+                tile,
+                columns: 3,
+                opacity,
+                id: 1,
+                picture: Rc::clone(&picture),
+            }))
+        };
+        let shown = pattern(rect(10., 20., 200., 100.), rect(10., 20., 80., 100.), 8., 0.5);
+        let mut next = Recorded::default();
+        let mut leaving = copy_shape(&shown, &Recorded::default(), &mut next, 0, point(px(4.), px(6.)), 1.).unwrap();
+        assert!(leaving == pattern(rect(14., 26., 200., 100.), rect(14., 26., 80., 100.), 8., 0.5));
+        assert!(shifts(&leaving));
+        stretch(&mut leaving, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
+        assert!(adjust_opacity(&mut leaving, &mut [], 0.5));
+        assert!(leaving == pattern(rect(10., 8., 100., 50.), rect(10., 8., 40., 50.), 4., 0.25));
     }
 
     #[test]
@@ -1327,6 +1841,22 @@ mod tests {
     }
 
     #[test]
+    fn a_border_that_rests_lies_on_whole_pixels() {
+        let style = PathStyleKey::Fill(false);
+        let side = |x: f32, y: f32, right: f32, bottom: f32| [Step::Move(x, y), Step::Line(right, y), Step::Line(right, bottom), Step::Line(x, bottom), Step::Close];
+        let steps = [side(0., 34., 200., 40.), side(0., 0., 4., 34.)].concat();
+        let mut outline = super::super::super::Outline {
+            key: path_key(style, &[], &steps),
+            bounds: Default::default(),
+            area: Default::default(),
+            contours: Contours::new(style, &steps, &[]),
+        };
+        rest_on_pixels(&mut outline, 1.25);
+        let on = [side(0., 33.6, 200., 40.), side(0., 0., 4., 33.6)].concat();
+        assert!(outline.contours.steps[..] == on[..]);
+    }
+
+    #[test]
     fn recolor_changes_solid_fills_only() {
         use super::super::super::Fill;
         let blue = |alpha: f64| [0., 0., 1., alpha * 0.5];
@@ -1345,6 +1875,25 @@ mod tests {
     }
 
     #[test]
+    fn a_blended_fill_moves_fades_and_changes_its_color_like_a_plain_one() {
+        use super::super::super::{Blend, Fill};
+        let blend = Blend::new(2, false).unwrap();
+        let bounds = super::super::rect(1., 2., 4., 8.);
+        let by = gpui::point(gpui::px(3.), gpui::px(5.));
+        let blended = |fill| Shape::Blend(blend, bounds, Default::default(), fill);
+        let old = Recorded { stops: vec![(0., gpui::red()), (1., gpui::blue())], ..Default::default() };
+        let mut next = Recorded { stops: vec![(0., gpui::black())], ..Default::default() };
+        let gradient = blended(Fill::Gradient { angle: 0., start: 0, len: 2 });
+        let mut moved = copy_shape(&gradient, &old, &mut next, 0, by, 1.).unwrap();
+        assert!(moved == Shape::Blend(blend, bounds + by, Default::default(), Fill::Gradient { angle: 0., start: 1, len: 2 }));
+        assert!(adjust_opacity(&mut moved, &mut next.stops, 0.5));
+        assert_eq!(next.stops.iter().map(|(_, ink)| ink.a).collect::<Vec<_>>(), [1., 128. / 255., 128. / 255.]);
+        let mut solid = blended(Fill::Solid(gpui::red()));
+        recolor(&mut solid, |alpha| [0., 0., 1., alpha * 0.5]);
+        assert!(solid == blended(Fill::Solid(gpui::rgba(0x0000ff80).into())));
+    }
+
+    #[test]
     fn preserve_keeps_exit_items_when_stage_frame_is_mutated() {
         use super::super::super::{STAGE, begin, loom_quad, reset};
         use crate::desktop::media::tests::exclusive;
@@ -1357,6 +1906,8 @@ mod tests {
         let mut sources = vec![Source {
             wholes: Vec::new(),
             waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
+            space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -1366,13 +1917,17 @@ mod tests {
             items: 1..2,
             arrivals: Vec::new(),
             drops: Default::default(),
+            media: Default::default(),
             shadow_alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: vec![(1..2, 42)],
             slides: vec![(1..2, Default::default())],
+            cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
+            entered: None,
         }];
         preserve(&mut sources);
         STAGE.with_borrow_mut(|s| s.frame.items.clear());
@@ -1390,10 +1945,13 @@ mod tests {
             wholes: Vec::new(),
             waves: Vec::new(),
             colors: Vec::new(),
+            space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             arrivals: Vec::new(),
             drops: Default::default(),
+            media: Default::default(),
             shadow_alphas: Default::default(),
             joined: Vec::new(),
             alpha: 1.,
@@ -1404,7 +1962,10 @@ mod tests {
             fades: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
+            entered: None,
         };
         Source { scroll_snap, ..source }
     }
@@ -1430,8 +1991,8 @@ mod tests {
             scope: None,
             host: None,
             before: None,
-            sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1505,8 +2066,8 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: Pose {
                 offset: Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1625,18 +2186,24 @@ mod tests {
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
             wholes: Vec::new(),
             waves: Vec::new(),
+            space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
             alpha: 1.,
             arrivals: Vec::new(),
+            media: Default::default(),
             shadow_alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
+            entered: None,
         };
         let groups = Groups { previous: vec![(source, recorded)] };
         let mut scene = drawing::Scene::default();
@@ -1645,8 +2212,8 @@ mod tests {
             scope: None,
             host: None,
             before: None,
-            sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale,
@@ -1660,7 +2227,7 @@ mod tests {
         });
         host::begin(viewport, 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
-        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, None, None, |_| true).unwrap();
         let direct = LoomBackdrop { blur: (blur * scale) as f32, opacity: 0.5, ..look };
         assert!(loom_backdrop(2., 2., 36., 36., 0., 0., 0., 0., direct, (&[][..]).into()));
         let built = host::end();
@@ -1679,7 +2246,7 @@ mod tests {
         let quad = |bounds, radius: f32| {
             Shape::Quad(bounds, Corners::all(px(radius)), super::super::super::Fill::Solid(gpui::red()), Default::default(), Default::default())
         };
-        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]) };
+        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]), sides: None };
         for radius in [8., 4.] {
             let mut shape = quad(bounds(10., 20., 40., 20.), radius);
             slide(&mut shape, slid);
@@ -1715,8 +2282,8 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame: position.bounds(frame),
+            anchor: [0.5; 2],
             pose: Pose { offset: Point { x: 0., y: 0. }, scale: 1., opacity: 1., blur_radius: 0., blur_own: 0. },
             zoom: None,
             geometry: Some(ExitPlacementSample {
@@ -1785,6 +2352,23 @@ mod tests {
         assert_eq!(image.bounds.origin.x, gpui::px(5.));
     }
 
+    #[test]
+    fn the_shadow_of_a_view_that_shrinks_away_shrinks_with_it() {
+        let shadow = |bounds| Shape::Shadow(bounds, gpui::Corners::all(gpui::px(8.)), gpui::BoxShadow {
+            color: gpui::black(),
+            offset: gpui::point(gpui::px(2.), gpui::px(4.)),
+            blur_radius: gpui::px(6.),
+            spread_radius: gpui::px(3.),
+            inset: false,
+        });
+        let shown = replay(shadow, [[0.; 2]; 2], |_, sample| sample.pose.scale = 0.5);
+        let [Item { shape: Shape::Shadow(bounds, radii, shadow), .. }] = &shown.items[..] else { panic!("expected only the shadow") };
+        assert_eq!(*bounds, super::super::rect(6., 6., 12., 12.));
+        assert_eq!(*radii, gpui::Corners::all(gpui::px(4.)));
+        assert_eq!(shadow.offset, gpui::point(gpui::px(1.), gpui::px(2.)));
+        assert_eq!([shadow.blur_radius, shadow.spread_radius], [gpui::px(3.), gpui::px(1.5)]);
+    }
+
     fn replay_quad(old: f64, new: f64, scale: f64) -> gpui::Pixels {
         let shift = |x| loom_render::clip::scroll_shift(loom_render::geometry::Affine::IDENTITY, [x, 0.], scale);
         let quad = |bounds| Shape::Quad(bounds, Default::default(), super::super::super::Fill::Solid(gpui::black()), Default::default(), Default::default());
@@ -1817,6 +2401,8 @@ mod tests {
         let mut source = Source {
             wholes: Vec::new(),
             waves: Vec::new(),
+            space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: snaps[0],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -1826,13 +2412,17 @@ mod tests {
             items: 0..1,
             drops: Default::default(),
             arrivals: Vec::new(),
+            media: Default::default(),
             shadow_alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: Vec::new(),
             slides: Vec::new(),
+            cuts: Vec::new(),
+            sweeps: Vec::new(),
             saved: None,
+            entered: None,
         };
         let mut scene = DrawingScene::default();
         let mut sample = ExitSample {
@@ -1840,8 +2430,8 @@ mod tests {
             scope: Some(0),
             host: None,
             before: None,
-            sinks: false,
             frame: pic_frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1859,7 +2449,7 @@ mod tests {
         host::begin(rect(0., 0., 64., 64.), 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
         batch.scroll_snap = snaps[1];
-        groups.draw(&scene, &mut batch, false, None, None, |_| true).unwrap();
+        groups.draw(&scene, &mut batch, None, None, |_| true).unwrap();
         let built = host::end();
         host::swap(&mut local);
         built.frame.clone().unwrap()

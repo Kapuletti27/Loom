@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomNavigation
@@ -113,8 +114,7 @@ public extension LoomView {
     }
 
     func setScrollInsets(top: CGFloat, bottom: CGFloat) {
-        scrollInsets = (top, bottom)
-        if committed, applyScrollInsets() { forceUpdate() }
+        scrollInsets = (top, bottom); if committed, applyScrollInsets() { forceUpdate() }
     }
 
     func invalidateMedia(_ matching: (String) -> Bool) {
@@ -128,9 +128,9 @@ public extension LoomView {
     }
 
     @discardableResult
-    func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
+    func bindLazyRowResources(to target: Element? = nil, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
                               retire: @escaping (LoomLazyRowLifetime) -> Void) -> Bool {
-        guard !isRetiringRuntime, trust == .app,
+        guard !isRetiringRuntime, trust == .app, let list = target ?? (pageLists.count == 1 ? pageLists.first : nil),
               runtime.bindLazyRowResources(to: list, prepare: prepare, retire: retire) else { return false }
         didBindLazyRowResources()
         return true
@@ -157,6 +157,9 @@ public extension LoomView {
 
     func firstTextInputResponder() -> LoomPlatformResponder? {
         guard !skipsTextInputLookup, hasTextInput else { return nil }
+        #if os(macOS) && !LOOM_PORTABLE
+        if focused == nil, let first = rustPage?.firstInput() { return fallbackTextInputResponder(for: first) }
+        #endif
         let next = LoomFocusTraversal.fields(after: focused, in: runtime).lazy.compactMap(fallbackTextInputResponder).first
         return next ?? LoomInputLookup.first(in: runtime.root, open: fallbackTextInputResponder)
     }
@@ -170,21 +173,15 @@ public extension LoomView {
     }
 
     @discardableResult
-    func releaseNative(id: String) -> LoomPlatformView? {
-        element(id: id).flatMap { releaseNative(for: $0) }
-    }
+    func releaseNative(id: String) -> LoomPlatformView? { pageElement(id: id).flatMap(releaseNative(for:)) }
 
     @discardableResult
-    func releaseNativeControl(id: String) -> LoomNativeControl? {
-        element(id: id).flatMap { releaseNativeControl(for: $0) }
-    }
+    func releaseNativeControl(id: String) -> LoomNativeControl? { pageElement(id: id).flatMap(releaseNativeControl(for:)) }
 
     func renderedImage(ofElement id: String, scale: CGFloat) -> (image: LoomPixelImage, frame: CGRect)? {
         prepareRenderedImage()
-        guard let element = element(id: id) else { return nil }
-        let frame = rect(of: element)
-        guard let image = renderedImage(of: frame, scale: scale) else { return nil }
-        return (image, frame)
+        guard let frame = pageRect(id: id) else { return nil }
+        return renderedImage(of: frame, scale: scale).map { ($0, frame) }
     }
 
     func overscroll(of element: Element) -> CGFloat {
@@ -209,14 +206,15 @@ public extension LoomView {
     }
 
     func autoscroll(_ element: Element, with event: LoomInputEvent) {
-        guard isRendered(element), element.maxScrollOffset > 0 else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let frame = rect(of: element)
-        let dy = point.y < frame.minY ? point.y - frame.minY : point.y > frame.maxY ? point.y - frame.maxY : 0
+        let visible = isRendered(element)
+        guard visible, loomRustControls || element.maxScrollOffset > 0 else { return }
+        let point = convert(event.locationInWindow, from: nil), frame = rect(of: element)
+        let dy = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, point.y, frame.minY, frame.height))
+            : point.y < frame.minY ? point.y - frame.minY : point.y > frame.maxY ? point.y - frame.maxY : 0
         guard dy != 0 else { return }
-        let before = element.scrollOffset.y
+        let before = loomRustControls ? element.scrollPosition : element.scrollOffset.y
         scrollByUser(element, by: dy)
-        if element.scrollOffset.y != before { didAutoscroll(element) }
+        if (loomRustControls ? element.scrollPosition : element.scrollOffset.y) != before { didAutoscroll(element) }
     }
 
     @discardableResult

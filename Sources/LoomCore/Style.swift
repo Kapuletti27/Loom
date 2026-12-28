@@ -405,6 +405,44 @@ public enum Align: UInt8 {
         default: return nil
         }
     }
+
+    static func isBaseline(_ v: Value) -> Bool {
+        guard case let .string(t) = v else { return false }
+        return t == "firstBaseline" || t == "baseline" || t == "lastBaseline"
+    }
+
+    init(_ v: Value, axis: Int) {
+        if case let .string(raw) = v, let known = Align.common(raw, axis: axis) {
+            self = known
+            return
+        }
+        let t = v.text.lowercased()
+        if t.isEmpty { self = .start; return }
+        if t == "center" || t == "middle" { self = .center; return }
+        if t == "stretch" || t == "fill" { self = .stretch; return }
+        if axis == 0 {
+            self = t.contains("leading") || t.contains("start") || t.contains("left") ? .start : (t.contains("trailing") || t.contains("end") || t.contains("right") ? .end : .center)
+        } else {
+            self = t.contains("top") ? .start : (t.contains("bottom") ? .end : .center)
+        }
+    }
+
+    private static func common(_ raw: String, axis: Int) -> Align? {
+        switch raw {
+        case "": return .start
+        case "center", "middle": return .center
+        case "stretch", "fill": return .stretch
+        case "leading": return axis == 0 ? .start : .center
+        case "trailing": return axis == 0 ? .end : .center
+        case "top": return axis == 0 ? .center : .start
+        case "bottom": return axis == 0 ? .center : .end
+        case "topLeading": return .start
+        case "topTrailing": return axis == 0 ? .end : .start
+        case "bottomLeading": return axis == 0 ? .start : .end
+        case "bottomTrailing": return .end
+        default: return nil
+        }
+    }
 }
 
 public enum LoomFontFeatures {
@@ -923,12 +961,12 @@ struct RareLayout: StylePart {
         guard let b = rare else { return true }
         if let f = b.v.fx, f.v.mask != .null || hasNonShapeEffects { return false }
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.reveal != .null { return false }
-        if let m = b.v.motion, m.v.keyframes != nil { return false }
+        if let k = b.v.motion?.v.keyframes, !k.onlyMovesLayer { return false }
         if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
         return true
     }
     package var isDirectText: Bool {
-        guard isPlainLeaf else { return false }
+        guard isPlainLeaf, rare?.v.layoutDirection != Style.rightToLeftDirection else { return false }
         guard let t = rare?.v.text else { return true }
         return t.v.counter.isEmpty && t.v.roll == .null && t.v.alongPath == .null && t.v.glyphRange == .null
     }
@@ -1016,14 +1054,13 @@ struct RareLayout: StylePart {
 
     public var hasNonShapeEffects: Bool {
         guard let f = rare?.v.fx else { return false }
-        return f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.preventsCapture || f.v.hidesBackface || f.v.cube != .null || !f.v.pathData.isEmpty || Style.surface(f)
+        return f.v.preventsCapture || f.v.hidesBackface || Style.paints(f)
     }
-    public var hasSurface: Bool {
-        get {
-            guard let f = rare?.v.fx else { return false }
-            return Style.surface(f)
-        }
+    var paintsEffects: Bool { rare?.v.fx.map(Style.paints) == true || hasBoxShape }
+    static func paints(_ f: StyleBox<RareFx>) -> Bool {
+        f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
     }
+    public var hasSurface: Bool { rare?.v.fx.map(Style.surface) == true }
     static func surface(_ f: StyleBox<RareFx>) -> Bool {
         f.v.alphaMorphology != .null || f.v.pointerTransform != .null || f.v.particles != .null || f.v.replicate != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || !f.v.sampling.isEmpty || f.v.backdrop != .null
             || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty
@@ -1101,7 +1138,7 @@ struct RareLayout: StylePart {
 
     static func alignCode(_ v: Value) -> UInt8 {
         if case .null = v { return 0 }
-        return 0x80 | Align(v, axis: 0).rawValue | Align(v, axis: 1).rawValue << 2 | (LayoutEngine.isBaseline(v) ? 0x10 : 0)
+        return 0x80 | Align(v, axis: 0).rawValue | Align(v, axis: 1).rawValue << 2 | (Align.isBaseline(v) ? 0x10 : 0)
     }
 
     mutating func cacheAlignCode(_ code: UInt8) {

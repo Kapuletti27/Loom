@@ -35,6 +35,17 @@ fn string_value(
     a.string(s)
 }
 
+fn truncate_quote_header(text: &str) -> &str {
+    let mut end = 0;
+    for (count, cluster) in loom_strings::characters(text).enumerate() {
+        if count == 256 {
+            return &text[..end];
+        }
+        end += cluster.len();
+    }
+    text
+}
+
 fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -> Result<Value> {
     use Value::*;
     let Record(_) = value else { return Ok(Null) };
@@ -99,9 +110,7 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -
                         .nth(256)
                         .unwrap_or(text.len());
                     a.string(text[..end].to_owned())?
-                } else {
-                    let ends =
-                        ends.ok_or(Error::Unsupported("quote header grapheme boundaries"))?;
+                } else if let Some(ends) = ends {
                     let mut n = 0;
                     if ends.len() > 256 {
                         return Err(Error::InvalidReference);
@@ -119,6 +128,13 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -
                         a.string(text[..n].to_owned())?
                     } else {
                         return Err(Error::InvalidReference);
+                    }
+                } else {
+                    let truncated = truncate_quote_header(&text);
+                    if truncated.len() == text.len() {
+                        string_value(c, a, item, STRING_BYTES, true)?
+                    } else {
+                        a.string(truncated.to_owned())?
                     }
                 }
             }
@@ -284,7 +300,12 @@ fn quote_from(src: Values<'_>, c: &Constants<'_>, dst: &mut Arena, value: Value)
                         .unwrap_or(text.len());
                     dst.string(text[..end].to_owned())?
                 } else {
-                    return Err(Error::Unsupported("quote header grapheme boundaries"));
+                    let truncated = truncate_quote_header(&text);
+                    if truncated.len() == text.len() {
+                        string_value_from(src, dst, item, STRING_BYTES, true)?
+                    } else {
+                        dst.string(truncated.to_owned())?
+                    }
                 }
             }
             _ => string_value_from(src, dst, item, STRING_BYTES, false)?,
@@ -435,6 +456,25 @@ pub(crate) fn flags(v: Values<'_>, value: Value) -> Result<[bool; 3]> {
         _ => (),
     }
     Ok(flags)
+}
+pub(crate) fn is_plain(v: Values<'_>, value: Value) -> Result<bool> {
+    let items = match value {
+        Value::Spans(id) => return Ok(v.spans(id)?.plain),
+        Value::List(range) => v.list(range)?,
+        _ => return Ok(true),
+    };
+    let mut only = None;
+    for &item in items.iter().take(MAX_RUNS) {
+        if crate::builtins::text::text(v, content(v, item)?)?.is_empty() {
+            continue;
+        }
+        if only.replace(item).is_some() {
+            return Ok(false);
+        }
+    }
+    only.map_or(Ok(true), |item| {
+        Ok(style_from(v, v.constants, &mut Arena::default(), item)? == Value::Null)
+    })
 }
 fn content(v: Values<'_>, item: Value) -> Result<Value> {
     if matches!(item, Value::Record(_)) {
@@ -687,4 +727,170 @@ pub(crate) fn as_list(c: &Constants<'_>, a: &mut Arena, id: u32) -> Result<Value
         parts.push(a.record(c, &keys, &values)?);
     }
     a.list(&parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quote_record(c: &Constants<'_>, a: &mut Arena, header: &str) -> Value {
+        let header = a.push_text(header).unwrap();
+        locale::record(c, a, &[("header", header)]).unwrap()
+    }
+
+    fn header_of<'a>(c: &'a Constants<'a>, a: &'a Arena, value: Value) -> &'a str {
+        let v = Values {
+            constants: c,
+            arena: a,
+        };
+        let Value::String(id) = v.lookup(value, "header").unwrap() else {
+            panic!("expected string header");
+        };
+        v.string(id).unwrap()
+    }
+
+    #[test]
+    fn a_single_run_without_a_look_of_its_own_is_plain() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let [word, empty, blue] = ["word", "", "#0000ff"].map(|text| a.push_text(text).unwrap());
+        let mut span = |text, fields: &[(&str, Value)]| {
+            let fields: Vec<_> = [("text", text)].into_iter().chain(fields.iter().copied()).collect();
+            locale::record(&c, &mut a, &fields).unwrap()
+        };
+        let bare = span(word, &[]);
+        let blank = span(empty, &[("color", blue)]);
+        let looks = [
+            ("mono", Value::Bool(false), true),
+            ("mono", Value::Bool(true), false),
+            ("kern", Value::Double(0.), true),
+            ("kern", Value::Double(1.), false),
+            ("size", Value::Double(13.), false),
+            ("weight", word, false),
+            ("link", empty, true),
+            ("link", word, false),
+            ("color", Value::Null, true),
+            ("color", blue, false),
+            ("background", blue, false),
+            ("host", word, true),
+        ]
+        .map(|(key, value, is_plain)| (key, span(word, &[(key, value)]), is_plain));
+        let mut check = |items: &[Value], expected, name| {
+            let list = a.list(items).unwrap();
+            let parsed = parse(&c, &mut a, list).unwrap();
+            for spans in [list, parsed] {
+                assert_eq!(is_plain(Values { constants: &c, arena: &a }, spans).unwrap(), expected, "{name}");
+            }
+        };
+        for (name, item, is_plain) in looks {
+            check(&[item], is_plain, name);
+            check(&[item, blank], is_plain, name);
+        }
+        check(&[], true, "nothing");
+        check(&[word], true, "text");
+        check(&[bare, bare], false, "two runs");
+    }
+
+    #[test]
+    fn quote_header_keeps_non_ascii_up_to_256_graphemes() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+
+        for input in [
+            "🙂".repeat(256),
+            "е\u{0301}".repeat(200),
+            "е\u{0301}".repeat(256),
+            format!("{}🇺🇸", "я".repeat(255)),
+            format!("{}👨‍👩‍👧", "я".repeat(255)),
+            format!("{}\r\n", "я".repeat(255)),
+            "\r\n".repeat(256),
+        ] {
+            assert!(crate::builtins::text::utf16_count(&input) > 256);
+            assert!(loom_strings::characters(&input).count() <= 256);
+
+            let input_val = quote_record(&c, &mut a, &input);
+            let out = quote(&c, &mut a, input_val, None).unwrap();
+            assert_eq!(header_of(&c, &a, out), input);
+
+            let mut dst = Arena::default();
+            let src = Values {
+                constants: &c,
+                arena: &a,
+            };
+            let out_from = quote_from(src, &c, &mut dst, input_val).unwrap();
+            assert_eq!(header_of(&c, &dst, out_from), input);
+        }
+    }
+
+    #[test]
+    fn quote_header_truncates_non_ascii_at_256th_grapheme() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+
+        let cases = [
+            ("🙂".repeat(257), "🙂".repeat(256)),
+            ("е\u{0301}".repeat(257), "е\u{0301}".repeat(256)),
+            (
+                format!("{}🇺🇸х", "я".repeat(255)),
+                format!("{}🇺🇸", "я".repeat(255)),
+            ),
+            (
+                format!("{}👨‍👩‍👧х", "я".repeat(255)),
+                format!("{}👨‍👩‍👧", "я".repeat(255)),
+            ),
+            (
+                format!("{}\r\nх", "я".repeat(255)),
+                format!("{}\r\n", "я".repeat(255)),
+            ),
+            (format!("{}х", "\r\n".repeat(256)), "\r\n".repeat(256)),
+        ];
+
+        for (input, expected) in cases {
+            assert!(crate::builtins::text::utf16_count(&input) > 256);
+            assert_eq!(loom_strings::characters(&expected).count(), 256);
+
+            let input_val = quote_record(&c, &mut a, &input);
+            let out = quote(&c, &mut a, input_val, None).unwrap();
+            assert_eq!(header_of(&c, &a, out), expected);
+
+            let mut dst = Arena::default();
+            let src = Values {
+                constants: &c,
+                arena: &a,
+            };
+            let out_from = quote_from(src, &c, &mut dst, input_val).unwrap();
+            assert_eq!(header_of(&c, &dst, out_from), expected);
+        }
+    }
+
+    #[test]
+    fn quote_header_preserves_host_ends_validation() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+
+        let long_emoji = "🙂".repeat(257);
+        let input_val = quote_record(&c, &mut a, &long_emoji);
+        let ends_256: Vec<u32> = (1..=256).map(|i| i * 4).collect();
+        let out = quote(&c, &mut a, input_val, Some(&ends_256)).unwrap();
+        assert_eq!(header_of(&c, &a, out), "🙂".repeat(256));
+
+        let exact_emoji = "🙂".repeat(256);
+        let exact_val = quote_record(&c, &mut a, &exact_emoji);
+        let out_exact = quote(&c, &mut a, exact_val, Some(&ends_256)).unwrap();
+        assert_eq!(header_of(&c, &a, out_exact), exact_emoji);
+
+        let too_many: Vec<u32> = (1..=257).map(|i| i * 4).collect();
+        for bad in [
+            &too_many[..],
+            &[4, 5][..],
+            &[4, 4][..],
+            &[4, 8][..],
+            &[4, 1032][..],
+        ] {
+            assert_eq!(
+                quote(&c, &mut a, input_val, Some(bad)),
+                Err(Error::InvalidReference)
+            );
+        }
+    }
 }

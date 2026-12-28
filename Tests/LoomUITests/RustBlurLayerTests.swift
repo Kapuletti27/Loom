@@ -21,13 +21,13 @@ final class RustBlurLayerTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> (view: LoomView, page: LoomRustPage) {
+        if !LoomRustPage.isOn {
+            LoomRustPage.isOn = true
+            addTeardownBlock { LoomRustPage.isOn = false }
+        }
         let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app)
         view.updateNow()
-        let before = ProcessInfo.processInfo.environment["TG_RUST_UI"]
-        setenv("TG_RUST_UI", "1", 1)
-        let page = LoomRustPage(view)
-        if let before { setenv("TG_RUST_UI", before, 1) } else { unsetenv("TG_RUST_UI") }
-        page.sync(.open)
+        let page = try XCTUnwrap(view.rustPage)
         XCTAssertTrue(page.isLive)
         kept += [view, page]
         return (view, page)
@@ -56,11 +56,11 @@ final class RustBlurLayerTests: XCTestCase {
     }
 
     func testABlurInAFilledElementSeesOnlyThatElement() throws {
-        let blur = try XCTUnwrap(blurs(".backdrop(blur: 12)", inside: ".frame(width: 100, height: 60).background(\"#00aa55\")").first)
-        let parent = try XCTUnwrap(blur.superlayer)
+        let parent = try XCTUnwrap(XCTUnwrap(blurs(".backdrop(blur: 12)", inside: ".frame(width: 100, height: 60).background(\"#00aa55\")").first).superlayer)
         XCTAssertEqual(parent.bounds.size, CGSize(width: 100, height: 60))
         XCTAssertNotNil(parent.backgroundColor)
         XCTAssertFalse(parent.masksToBounds)
+        XCTAssertEqual(try layers(open("Text(\"Header\").blur(6)").view).flatMap { $0.filters ?? [] }.map { "\(type(of: $0))" }, ["CAFilter"]); XCTAssertEqual(try layers(open("ZStack { Text(\"Header\").shadow(radius: 4, y: 3) }").view).filter { $0.shadowOpacity > 0 }.count, 1, "shadow"); for moved in ["", ".offset(x: 20)", ".rotation(8)", ".scale(1.2)", ".rotation(8).offset(x: 20)"] { let found = try layers(open("ZStack { Rect().fill(\"#ff8800\").frame(width: 80, height: 50); Rect().fill(\"#0088ff\").frame(width: 80, height: 50)" + moved + ".blend(\"multiply\") }.frame(width: 160, height: 120)").view).filter { $0.compositingFilter != nil }; XCTAssertEqual(found.count, 1, moved); XCTAssertEqual(found.first.flatMap { blend in blend.superlayer?.sublayers?.prefix { $0 !== blend }.isEmpty }, false, moved) }
     }
 
     func testAFadingBlurIsTheOneOfSwift() throws {

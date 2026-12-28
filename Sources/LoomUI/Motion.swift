@@ -72,13 +72,13 @@ extension LoomLayer {
         if event == "transform", let a = (from as? NSValue)?.caTransform3DValue {
             return LoomTransformAction(curve: curve, from: a)
         }
-        if Renderer.glassMotionRecording == nil, animatedImageMask == nil {
+        if LoomMotionLayer.glassMotionRecording == nil, animatedImageMask == nil {
             if event == "position" { return LoomSharedMove.position.animation(from: from, curve: curve) }
             if event == "bounds" { return LoomSharedMove.bounds.animation(from: from, curve: curve) }
         }
         let animation = curve.animation(keyPath: event, from: from)
         if event == "position" || event == "bounds",
-           let recording = Renderer.glassMotionRecording, recording.layer == ObjectIdentifier(self) {
+           let recording = LoomMotionLayer.glassMotionRecording, recording.layer == ObjectIdentifier(self) {
             LoomGlassPlacementMotion.recordInstallation(of: animation, at: recording.clock())
         }
         if event == "bounds", animatedImageMask != nil { return LoomBoundsAction(animation) }
@@ -127,6 +127,36 @@ final class LoomTransformAction: NSObject, CAAction {
     }
 }
 
+extension CALayer {
+    func loomFrame(in ancestor: CALayer) -> CGRect {
+        loomPlainOrigin(in: ancestor).map { CGRect(origin: $0, size: bounds.size) } ?? convert(bounds, to: ancestor)
+    }
+
+    fileprivate func loomPlainOrigin(in ancestor: CALayer) -> CGPoint? {
+        var origin = CGPoint.zero
+        var current: CALayer? = self
+        while let node = current, node !== ancestor {
+            let b = node.bounds
+            guard b.origin == .zero else { return nil }
+            if let loom = node as? LoomMotionLayer {
+                guard !loom.modelHasTransform, !loom.modelHasSublayerTransform else { return nil }
+                let pos = node.position
+                origin.x += pos.x - b.width * loom.modelAnchorPoint.x
+                origin.y += pos.y - b.height * loom.modelAnchorPoint.y
+            } else {
+                guard CATransform3DIsIdentity(node.transform), CATransform3DIsIdentity(node.sublayerTransform) else { return nil }
+                let f = node.frame
+                origin.x += f.minX
+                origin.y += f.minY
+            }
+            current = node.superlayer
+        }
+        guard current === ancestor, ancestor.bounds.origin == .zero else { return nil }
+        return origin
+    }
+}
+
+#if !LOOM_NO_SWIFT_ENGINE
 extension Renderer {
     func visualFrameInRoot(_ layer: CALayer) -> CGRect {
         guard let shown = layer.presentation() else {
@@ -150,7 +180,7 @@ extension Renderer {
         if let cached = cachedHostInRoot, cached.host === host {
             return cached.origin
         }
-        guard let origin = plainOrigin(of: host, in: root) else { return nil }
+        guard let origin = host.loomPlainOrigin(in: root) else { return nil }
         cachedHostInRoot = (host, origin)
         return origin
     }
@@ -163,35 +193,7 @@ extension Renderer {
             let a = loom.modelAnchorPoint
             return CGRect(x: origin.x + pos.x - b.width * a.x, y: origin.y + pos.y - b.height * a.y, width: b.width, height: b.height)
         }
-        return layerRect(layer, in: root)
-    }
-
-    func layerRect(_ layer: CALayer, in ancestor: CALayer) -> CGRect {
-        plainOrigin(of: layer, in: ancestor).map { CGRect(origin: $0, size: layer.bounds.size) } ?? layer.convert(layer.bounds, to: ancestor)
-    }
-
-    private func plainOrigin(of layer: CALayer, in ancestor: CALayer) -> CGPoint? {
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var current: CALayer? = layer
-        while let node = current, node !== ancestor {
-            let b = node.bounds
-            guard b.origin == .zero else { return nil }
-            if let loom = node as? LoomMotionLayer {
-                guard !loom.modelHasTransform, !loom.modelHasSublayerTransform else { return nil }
-                let pos = node.position
-                x += pos.x - b.width * loom.modelAnchorPoint.x
-                y += pos.y - b.height * loom.modelAnchorPoint.y
-            } else {
-                guard CATransform3DIsIdentity(node.transform), CATransform3DIsIdentity(node.sublayerTransform) else { return nil }
-                let f = node.frame
-                x += f.minX
-                y += f.minY
-            }
-            current = node.superlayer
-        }
-        guard current === ancestor, ancestor.bounds.origin == .zero else { return nil }
-        return CGPoint(x: x, y: y)
+        return layer.loomFrame(in: root)
     }
 
     func rootRect(_ rect: CGRect, in host: CALayer) -> CGRect {
@@ -292,10 +294,13 @@ extension Renderer {
         applyZoomFlip(layer, from: local, to: layer.frame, curve: curve, anchor: layer.anchorPoint, compensateRadius: layer.modelCornerRadius > 0)
         return LoomZoomGroup(oldFrame: oldVisual, newFrame: newRoot)
     }
-}
 
-extension Renderer {
     var structuralCurve: LoomCurve { flushCurve ?? LoomCurve(kind: .timing("easeOut"), duration: animation, delay: 0) }
+
+    static func paintHosts(_ l: LoomLayer) -> [CALayer] { l.paintHost !== l ? [l, l.paintHost] : [l] }
+    static func gradientLayers(_ l: LoomLayer) -> [LoomGradientLayer] {
+        paintHosts(l).flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomGradientLayer } }
+    }
 
     static let keyframePaths: [String: String] = ["opacity": "opacity", "scale": "transform.scale", "rotation": "transform.rotation.z", "x": "transform.translation.x", "y": "transform.translation.y", "width": "bounds.size.width", "height": "bounds.size.height", "scaleX": "transform.scale.x", "scaleY": "transform.scale.y", "shadowOpacity": "shadowOpacity", "blur": LoomBlur.keyPath, "cornerRadius": "cornerRadius"]
     static let keyframeKeys: [String] = LoomKeyframes.tracks.map { "loom.kf." + $0 } + LoomKeyframes.colorTracks.map { "loom.kf." + $0 } + ["loom.kf.width.edge", "loom.kf.height.edge", "loom.kf.shadowPath", "loom.kf.cornerRadius", LoomKeyframeGeometry.matrixKey]
@@ -569,11 +574,6 @@ extension Renderer {
         (l.mask as? LoomPathMask) ?? (l.mask?.mask as? LoomPathMask)
     }
 
-    static func gradientLayers(_ l: LoomLayer) -> [LoomGradientLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
-        return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomGradientLayer } }
-    }
-
     static func listTargets(_ l: LoomLayer) -> [CALayer] {
         var out: [CALayer] = gradientLayers(l) as [CALayer]
         if let mask = pathMask(l) { out.append(mask) }
@@ -582,8 +582,7 @@ extension Renderer {
     }
 
     static func pathLayers(_ l: LoomLayer) -> [LoomPathLayer] {
-        let hosts: [CALayer] = l.paintHost !== l ? [l, l.paintHost] : [l]
-        return hosts.flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
+        paintHosts(l).flatMap { ($0.sublayers ?? []).compactMap { $0 as? LoomPathLayer } }
     }
 
     static func conicSamples(_ angles: [Double], times: [Double]?, center: CGPoint, curve: (Int) -> CAMediaTimingFunction) -> ([NSValue], [Double]) {
@@ -599,9 +598,7 @@ extension Renderer {
 
     static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {
         var out: [CAShapeLayer] = []
-        var hosts: [CALayer] = [l]
-        if l.paintHost !== l { hosts.append(l.paintHost) }
-        for host in hosts {
+        for host in paintHosts(l) {
             for sub in host.sublayers ?? [] {
                 if let shape = sub as? LoomPathLayer, !out.contains(where: { $0 === shape }) {
                     out.append(shape)
@@ -702,6 +699,7 @@ extension Renderer {
         }
     }
 }
+#endif
 
 extension LoomLayer {
     func pixelStepAction(forKey event: String, curve: LoomCurve) -> CAAction? {

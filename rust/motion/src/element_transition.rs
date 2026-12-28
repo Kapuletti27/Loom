@@ -147,6 +147,16 @@ impl Pose {
     pub fn blur(self, base: f64, limit: f64) -> f64 {
         min(limit, max(0., base * self.blur_own + self.blur_radius))
     }
+
+    pub fn since(self, drawn: Self) -> Self {
+        let scale = self.scale / drawn.scale;
+        Self {
+            opacity: self.opacity / drawn.opacity,
+            scale,
+            offset: Point { x: self.offset.x - scale * drawn.offset.x, y: self.offset.y - scale * drawn.offset.y },
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -166,6 +176,9 @@ impl<const N: usize> Span<N> {
     }
     fn active(self, time: f64) -> bool {
         !over(time - self.start, self.curve)
+    }
+    fn end(self) -> f64 {
+        self.start + self.curve.delay + self.curve.duration
     }
 }
 #[derive(Clone, Default)]
@@ -205,6 +218,13 @@ impl Moving {
             || self.scale.is_some_and(|s| s.active(time))
             || self.blur.is_some_and(|s| s.active(time))
             || self.shifts.iter().any(|s| s.active(time))
+    }
+    pub fn end(&self) -> f64 {
+        if let Some((at, c)) = self.exit {
+            return at + c.delay + c.duration;
+        }
+        let shifts = self.shifts.iter().map(|s| s.end());
+        [self.opacity.map(Span::end), self.scale.map(Span::end), self.blur.map(Span::end)].into_iter().flatten().chain(shifts).fold(f64::NEG_INFINITY, f64::max)
     }
     pub fn carry(&mut self, way: Point, passed: Point, origin: Point, previous: Point) {
         if way != passed {

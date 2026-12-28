@@ -1,7 +1,7 @@
 use super::{
     Point,
     actions::{Actions, Tap},
-    batch::{Change, Controls, Scene, Target, TimedInput},
+    batch::{Change, Controls, LookTarget, MorphRadius, Scene, SelectableTextTarget, Target, TextContentType, TextSelectionMode, TimedInput},
     choice::ChoiceInput,
     hit::{HitEdge, HitNode, HitTree, ProjectivePose},
     keyboard::{FocusNode, FocusOrder},
@@ -10,14 +10,109 @@ use super::{
     widgets::Kind,
 };
 use crate::{
+    display::Affine,
     layout::{
-        page::{PageLayout, TextSpot},
+        page::{PageLayout, TextPress, TextSpot},
         tree::{Kind as Element, NIL, Tree, bit},
     },
-    model::{Frame, TableRange, Value},
+    model::{ActionId, Frame, TableRange, Value},
     session::{EvaluatedProperty, Session},
     values::{Error, Result, Values},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerRoute {
+    Platform,
+    Page,
+    Drag,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassPress {
+    Nobody,
+    Glass(u32),
+    Outside(u32),
+}
+
+impl Scene<'_> {
+    pub(super) fn declines_focus_at(&self, walk: &mut super::hit::HitWalk, point: Point) -> bool {
+        let hit = walk.first(&self.tree, self.root, point, |hit| {
+            !skips_hit(self.tree.nodes, hit.instance)
+                && self
+                    .targets
+                    .get(hit.instance as usize)
+                    .is_some_and(|t| t.declines_focus || t.is_pointer_control())
+        });
+        hit.and_then(|h| self.targets.get(h.instance as usize))
+            .is_some_and(|t| t.declines_focus)
+    }
+
+    pub(crate) fn press_targets(&self, session: &Session<'_>, layout: &PageLayout, point: Point) -> Result<(GlassPress, Option<super::hit::Hit>)> {
+        let Some(hit) = super::batch::pressed(&mut super::hit::HitWalk::default(), self, point) else {
+            return Ok((GlassPress::Nobody, None));
+        };
+        let target = &self.targets[hit.instance as usize];
+        let opening = (target.takes_press() && target.control.tap_on_press && target.control.can_activate()).then_some(hit);
+        if !target.takes_press() || target.control.disabled || !matches!(target.control.kind, Kind::Other | Kind::Button | Kind::Toggle) {
+            return Ok((GlassPress::Nobody, opening));
+        }
+        let e = layout.element(hit.instance as usize).ok_or(Error::InvalidReference)?;
+        let glass = match layout.pressed_glass(session, e)? {
+            Some(at) if self.targets[at as usize].control.disabled => GlassPress::Nobody,
+            Some(at) => GlassPress::Glass(at),
+            None => GlassPress::Outside(hit.instance),
+        };
+        Ok((glass, opening))
+    }
+
+    pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool, mut platform_text: impl FnMut(super::hit::Hit, bool) -> bool) -> PointerRoute {
+        let mut walk = super::hit::HitWalk::default();
+        if press && self.bar_at(&mut walk, point).is_some() {
+            return PointerRoute::Platform;
+        }
+        let mut route = PointerRoute::Page;
+        let values = session.values();
+        let instances = session.instances();
+        let props = |id: u32| instances[id as usize].properties.slice(session.properties()).unwrap_or_default();
+        let platform = walk.first(&self.tree, self.root, point, |hit| {
+            let t = &self.targets[hit.instance as usize];
+            if !press && t.is_cursor_field && t.on_text_action.is_none() && !t.scrub_hover
+                && instances[hit.instance as usize].kind != Element::KeyEntry as u8
+            {
+                return false;
+            }
+            if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover
+                || !matches!(t.control.kind, Kind::Other | Kind::Button | Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments)
+            {
+                return true;
+            }
+            if press {
+                if t.on_drag.is_some() && !t.control.disabled {
+                    route = PointerRoute::Drag;
+                }
+                if t.checks_window || t.on_magnify.is_some() || t.on_rotate.is_some() {
+                    return true;
+                }
+                if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
+                    .any(|at| props(at).iter().any(|p| p.key == 114 && p.action.is_some()))
+                {
+                    return true;
+                }
+                if platform_ripples && props(hit.instance).iter().any(|p| match p.key {
+                    288 => p.value == Value::Null || values.truth(p.value).unwrap_or(false),
+                    _ => false,
+                }) {
+                    return true;
+                }
+            }
+            if !t.is_text {
+                return false;
+            }
+            platform_text(hit, t.selectable)
+        });
+        if platform.is_some() { PointerRoute::Platform } else { route }
+    }
+}
 
 fn kind(element: Element) -> Kind {
     match element {
@@ -42,12 +137,15 @@ fn kind(element: Element) -> Kind {
 
 #[derive(Default)]
 pub struct ControlPage {
+    host_pins: std::collections::HashMap<crate::identity::InstanceId, f64>,
     nodes: Vec<HitNode>,
     poses: Vec<ProjectivePose>,
     revision: u64,
     targets: Vec<Target>,
     cursors: Vec<String>,
     tooltips: Vec<String>,
+    allows: Vec<String>,
+    embed_states: Vec<super::child_document::ChildValue>,
     sliders: Vec<super::tracking::SliderInput>,
     pub(crate) choices: Vec<ChoiceInput>,
     pub scale: f64,
@@ -60,13 +158,20 @@ pub struct ControlPage {
     order: FocusOrder,
     ready: bool,
     has_text_actions: bool,
+    has_selectable_text: bool,
+    has_declines_focus: bool,
+    has_look_handlers: bool,
+    has_morph_radius: bool,
+    has_embed_state: bool,
     read: Option<(u64, [u64; 3])>,
     scrolls: Vec<Scrolled>,
     lists: Vec<u32>,
     pins: Vec<(u32, u32)>,
     paths: Vec<Ridden>,
+    own_poses: Vec<(u32, Option<ProjectivePose>)>,
     pub(crate) reduces_motion: bool,
     pub(crate) row_dirty: bool,
+    pub(crate) defers_picker_disable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -89,13 +194,33 @@ fn attached(tree: &Tree, e: u32) -> Option<[f64; 2]> {
 }
 
 fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
+    let (position, offset, insets) = scroll_position(tree, e);
+    if tree.n(e).kind == Element::TokenField {
+        target.tokens = Some(position).filter(|s| s.furthest > 0. && !target.control.disabled);
+        return;
+    }
+    node.scroll_offset = Some(offset);
+    target.insets = insets;
+    target.scroll = Some(position);
+}
+
+fn elastic_policy(values: Values<'_>, value: Value) -> Result<(bool, bool)> {
+    Ok(match value {
+        Value::Bool(yes) => (yes, yes),
+        Value::String(id) => match values.string(id)? {
+            "none" | "off" | "false" => (false, false),
+            "top" | "leading" => (true, false),
+            "bottom" | "trailing" => (false, true),
+            _ => (true, true),
+        },
+        _ => (true, true),
+    })
+}
+
+pub(crate) fn scroll_position(tree: &Tree, e: u32) -> (ScrollPosition, Point, [f64; 2]) {
     let frame = tree.n(e).frame;
     let horizontal = tree.n(e).kind == Element::HScroll;
     let offset = tree.offset(e);
-    node.scroll_offset = Some(Point {
-        x: offset.x,
-        y: offset.y,
-    });
     let viewport = if horizontal { frame.width } else { frame.height };
     let insets = if horizontal {
         [0.; 2]
@@ -103,8 +228,7 @@ fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
         tree.scroll(e)
             .map_or([0.; 2], |s| [s.inset_top, s.inset_bottom])
     };
-    target.insets = insets;
-    target.scroll = Some(ScrollPosition {
+    let position = ScrollPosition {
         value: if horizontal { offset.x } else { offset.y },
         furthest: if horizontal {
             (tree.content(e).width - frame.width).max(0.)
@@ -115,7 +239,36 @@ fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
         page_length: ScrollPosition::page_step(viewport, insets),
         horizontal,
         sticks_to_bottom: tree.sticks_to_bottom(e),
-    });
+    };
+    (position, Point { x: offset.x, y: offset.y }, insets)
+}
+
+fn read_glass_radius(values: Values<'_>, value: Value) -> Result<Option<f64>> {
+    let Value::Record(id) = value else {
+        return Ok(None);
+    };
+    let (keys, vals) = values.record(id)?;
+    let mut is_glass = false;
+    let mut radius = None;
+    let mut corner_radius = None;
+    for (&key, &val) in keys.iter().zip(vals) {
+        match values.string(key)? {
+            "material" => is_glass = values.text(val)? == "glass",
+            "radius" => radius = values.double(val),
+            "cornerRadius" => corner_radius = values.double(val),
+            _ => (),
+        }
+    }
+    Ok(is_glass.then(|| radius.or(corner_radius).unwrap_or(16.0)))
+}
+
+fn read_morph_radius(values: Values<'_>, value: Value) -> Result<Option<MorphRadius>> {
+    Ok(match value {
+        Value::Null => Some(MorphRadius::Auto),
+        Value::Int(i) => Some(MorphRadius::Fixed(super::swift_max(0.0, i as f64))),
+        Value::Double(d) => Some(MorphRadius::Fixed(super::swift_max(0.0, d))),
+        other => values.truth(other)?.then_some(MorphRadius::Auto),
+    })
 }
 
 fn read_properties(
@@ -127,6 +280,8 @@ fn read_properties(
     target: &mut Target,
     cursors: &mut Vec<String>,
     tooltips: &mut Vec<String>,
+    allows: &mut Vec<String>,
+    embed_states: &mut Vec<super::child_document::ChildValue>,
 ) -> Result<f64> {
     let control = &mut target.control;
     let mut z = 0.;
@@ -134,6 +289,12 @@ fn read_properties(
     let mut border_width = 0.;
     let mut shadow = 0.;
     let mut has_effects = false;
+    let mut dims = control.kind != Kind::Field
+        && !matches!(
+            kind,
+            Element::Toggle | Element::Slider | Element::StepSlider | Element::Segments | Element::ColorPicker
+                | Element::Chart | Element::ChartPreview | Element::ChartLegend
+        );
     let color = |value| -> Result<bool> {
         Ok(
             matches!(value,Value::String(id) if crate::builtins::color::Color::parse(values.string(id)?).is_some()),
@@ -148,6 +309,18 @@ fn read_properties(
                     Value::String(id) => !values.string(id)?.is_empty(),
                     _ => true,
                 };
+            }
+            19 => {
+                target.corner_radius = values
+                    .double(v)
+                    .filter(|n| n.is_finite())
+                    .map(|n| {
+                        n.clamp(
+                            -crate::layout::style::COORDINATE,
+                            crate::layout::style::COORDINATE,
+                        )
+                    })
+                    .unwrap_or(0.);
             }
             21 => border_width = values.double(v).filter(|n| n.is_finite()).unwrap_or(0.),
             22 => {
@@ -168,6 +341,10 @@ fn read_properties(
                 node.clips = clip;
                 node.escapes_frame &= !clip;
             }
+            56 => {
+                target.selectable = values.truth(v)?;
+                target.select_whole = matches!(v, Value::String(s) if values.string(s)? == "all");
+            }
             58 => control.disabled = values.truth(v)?,
             61 => target.on_menu = p.action,
             62 => control.tap_on_press = values.truth(v)?,
@@ -182,6 +359,7 @@ fn read_properties(
             87 => {
                 has_effects |= v != Value::Null;
                 target.covers |= v != Value::Null;
+                target.glass_radius = read_glass_radius(values, v)?;
             }
             77 => has_effects |= values.double(v).is_some_and(|n| n.is_finite() && n > 0.),
             79 => {
@@ -196,9 +374,7 @@ fn read_properties(
             94 | 95 => has_effects |= values.double(v).is_some_and(|n| n.is_finite() && n != 0.),
             97 | 164 | 182 => has_effects |= values.truth(v)?,
             115 => target.hover_color = color(v)?,
-            116 => {
-                target.press_feedback |= values.double(v).is_some_and(|v| v.is_finite() && v < 1.)
-            }
+            116 => dims &= !values.double(v).is_some_and(|v| v.is_finite() && v >= 1.),
             117 => control.long_press = p.action,
             177 | 178 => {
                 target.state_content |= match v {
@@ -218,7 +394,17 @@ fn read_properties(
             }
             157 => target.on_swipe = p.action,
             160 => target.on_hover = p.action,
+            161 => {
+                let text = values.text(v)?;
+                if text.is_empty() {
+                    target.allow = None;
+                } else {
+                    allows.push(text);
+                    target.allow = Some((allows.len() - 1) as u32);
+                }
+            }
             171 => target.scrub_hover = p.action.is_some(),
+            176 => target.move_disabled = values.truth(v)?,
             174 => {
                 z = super::swift_max(
                     -1000.,
@@ -261,16 +447,7 @@ fn read_properties(
                 };
             }
             225 => {
-                let (start, end) = match v {
-                    Value::Bool(yes) => (yes, yes),
-                    Value::String(id) => match values.string(id)? {
-                        "none" | "off" | "false" => (false, false),
-                        "top" | "leading" => (true, false),
-                        "bottom" | "trailing" => (false, true),
-                        _ => (true, true),
-                    },
-                    _ => (true, true),
-                };
+                let (start, end) = elastic_policy(values, v)?;
                 target.scroll_policy.elastic_start = start;
                 target.scroll_policy.elastic_end = end;
             }
@@ -286,8 +463,11 @@ fn read_properties(
             235 => target.on_scroll = p.action,
             236 => target.hides_indicators = v != Value::Null && !values.truth(v)?,
             243 => target.swallows_scroll = values.truth(v)?,
+            242 => target.blocks_paging = values.truth(v)?,
             238 => target.yields_to_controls = values.truth(v)?,
+            239 => target.declines_focus = v != Value::Null && !values.truth(v)?,
             246 => target.scroller_insets = crate::layout::page::insets(values, v)?,
+            247 => target.on_look = p.action,
             253 => {
                 target.drag_threshold = values
                     .double(v)
@@ -304,9 +484,20 @@ fn read_properties(
                     .filter(|v| v.is_finite())
                     .map(|v| v.clamp(0., 10.))
             }
+            269 => {
+                if v == Value::Null {
+                    target.embed_state = None;
+                } else {
+                    let state = super::child_document::ChildValue::read(values, v)?;
+                    embed_states.push(state);
+                    target.embed_state = Some((embed_states.len() - 1) as u32);
+                }
+            }
             278 => node.round_hit = matches!(v,Value::String(s) if values.string(s)? == "circle"),
             284 => target.checks_window = v == Value::Null || values.truth(v)?,
+            287 => target.morph_radius = read_morph_radius(values, v)?,
             289 => target.hover_point = values.truth(v)?,
+            291 => target.content_type = TextContentType::parse(&values.text(v)?),
             _ => (),
         }
     }
@@ -314,6 +505,7 @@ fn read_properties(
         && (control.mirrored
             || matches!(control.kind, Kind::Toggle | Kind::StepSlider)
             || control.kind == Kind::Slider && !control.vertical);
+    target.press_feedback |= dims && !target.hover_color;
     focus.kind = control.kind;
     focus.disabled = control.disabled;
     focus.interactive = control.interactive();
@@ -345,7 +537,360 @@ fn read_properties(
     Ok(z)
 }
 
+fn translation_offset(poses: &[ProjectivePose], node: &HitNode) -> (f64, f64) {
+    let Some(pi) = node.pose else {
+        return (0., 0.);
+    };
+    let Some(pose) = poses.get(pi as usize) else {
+        return (0., 0.);
+    };
+    if pose.is_translation() {
+        (pose.tx, pose.ty)
+    } else {
+        (0., 0.)
+    }
+}
+
+fn pinned_shift_for(nodes: &[HitNode], edges: &[HitEdge], parent: u32, child: u32) -> f64 {
+    let Some(pnode) = nodes.get(parent as usize) else {
+        return 0.;
+    };
+    pnode
+        .pinned_children
+        .slice(edges)
+        .into_iter()
+        .flatten()
+        .find(|e| e.child == child)
+        .and_then(|e| e.pinned_shift)
+        .unwrap_or(0.)
+}
+
+pub(super) fn absolute_frame(
+    nodes: &[HitNode],
+    edges: &[HitEdge],
+    poses: &[ProjectivePose],
+    instance: u32,
+) -> crate::model::Frame {
+    let Some(node) = nodes.get(instance as usize) else {
+        return crate::model::Frame::default();
+    };
+    let (dx, dy) = translation_offset(poses, node);
+    let mut x = node.frame.x + dx;
+    let mut y = node.frame.y + dy;
+    let width = node.frame.width;
+    let height = node.frame.height;
+    let mut child = instance;
+    let mut current = node.parent;
+    let mut steps = nodes.len();
+    while let Some(parent) = current {
+        if steps == 0 {
+            break;
+        }
+        steps -= 1;
+        let Some(pnode) = nodes.get(parent as usize) else {
+            break;
+        };
+        y += pinned_shift_for(nodes, edges, parent, child);
+        if !pnode.transparent {
+            if let Some(scroll) = pnode.scroll_offset {
+                x -= scroll.x;
+                y -= scroll.y;
+            }
+            let (pdx, pdy) = translation_offset(poses, pnode);
+            x += pnode.frame.x + pdx;
+            y += pnode.frame.y + pdy;
+        }
+        child = parent;
+        current = pnode.parent;
+    }
+    crate::model::Frame {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn skips_hit(nodes: &[HitNode], instance: u32) -> bool {
+    let mut current = Some(instance);
+    let mut steps = nodes.len();
+    while let Some(idx) = current {
+        if steps == 0 {
+            return true;
+        }
+        steps -= 1;
+        let Some(node) = nodes.get(idx as usize) else {
+            return true;
+        };
+        if node.hit_through || node.invisible {
+            return true;
+        }
+        current = node.parent;
+    }
+    false
+}
+
+fn is_descendant_of(nodes: &[HitNode], candidate: u32, ancestor: u32) -> bool {
+    let mut current = nodes.get(candidate as usize).and_then(|n| n.parent);
+    let mut steps = nodes.len();
+    while let Some(idx) = current {
+        if steps == 0 {
+            return false;
+        }
+        steps -= 1;
+        if idx == ancestor {
+            return true;
+        }
+        current = nodes.get(idx as usize).and_then(|n| n.parent);
+    }
+    false
+}
+
+pub(crate) fn moves_content(page: &PageLayout, e: u32) -> bool {
+    let tree = &page.layout.tree;
+    let kind = tree.n(e).kind;
+    tree.is_pager(e)
+        || kind == Element::Fits
+        || tree.is_lazy(e) && page.pinned_views(e).is_some()
+        || page.pose(e) != crate::display::Pose::default()
+        || page.resting_cube_side(e).is_some()
+        || !kind.transparent()
+            && page.effects.get(&e).is_some_and(|fx| {
+                fx.matrix().is_some() || fx.tilt().is_some() || fx.scroll_path().is_some()
+            })
+}
+
 impl ControlPage {
+    pub(crate) fn has_host_pins(&self) -> bool {
+        !self.host_pins.is_empty()
+    }
+
+    pub(crate) fn wheel_hit_direct(
+        session: &Session<'_>,
+        page: &mut PageLayout,
+        point: Option<Point>,
+        horizontal: bool,
+        bounce: bool,
+        slide: Option<crate::page::Scroll>,
+    ) -> Result<Option<Option<u32>>> {
+        if !page.tilts.is_empty() {
+            return Ok(None);
+        }
+        page.follow_page();
+        let instances = session.instances();
+        let tree = &page.layout.tree;
+        let root = page.root();
+        if root == NIL || page.element(instances.len()).is_some() || page.element(0) != Some(root) {
+            return Ok(None);
+        }
+        let values = session.values();
+        struct ScrollCandidate {
+            element: u32,
+            non_elastic: bool,
+            elastic: bool,
+        }
+        let mut candidates: Vec<ScrollCandidate> = Vec::new();
+        let mut first_none: Option<u32> = None;
+        for &e in &page.scrolls {
+            if !tree.is_live(e) {
+                return Ok(None);
+            }
+            let Some(index) = page.instance(e) else {
+                return Ok(None);
+            };
+            let Some(item) = instances.get(index as usize) else {
+                return Ok(None);
+            };
+            let kind = tree.n(e).kind;
+            if page.element(index as usize) != Some(e) || kind as u8 != item.kind {
+                return Ok(None);
+            }
+            let is_horizontal = kind == Element::HScroll;
+            if is_horizontal != horizontal {
+                continue;
+            }
+            let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+            let pager = tree.is_pager(e);
+            let (mut elastic_start, mut elastic_end) = (!is_horizontal, !is_horizontal);
+            let mut hidden = false;
+            for p in props {
+                match p.key {
+                    41 => hidden = values.truth(p.value)?,
+                    225 => (elastic_start, elastic_end) = elastic_policy(values, p.value)?,
+                    _ => {}
+                }
+            }
+            let (pos, _, _) = scroll_position(tree, e);
+            let non_elastic = !(horizontal && pager) && pos.furthest > 0.;
+            let elastic = !(horizontal && pager) && (elastic_start || elastic_end);
+            if point.is_none() {
+                if !hidden && non_elastic && first_none.is_none_or(|best| index < best) {
+                    first_none = Some(index);
+                }
+            } else if non_elastic || bounce && elastic {
+                candidates.push(ScrollCandidate { element: e, non_elastic, elastic });
+            }
+        }
+        let Some(point) = point else {
+            return Ok(Some(first_none));
+        };
+        if candidates.is_empty() {
+            return Ok(Some(None));
+        }
+        struct Ancestor {
+            element: u32,
+            instance: u32,
+            hidden: bool,
+            clips: bool,
+            non_elastic: bool,
+            elastic: bool,
+        }
+        let mut ancestors: Vec<Ancestor> = Vec::new();
+        for c in &candidates {
+            let mut cur = c.element;
+            let mut steps = instances.len();
+            loop {
+                if steps == 0 {
+                    return Ok(None);
+                }
+                steps -= 1;
+                if let Some(existing) = ancestors.iter_mut().find(|a| a.element == cur) {
+                    if cur == c.element {
+                        existing.non_elastic |= c.non_elastic;
+                        existing.elastic |= c.elastic;
+                    }
+                    break;
+                }
+                if !tree.is_live(cur) {
+                    return Ok(None);
+                }
+                let Some(index) = page.instance(cur) else {
+                    return Ok(None);
+                };
+                let Some(item) = instances.get(index as usize) else {
+                    return Ok(None);
+                };
+                let n = tree.n(cur);
+                if page.element(index as usize) != Some(cur)
+                    || n.kind as u8 != item.kind
+                    || item.parent.map_or(index != 0, |p| p >= index || page.element(p as usize) != Some(n.parent))
+                {
+                    return Ok(None);
+                }
+                if tree.is_lazy(cur) && tree.children(cur).len() > 8 || moves_content(page, cur) {
+                    return Ok(None);
+                }
+                let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+                let mut hidden = false;
+                let mut clips = false;
+                for p in props {
+                    match p.key {
+                        41 => hidden = values.truth(p.value)?,
+                        42 => clips = values.truth(p.value)?,
+                        174 => return Ok(None),
+                        278 if matches!(p.value, Value::String(s) if values.string(s)? == "circle") => {
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+                ancestors.push(Ancestor {
+                    element: cur,
+                    instance: index,
+                    hidden,
+                    clips,
+                    non_elastic: cur == c.element && c.non_elastic,
+                    elastic: cur == c.element && c.elastic,
+                });
+                if cur == root {
+                    break;
+                }
+                if n.parent == NIL {
+                    return Ok(None);
+                }
+                cur = n.parent;
+            }
+        }
+        if candidates.len() > 1 {
+            for a in &ancestors {
+                let kids = tree.children(a.element);
+                let branches = kids.iter().filter(|&&k| ancestors.iter().any(|x| x.element == k)).count();
+                if branches > 1 {
+                    for &child in kids {
+                        let Some(index) = page.instance(child) else {
+                            return Ok(None);
+                        };
+                        let Some(props) = instances
+                            .get(index as usize)
+                            .and_then(|item| item.properties.slice(session.properties()))
+                        else {
+                            return Ok(None);
+                        };
+                        if props.iter().any(|p| p.key == 174) {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+        fn walk(
+            tree: &Tree,
+            ancestors: &[Ancestor],
+            element: u32,
+            point: Point,
+            careful: bool,
+            elastic: bool,
+            slide: Option<crate::page::Scroll>,
+        ) -> Option<u32> {
+            let info = ancestors.iter().find(|a| a.element == element)?;
+            if info.hidden {
+                return None;
+            }
+            let n = tree.n(element);
+            let transparent = n.kind.transparent();
+            let (inside, child_point, next_careful) = if transparent {
+                (false, point, careful)
+            } else {
+                let (inside, local) = super::hit::in_frame(n.frame, point);
+                let escapes = !matches!(
+                    n.kind,
+                    Element::List | Element::HList | Element::Scroll | Element::HScroll
+                ) && !info.clips;
+                if !inside && !(careful && escapes) {
+                    return None;
+                }
+                let next = if matches!(n.kind, Element::Scroll | Element::HScroll) {
+                    let off = tree.offset(element);
+                    let slid = slide.filter(|slide| slide.instance == info.instance).map_or(0., |slide| slide.distance);
+                    Point { x: local.x + off.x, y: local.y + off.y + slid }
+                } else {
+                    local
+                };
+                (inside, next, true)
+            };
+            for &child in tree.children(element).iter().rev() {
+                if ancestors.iter().any(|a| a.element == child)
+                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic, slide)
+                {
+                    return Some(hit);
+                }
+            }
+            if inside && if elastic { info.elastic } else { info.non_elastic } {
+                return Some(info.instance);
+            }
+            None
+        }
+        for elastic in [false, true] {
+            if elastic && !bounce {
+                break;
+            }
+            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic, slide) {
+                return Ok(Some(Some(hit)));
+            }
+        }
+        Ok(Some(None))
+    }
+
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
         page.follow_page();
         self.unpin();
@@ -354,7 +899,7 @@ impl ControlPage {
         {
             self.follow_paths(page);
             self.follow_values(session)?;
-            self.pin_headers(page)?;
+            self.pin_headers(session, page)?;
             self.revision = session.revision();
             self.read = Some((self.revision, page.shape()));
             self.ready = true;
@@ -362,6 +907,11 @@ impl ControlPage {
         }
         self.ready = false;
         self.has_text_actions = false;
+        self.has_selectable_text = false;
+        self.has_declines_focus = false;
+        self.has_look_handlers = false;
+        self.has_morph_radius = false;
+        self.has_embed_state = false;
         self.read = None;
         let instances = session.instances();
         self.by_element.clear();
@@ -369,10 +919,13 @@ impl ControlPage {
         self.nodes.clear();
         self.poses.clear();
         self.paths.clear();
+        self.own_poses.clear();
         self.focus.clear();
         self.targets.clear();
         self.cursors.clear();
         self.tooltips.clear();
+        self.allows.clear();
+        self.embed_states.clear();
         self.sliders.clear();
         self.choices.clear();
         self.logical.clear();
@@ -386,11 +939,17 @@ impl ControlPage {
             return Err(Error::InvalidReference);
         }
         let mut swallows = false;
+        let mut blocks = false;
         let mut swipes = false;
         let mut scroll_handlers = false;
         let mut reveal_rows = false;
         let mut reveal_drags = false;
         let mut has_text_actions = false;
+        let mut has_selectable_text = false;
+        let mut has_declines_focus = false;
+        let mut has_look_handlers = false;
+        let mut has_morph_radius = false;
+        let mut has_embed_state = false;
         let mut hover_questions = 0u8;
         let occluder = super::links::occluder(session)?;
         for (index, item) in instances.iter().enumerate() {
@@ -421,12 +980,12 @@ impl ControlPage {
             let mut target = Target {
                 identity: item.identity,
                 rtl: n.has(bit::RTL),
-                mirrored_coordinates: n.has(bit::MIRRORED),
                 is_scroll_control: matches!(
                     n.kind,
                     Element::List | Element::HList | Element::Scroll | Element::HScroll
                 ),
                 is_media: n.kind == Element::Media,
+                row_descends: matches!(n.kind, Element::Conditional | Element::Group | Element::Bind),
                 is_picker: matches!(n.kind, Element::ColorPicker | Element::TimePicker),
                 is_cursor_field: matches!(
                     n.kind,
@@ -479,15 +1038,28 @@ impl ControlPage {
                 &mut target,
                 &mut self.cursors,
                 &mut self.tooltips,
+                &mut self.allows,
+                &mut self.embed_states,
             )?);
+            if n.kind == Element::TokenField {
+                read_scroll(tree, e, &mut node, &mut target);
+                self.scrolls.push(Scrolled { instance: index as u32, element: e, page: attached(tree, e) });
+            }
             target.is_shut_field = target.control.disabled
                 && matches!(n.kind, Element::TextField | Element::SearchField | Element::TokenField);
             target.takes_text = n.kind == Element::Text && !target.control.disabled
                 || occluder.map_or(Ok(false), |id| super::links::is_named(session.values(), props, id))?;
             target.is_text = n.kind == Element::Text;
             has_text_actions |= target.on_text_action.is_some();
+            has_selectable_text |= target.is_text && target.selectable;
+            has_declines_focus |= target.declines_focus;
+            has_look_handlers |= target.on_look.is_some();
+            has_morph_radius |= target.morph_radius.is_some();
+            has_embed_state |= target.embed_state.is_some();
             if let Some(parent) = item.parent {
-                target.control.busy |= self.targets[parent as usize].control.busy;
+                let parent = &self.targets[parent as usize];
+                target.control.busy |= parent.control.busy;
+                target.mirrored_coordinates = parent.mirrored_coordinates;
             }
             let pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
@@ -515,25 +1087,40 @@ impl ControlPage {
                     &target,
                     n.kind,
                     n.frame,
-                    tree.style(e).padding,
+                    page.insets(e),
                     pose,
                     own_matrix,
                     leaning,
                 )?);
             }
+            let posed = node.pose;
+            let own = posed.and_then(|at| self.poses.get(at as usize).copied());
             if effects.is_some_and(|fx| fx.scroll_path().is_some()) {
-                let own = node.pose.and_then(|at| self.poses.get(at as usize).copied());
                 let slot = self.poses.len() as u32;
                 node.pose = Some(slot);
                 self.paths.push(Ridden { slot, element: e, own });
-                self.poses.push(super::pose::on_path(page.path_shift(e), n.frame, own));
+                self.poses.push(super::pose::on_path(page.scroll_shift(e), n.frame, own));
             }
             if let Some(face) = page.resting_cube_side(e) {
                 node.pose = Some(self.poses.len() as u32);
                 self.poses.push(super::pose::cube_side(face, n.frame));
             }
+            if let Some(slot) = node.pose {
+                let pose = &self.poses[slot as usize];
+                target.mirrored_coordinates ^= pose.xx * pose.yy < pose.xy * pose.yx;
+                if node.pose != posed {
+                    self.own_poses.push((slot, own));
+                }
+            }
             match target.control.kind {
-                Kind::Toggle => target.toggled = super::tracking::current(session, props) != 0.,
+                Kind::Toggle => {
+                    target.toggled = super::tracking::current(session, props) != 0.;
+                    let padding = tree.style(e).padding;
+                    target.switch = Point {
+                        x: (n.frame.width - padding.horizontal()).max(0.),
+                        y: (n.frame.height - padding.vertical()).max(0.),
+                    };
+                }
                 Kind::Slider => self.sliders.push(super::tracking::SliderInput::read(
                     session,
                     index as u32,
@@ -551,6 +1138,7 @@ impl ControlPage {
             self.nodes.push(node);
             self.focus.push(focus);
             swallows |= target.swallows_scroll;
+            blocks |= target.blocks_paging;
             swipes |= target.on_swipe.is_some();
             scroll_handlers |= target.on_scroll.is_some();
             reveal_rows |= target.reveal_sides != 0;
@@ -561,8 +1149,17 @@ impl ControlPage {
         }
         for index in 0..instances.len() {
             let e = page.element(index).ok_or(Error::InvalidReference)?;
+            let element = page.layout.tree.n(e).kind;
+            if element == Element::ColorPicker {
+                let target = &self.targets[index];
+                if page.colors.get_mut(target.identity).is_some_and(|p| p.is_tracking())
+                    && self.stops_picker(target, page, e)
+                    && let Some(picker) = page.colors.get_mut(target.identity)
+                {
+                    picker.cancel();
+                }
+            }
             let tree = &mut page.layout.tree;
-            let element = tree.n(e).kind;
             let first = self.edges.len();
             let start = self.logical.len();
             let mut sorted = true;
@@ -633,6 +1230,7 @@ impl ControlPage {
         }
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
+            root.blocks_paging_in_tree = blocks;
             root.has_swipe_handlers = Some(swipes || reveal_rows);
             root.has_reveal_rows = reveal_rows;
             root.has_reveal_drags = reveal_drags;
@@ -640,13 +1238,36 @@ impl ControlPage {
             root.hover_questions = Some(hover_questions);
         }
         self.has_text_actions = has_text_actions;
-        self.pin_headers(page)?;
+        self.has_selectable_text = has_selectable_text;
+        self.has_declines_focus = has_declines_focus;
+        self.has_look_handlers = has_look_handlers;
+        self.has_morph_radius = has_morph_radius;
+        self.has_embed_state = has_embed_state;
+        self.pin_headers(session, page)?;
         self.read = Some((session.revision(), page.shape()));
         self.ready = true;
         Ok(())
     }
 
-    fn pin_headers(&mut self, page: &PageLayout) -> Result<()> {
+    pub(crate) fn position_pins(&mut self, session: &Session<'_>, page: &PageLayout, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
+        if self.host_pins == pins { return Ok(()) }
+        self.unpin();
+        self.host_pins = pins;
+        self.pin_headers(session, page)
+    }
+
+    pub(crate) fn original_pin_frame(&self, session: &Session<'_>, at: u32) -> Option<crate::model::Frame> {
+        let mut frame = self.translated_frame(at)?;
+        let mut next = Some(at);
+        while let Some(index) = next {
+            let instance = session.instances().get(index as usize)?;
+            frame.y -= self.host_pins.get(&instance.identity).copied().unwrap_or_default();
+            next = instance.parent;
+        }
+        Some(frame)
+    }
+
+    fn pin_headers(&mut self, session: &Session<'_>, page: &PageLayout) -> Result<()> {
         for at in 0..self.lists.len() {
             let list = self.lists[at];
             let Some((views, shift)) = page.pinned_views(list) else { continue };
@@ -656,6 +1277,11 @@ impl ControlPage {
                     self.pin(self.by_element[child as usize], shift.take())?;
                     child = page.layout.tree.n(child).parent;
                 }
+            }
+        }
+        if !self.host_pins.is_empty() {
+            for (at, instance) in session.instances().iter().enumerate() {
+                if let Some(&shift) = self.host_pins.get(&instance.identity) { self.pin(at as u32, Some(shift))?; }
             }
         }
         Ok(())
@@ -695,7 +1321,7 @@ impl ControlPage {
     pub(crate) fn written(&self) -> String {
         let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
         let focus = (&self.focus, &self.logical, self.order.items());
-        let read = (&self.targets, &self.cursors, &self.tooltips, &self.sliders, &self.choices, &self.z, &self.rows);
+        let read = (&self.targets, &self.cursors, &self.tooltips, &self.allows, &self.embed_states, &self.sliders, &self.choices, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
     }
 
@@ -715,7 +1341,7 @@ impl ControlPage {
     fn follow_paths(&mut self, page: &PageLayout) {
         for path in &self.paths {
             let frame = page.layout.tree.n(path.element).frame;
-            self.poses[path.slot as usize] = super::pose::on_path(page.path_shift(path.element), frame, path.own);
+            self.poses[path.slot as usize] = super::pose::on_path(page.scroll_shift(path.element), frame, path.own);
         }
     }
 
@@ -728,6 +1354,20 @@ impl ControlPage {
         })
     }
 
+    fn stops_picker(&self, target: &Target, page: &mut PageLayout, element: u32) -> bool {
+        target.control.busy
+            || (target.control.disabled && !self.defers_picker_disable)
+            || page.is_out_of_sight(element)
+    }
+
+    pub(crate) fn check_picker(&self, controls: &mut Controls, page: &mut PageLayout) {
+        if let Some(key) = controls.interrupted_color(page.serial(), &self.targets, |id, target| {
+            page.element(id as usize).is_some_and(|e| !self.stops_picker(target, page, e))
+        }) && let Some(picker) = page.colors.get_mut(key) {
+            picker.cancel();
+        }
+    }
+
     pub fn step<'a>(
         &mut self,
         controls: &'a mut Controls,
@@ -735,14 +1375,21 @@ impl ControlPage {
         session: &mut Session<'_>,
         page: &mut PageLayout,
         inputs: &[TimedInput<'_>],
-        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
-        mut link: impl FnMut(TextSpot, &Session<'_>) -> Option<String>,
+        mut tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+        mut press: impl FnMut(TextSpot, &Session<'_>) -> Option<TextPress>,
     ) -> Result<&'a [Change]> {
         if self.revision != session.revision() {
             return Err(Error::InvalidReference);
         }
         let reduces = self.reduces_motion;
+        self.check_picker(controls, page);
         self.row_dirty = false;
+        for target in &mut self.targets {
+            if target.control.kind == Kind::Toggle {
+                let choice = controls.switch_choices.iter().find(|choice| choice.id == target.identity);
+                target.chosen = choice.map(|choice| choice.side);
+            }
+        }
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
         controls.open_rows.clear();
@@ -750,7 +1397,12 @@ impl ControlPage {
         let charts = !page.charts.is_empty();
         let has_overlays = !page.row_flights.is_empty() || page.tabs.element().is_some();
         let mut failure = None;
-        controls.batch_with(&mut scene, inputs, |walk, scene, input, links, changes| {
+        let mut presses = 0..;
+        let color_dirty = controls.batch_with(&mut scene, inputs, Some(page), |page, walk, scene, input, links, changes| {
+            let press_index = match input.event {
+                super::batch::Input::ClickPress { .. } => presses.next(),
+                _ => None,
+            };
             if failure.is_some() {
                 return true;
             }
@@ -780,13 +1432,23 @@ impl ControlPage {
                     }
                 }
             }
+            match super::token_input::route(page, session, scene, walk, input, changes) {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(error) => {
+                    failure = Some(error);
+                    return true;
+                }
+            }
             links.route(&input.event, changes, |point, pressing| {
                 let hit = super::links::text_at(scene, walk, point, pressing)?;
+                let frame = scene.tree.nodes[hit.instance as usize].frame;
                 match page.text_spot(session, hit.instance, hit.point) {
                     Ok(spot) => Some(Link {
                         text: scene.targets[hit.instance as usize].identity,
                         instance: hit.instance,
-                        target: link(spot?, session)?,
+                        size: [frame.width, frame.height],
+                        target: press(TextSpot { press_index, ..spot? }, session)?,
                     }),
                     Err(error) => {
                         failure = Some(error);
@@ -795,11 +1457,21 @@ impl ControlPage {
                 }
             })
         });
+        if color_dirty {
+            page.redraw();
+            dirty = true;
+        }
         if let Some(error) = failure {
             return Err(error);
         }
         if charts {
-            super::charts::click(page, session, &scene, controls.changes_mut())?;
+            dirty |= super::charts::click(page, session, &scene, controls.changes_mut())?;
+        }
+        for index in 0..controls.changes().len() {
+            if let Change::ChooseToken { instance, .. } = controls.changes()[index] {
+                controls.set_focus(Some(instance));
+                dirty = true;
+            }
         }
         if let Some(gesture) = controls.passed_row.take()
             && let Some(row) = page.element(gesture.instance as usize)
@@ -811,6 +1483,11 @@ impl ControlPage {
             return Ok(controls.changes());
         }
         for &change in controls.changes() {
+            if let Change::Uncover { instance, .. } = change
+                && let Some(input) = inputs.last()
+            {
+                page.uncover(session, instance, input.time)?;
+            }
             if let Change::Scroll {
                 instance,
                 offset,
@@ -824,6 +1501,8 @@ impl ControlPage {
                 let bottom = tree.anchors_bottom(element);
                 let horizontal = tree.n(element).kind == Element::HScroll;
                 let scroll = tree.own_scroll(element);
+                let position = scene.targets[instance as usize].scroll;
+                scroll.elastic = position.is_some_and(|s| s.clamp(offset) != offset);
                 if horizontal {
                     scroll.offset.x = offset;
                 } else {
@@ -834,14 +1513,41 @@ impl ControlPage {
                 }
             }
         }
-        let captured = controls.capture_instances(session.instances());
+        let captured = controls.capture(session);
         actions.links = controls.links.opened();
-        actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        actions.dispatch(
+            session,
+            &self.targets,
+            controls.changes(),
+            |id, local, press| {
+                if local.is_none()
+                    && let Some(window) = self.drawn_frame(id)
+                {
+                    let frame = self.nodes[id as usize].frame;
+                    return Tap {
+                        local: Point {
+                            x: frame.width / 2.,
+                            y: frame.height / 2.,
+                        },
+                        window: Point {
+                            x: window.x + window.width / 2.,
+                            y: window.y + window.height / 2.,
+                        },
+                        modifiers: 0,
+                    };
+                }
+                tap(id, local, press)
+            },
+        )?;
+        for choice in actions.chose.drain(..) {
+            controls.switch_choices.retain(|old| old.id != choice.id);
+            controls.switch_choices.push(choice);
+        }
         session.report_tabs(page)?;
         self.row_dirty = dirty;
         if self.revision != session.revision() {
             self.ready = false;
-            controls.rebind_instances(captured, session.instances());
+            controls.rebind(captured, session);
         }
         Ok(controls.changes())
     }
@@ -1063,34 +1769,6 @@ impl ControlPage {
             .map_or("", String::as_str)
     }
 
-    fn translation_offset(&self, node: &HitNode) -> (f64, f64) {
-        let Some(pi) = node.pose else {
-            return (0., 0.);
-        };
-        let Some(pose) = self.poses.get(pi as usize) else {
-            return (0., 0.);
-        };
-        if pose.is_translation() {
-            (pose.tx, pose.ty)
-        } else {
-            (0., 0.)
-        }
-    }
-
-    fn pinned_shift_for(&self, parent: u32, child: u32) -> f64 {
-        let Some(pnode) = self.nodes.get(parent as usize) else {
-            return 0.;
-        };
-        pnode
-            .pinned_children
-            .slice(&self.edges)
-            .into_iter()
-            .flatten()
-            .find(|e| e.child == child)
-            .and_then(|e| e.pinned_shift)
-            .unwrap_or(0.)
-    }
-
     pub(crate) fn translated_frame(&self, instance: u32) -> Option<crate::model::Frame> {
         let mut current = instance;
         for _ in 0..self.nodes.len() {
@@ -1110,44 +1788,7 @@ impl ControlPage {
     }
 
     fn absolute_frame(&self, instance: u32) -> crate::model::Frame {
-        let Some(node) = self.nodes.get(instance as usize) else {
-            return crate::model::Frame::default();
-        };
-        let (dx, dy) = self.translation_offset(node);
-        let mut x = node.frame.x + dx;
-        let mut y = node.frame.y + dy;
-        let width = node.frame.width;
-        let height = node.frame.height;
-        let mut child = instance;
-        let mut current = node.parent;
-        let mut steps = self.nodes.len();
-        while let Some(parent) = current {
-            if steps == 0 {
-                break;
-            }
-            steps -= 1;
-            let Some(pnode) = self.nodes.get(parent as usize) else {
-                break;
-            };
-            y += self.pinned_shift_for(parent, child);
-            if !pnode.transparent {
-                if let Some(scroll) = pnode.scroll_offset {
-                    x -= scroll.x;
-                    y -= scroll.y;
-                }
-                let (pdx, pdy) = self.translation_offset(pnode);
-                x += pnode.frame.x + pdx;
-                y += pnode.frame.y + pdy;
-            }
-            child = parent;
-            current = pnode.parent;
-        }
-        crate::model::Frame {
-            x,
-            y,
-            width,
-            height,
-        }
+        absolute_frame(&self.nodes, &self.edges, &self.poses, instance)
     }
 
     fn posed(&self, node: &HitNode, frame: crate::model::Frame) -> crate::model::Frame {
@@ -1158,24 +1799,84 @@ impl ControlPage {
     }
 
     pub fn drawn_frame(&self, instance: u32) -> Option<crate::model::Frame> {
-        self.drawn_part(instance, self.nodes.get(instance as usize)?.frame)
+        self.slid_frame(instance, None)
+    }
+
+    pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<crate::model::Frame> {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, |node, frame| self.posed(node, frame))
+    }
+
+    pub fn inspected_frame(&self, instance: u32) -> Option<crate::model::Frame> {
+        let own = |slot| self.own_poses.binary_search_by_key(&slot, |pose| pose.0);
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, |node, frame| {
+            match node.pose.map(own) {
+                Some(Ok(at)) => self.own_poses[at].1.map_or(frame, |pose| pose.bounds(frame)),
+                _ => self.posed(node, frame),
+            }
+        })
     }
 
     fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
-        let mut frame = self.posed(self.nodes.get(instance as usize)?, part);
+        self.placed(instance, part, None, |node, frame| self.posed(node, frame))
+    }
+
+    fn placed(
+        &self,
+        instance: u32,
+        part: Frame,
+        slide: Option<crate::page::Scroll>,
+        posed: impl Fn(&HitNode, Frame) -> Frame,
+    ) -> Option<Frame> {
+        let mut frame = posed(self.nodes.get(instance as usize)?, part);
         let mut child = instance;
         while let Some(parent) = self.nodes[child as usize].parent {
             let node = self.nodes.get(parent as usize)?;
-            frame.y += self.pinned_shift_for(parent, child);
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
             if !node.transparent {
                 let scroll = node.scroll_offset.unwrap_or_default();
+                let slid = slide.filter(|slide| slide.instance == parent).map_or(0., |slide| slide.distance);
                 frame.x += node.frame.x - scroll.x;
-                frame.y += node.frame.y - scroll.y;
-                frame = self.posed(node, frame);
+                frame.y += node.frame.y - scroll.y - slid;
+                frame = posed(node, frame);
             }
             child = parent;
         }
         Some(frame)
+    }
+
+    pub(crate) fn reveal_steps(&self, instance: u32, part: Option<Frame>) -> Vec<(u32, f64)> {
+        let mut steps = Vec::new();
+        let Some(node) = self.nodes.get(instance as usize) else { return steps };
+        let own = part.map_or(node.frame, |part| Frame { x: node.frame.x + part.x, y: node.frame.y + part.y, ..part });
+        let mut frame = self.posed(node, own);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let Some(node) = self.nodes.get(parent as usize) else { break };
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            if !node.transparent {
+                let offset = node.scroll_offset.unwrap_or_default();
+                frame.x -= offset.x;
+                frame.y -= offset.y;
+                if let Some(target) = self.targets.get(parent as usize)
+                    && let Some(mut scroll) = target.scroll
+                {
+                    let before = scroll.value;
+                    scroll.move_by(scroll.step_to(frame, node.frame, target.insets));
+                    let distance = scroll.value - before;
+                    if scroll.horizontal {
+                        frame.x -= distance;
+                    } else {
+                        frame.y -= distance;
+                    }
+                    steps.push((parent, distance));
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                frame = self.posed(node, frame);
+            }
+            child = parent;
+        }
+        steps
     }
 
     pub(crate) fn spoken_frame(
@@ -1212,13 +1913,45 @@ impl ControlPage {
         Some(if clipped { visible } else { frame })
     }
 
+    pub(crate) fn told_frame(&self, instance: u32, part: Option<Frame>, area: Frame) -> Option<(Frame, Option<Frame>)> {
+        let own = self.nodes.get(instance as usize)?.frame;
+        let frame = self.told_place(instance)?.bounds(part.map_or(own, |part| Frame { x: own.x + part.x, y: own.y + part.y, ..part }));
+        let mut visible = super::popover::clipped_anchor(frame, area);
+        let mut parent = self.nodes[instance as usize].parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                let around = self.told_place(id)?.bounds(node.frame);
+                visible = visible.and_then(|visible| super::popover::clipped_anchor(visible, around));
+            }
+            parent = node.parent;
+        }
+        Some((frame, visible))
+    }
+
+    fn told_place(&self, instance: u32) -> Option<Affine> {
+        let pose = |node: &HitNode| node.pose.and_then(|pose| self.poses.get(pose as usize)).map_or(Affine::moved(0., 0.), |pose| pose.flat());
+        let mut place = pose(self.nodes.get(instance as usize)?);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let node = self.nodes.get(parent as usize)?;
+            place = place.then(Affine::moved(0., pinned_shift_for(&self.nodes, &self.edges, parent, child)));
+            if !node.transparent {
+                let scroll = node.scroll_offset.unwrap_or_default();
+                place = place.then(Affine::moved(node.frame.x - scroll.x, node.frame.y - scroll.y)).then(pose(node));
+            }
+            child = parent;
+        }
+        Some(place)
+    }
+
     pub fn answers(&self, instance: u32) -> bool {
         self.targets
             .get(instance as usize)
             .is_some_and(|target| target.control.interactive())
     }
 
-    pub fn popover_anchor(&self, instance: u32, inside: Option<Frame>, viewport: Frame) -> Option<Frame> {
+    pub(crate) fn visible_popover_anchor(&self, instance: u32, viewport: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
         let mut child = instance;
         while let Some(parent) = self.nodes.get(child as usize)?.parent {
             if !self.focus.get(parent as usize)?.children.slice(&self.logical)?.contains(&child) {
@@ -1229,7 +1962,11 @@ impl ControlPage {
         if !self.is_visible_instance(instance) {
             return None;
         }
-        let anchor = super::popover::visible_anchor(&self.nodes, instance, viewport, |id| self.drawn_frame(id).unwrap_or_default())?;
+        super::popover::visible_anchor(&self.nodes, instance, viewport, |id| self.slid_frame(id, slide).unwrap_or_default())
+    }
+
+    pub fn popover_anchor(&self, instance: u32, inside: Option<Frame>, viewport: Frame) -> Option<Frame> {
+        let anchor = self.visible_popover_anchor(instance, viewport, None)?;
         match inside {
             Some(inside) => {
                 let frame = self.nodes[instance as usize].frame;
@@ -1356,17 +2093,29 @@ impl ControlPage {
         Some((target.identity, self.absolute_frame(index)))
     }
 
+    fn find(&self, identity: crate::identity::InstanceId) -> Option<u32> {
+        self.targets
+            .iter()
+            .position(|t| t.identity == identity)
+            .map(|index| index as u32)
+    }
+
+    pub fn is_over(&mut self, identity: crate::identity::InstanceId, point: Point) -> bool {
+        let Some((index, scene)) = self.find(identity).zip(self.scene()) else {
+            return false;
+        };
+        let size = scene.tree.nodes[index as usize].frame;
+        super::hit::HitWalk::default()
+            .point_inside(&scene.tree, scene.root, index, point)
+            .is_some_and(|p| (0.0..size.width).contains(&p.x) && (0.0..size.height).contains(&p.y))
+    }
+
     pub fn tooltip_for_identity(
         &self,
         identity: crate::identity::InstanceId,
     ) -> Option<(&str, crate::model::Frame)> {
-        let (index, target) = self
-            .targets
-            .iter()
-            .enumerate()
-            .find(|(_, t)| t.identity == identity)?;
-        let index = index as u32;
-        if target.control.busy || !self.is_visible_instance(index) {
+        let index = self.find(identity)?;
+        if !self.is_visible_instance(index) {
             return None;
         }
         let text = self.tooltip_text(index);
@@ -1419,7 +2168,7 @@ impl ControlPage {
                     cur_clip,
                 )
             } else {
-                let (dx, dy) = self.translation_offset(node);
+                let (dx, dy) = translation_offset(&self.poses, node);
                 let drawn = crate::model::Frame {
                     x: origin.x + node.frame.x + dx,
                     y: origin.y + node.frame.y + dy + pinned_dy,
@@ -1530,24 +2279,6 @@ impl ControlPage {
         &mut self,
         point: Point,
     ) -> Option<super::text_actions::TextActionTarget> {
-        fn skips_hit(nodes: &[HitNode], instance: u32) -> bool {
-            let mut current = Some(instance);
-            let mut steps = nodes.len();
-            while let Some(idx) = current {
-                if steps == 0 {
-                    return true;
-                }
-                steps -= 1;
-                let Some(node) = nodes.get(idx as usize) else {
-                    return true;
-                };
-                if node.hit_through || node.invisible {
-                    return true;
-                }
-                current = node.parent;
-            }
-            false
-        }
         fn has_handler(nodes: &[HitNode], targets: &[Target], instance: u32) -> bool {
             let mut current = Some(instance);
             let mut steps = nodes.len();
@@ -1609,6 +2340,335 @@ impl ControlPage {
             owner: handler.owner,
             owner_instance: handler.owner_instance,
             action: handler.action,
+        })
+    }
+
+    pub fn allow_for_identity(&self, id: crate::identity::InstanceId) -> Option<&str> {
+        if !self.ready {
+            return None;
+        }
+        let target = self.targets.iter().find(|t| t.identity == id)?;
+        let pattern = target
+            .allow
+            .and_then(|i| self.allows.get(i as usize))
+            .map_or("", String::as_str);
+        (!pattern.is_empty()).then_some(pattern)
+    }
+
+    pub fn sync_field_allow(
+        &self,
+        id: crate::identity::InstanceId,
+        edit: &mut super::field::TextEdit,
+    ) -> bool {
+        let next = self.allow_for_identity(id).unwrap_or("");
+        if edit.allow == next {
+            return false;
+        }
+        edit.allow.clear();
+        edit.allow.push_str(next);
+        true
+    }
+
+    pub fn content_type_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<TextContentType> {
+        if !self.ready {
+            return None;
+        }
+        self.targets
+            .iter()
+            .find(|t| t.identity == id)
+            .and_then(|t| t.content_type)
+    }
+
+    pub fn has_morph_radius(&self) -> bool {
+        self.ready && self.has_morph_radius
+    }
+
+    pub fn has_embed_state(&self) -> bool {
+        self.ready && self.has_embed_state
+    }
+
+    pub fn embed_state(&self, instance: u32) -> Option<&super::child_document::ChildValue> {
+        if !self.ready {
+            return None;
+        }
+        let index = self.targets.get(instance as usize)?.embed_state?;
+        self.embed_states.get(index as usize)
+    }
+
+    pub fn embed_state_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<&super::child_document::ChildValue> {
+        if !self.ready {
+            return None;
+        }
+        let index = self.targets.iter().find(|t| t.identity == id)?.embed_state?;
+        self.embed_states.get(index as usize)
+    }
+
+    pub fn morph_radius_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<MorphRadius> {
+        if !self.ready {
+            return None;
+        }
+        self.targets
+            .iter()
+            .find(|t| t.identity == id)
+            .and_then(|t| t.morph_radius)
+    }
+
+    pub fn morph_corner_radius_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+        layer_radius: f64,
+    ) -> Option<f64> {
+        if !self.ready {
+            return None;
+        }
+        let index = self.find(id)?;
+        let target = self.targets.get(index as usize)?;
+        let frame = self.nodes.get(index as usize)?.frame;
+        Some(target.morph_corner_radius(layer_radius, frame.width, frame.height))
+    }
+
+    pub fn has_selectable_text(&self) -> bool {
+        self.ready && self.has_selectable_text
+    }
+
+    pub fn selectable_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<TextSelectionMode> {
+        if !self.ready {
+            return None;
+        }
+        let target = self.targets.iter().find(|t| t.identity == id)?;
+        if !target.is_text || !target.selectable {
+            return None;
+        }
+        Some(if target.select_whole {
+            TextSelectionMode::Whole
+        } else {
+            TextSelectionMode::Standard
+        })
+    }
+
+    pub fn selectable_text_at(&mut self, point: Point) -> Option<SelectableTextTarget> {
+        if !self.ready || !self.has_selectable_text {
+            return None;
+        }
+        let mut walk = super::hit::HitWalk::default();
+        let tree = HitTree {
+            nodes: &mut self.nodes,
+            edges: &self.edges,
+            poses: &self.poses,
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        };
+        let targets = &self.targets;
+        let hit = walk.first(&tree, 0, point, |hit| {
+            if skips_hit(tree.nodes, hit.instance) {
+                return false;
+            }
+            let Some(t) = targets.get(hit.instance as usize) else {
+                return false;
+            };
+            if (t.takes_text && !t.is_text) || (t.control.interactive() && !t.is_text) {
+                return true;
+            }
+            t.is_text && t.selectable && !t.control.disabled && !t.control.busy
+        })?;
+        drop(tree);
+        let target = self.targets.get(hit.instance as usize)?;
+        if !target.is_text || !target.selectable || target.control.disabled || target.control.busy {
+            return None;
+        }
+        Some(SelectableTextTarget {
+            target: target.identity,
+            instance: hit.instance,
+            local: hit.point,
+            select_whole: target.select_whole,
+        })
+    }
+
+    pub fn has_declines_focus(&self) -> bool {
+        self.ready && self.has_declines_focus
+    }
+
+    pub fn declines_focus_for_identity(&self, id: crate::identity::InstanceId) -> bool {
+        self.ready
+            && self
+                .targets
+                .iter()
+                .find(|t| t.identity == id)
+                .is_some_and(|t| t.declines_focus)
+    }
+
+    pub fn declines_focus_at(&mut self, point: Point) -> bool {
+        if !self.ready || !self.has_declines_focus {
+            return false;
+        }
+        self.scene().is_some_and(|scene| {
+            scene.declines_focus_at(&mut super::hit::HitWalk::default(), point)
+        })
+    }
+
+    fn is_movable_row_instance(&self, instance: u32, depth: usize) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let Some(target) = self.targets.get(instance as usize) else {
+            return false;
+        };
+        if target.move_disabled {
+            return false;
+        }
+        let Some(children) = self
+            .focus
+            .get(instance as usize)
+            .and_then(|f| f.children.slice(&self.logical))
+        else {
+            return true;
+        };
+        for &child in children {
+            let Some(child_target) = self.targets.get(child as usize) else {
+                return false;
+            };
+            if child_target.row_descends {
+                if !self.is_movable_row_instance(child, depth - 1) {
+                    return false;
+                }
+            } else if child_target.move_disabled {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn move_disabled_for_identity(&self, id: crate::identity::InstanceId) -> bool {
+        self.ready
+            && self
+                .targets
+                .iter()
+                .find(|t| t.identity == id)
+                .is_some_and(|t| t.move_disabled)
+    }
+
+    pub fn is_movable_row_for_identity(&self, id: crate::identity::InstanceId) -> bool {
+        if !self.ready {
+            return false;
+        }
+        let Some(index) = self.targets.iter().position(|t| t.identity == id) else {
+            return false;
+        };
+        self.is_movable_row_instance(index as u32, self.nodes.len().max(1))
+    }
+
+    pub fn movable_range_for_loop(
+        &self,
+        loop_id: crate::identity::InstanceId,
+        index: usize,
+        reach: usize,
+    ) -> Option<std::ops::RangeInclusive<usize>> {
+        if !self.ready {
+            return None;
+        }
+        let loop_idx = self.targets.iter().position(|t| t.identity == loop_id)?;
+        let rows = self.focus.get(loop_idx)?.children.slice(&self.logical)?;
+        let depth = self.nodes.len().max(1);
+        super::reorder::movable_range(index, rows.len(), reach, None, |i| {
+            rows.get(i)
+                .map(|&row| self.is_movable_row_instance(row, depth))
+        })
+    }
+
+    pub fn has_look_handlers(&self) -> bool {
+        self.ready && self.has_look_handlers
+    }
+
+    pub fn look_handler_for_identity(&self, id: crate::identity::InstanceId) -> Option<ActionId> {
+        if !self.ready || !self.has_look_handlers {
+            return None;
+        }
+        let target = self.targets.iter().find(|t| t.identity == id)?;
+        if target.control.disabled || target.control.busy {
+            return None;
+        }
+        target.on_look
+    }
+
+    pub(crate) fn look_target_state(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<(u32, bool, bool, ActionId)> {
+        if !self.ready || !self.has_look_handlers {
+            return None;
+        }
+        let (index, target) = self
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.identity == id)?;
+        let action = target.on_look?;
+        Some((index as u32, target.control.disabled, target.control.busy, action))
+    }
+
+    pub fn look_target_at(&mut self, point: Point) -> Option<LookTarget> {
+        if !self.ready || !self.has_look_handlers {
+            return None;
+        }
+        let mut walk = super::hit::HitWalk::default();
+        let tree = HitTree {
+            nodes: &mut self.nodes,
+            edges: &self.edges,
+            poses: &self.poses,
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        };
+        let targets = &self.targets;
+        let hit = walk.first(&tree, 0, point, |hit| {
+            if skips_hit(tree.nodes, hit.instance) {
+                return false;
+            }
+            targets
+                .get(hit.instance as usize)
+                .is_some_and(|t| t.on_look.is_some() && !t.control.disabled && !t.control.busy)
+        })?;
+        let top = walk.first(&tree, 0, point, |h| {
+            if skips_hit(tree.nodes, h.instance) {
+                return false;
+            }
+            h.instance == hit.instance
+                || is_descendant_of(tree.nodes, h.instance, hit.instance)
+                || targets
+                    .get(h.instance as usize)
+                    .is_some_and(|t| t.is_pointer_control())
+        });
+        let blocked = top.is_some_and(|h| {
+            h.instance != hit.instance && !is_descendant_of(tree.nodes, h.instance, hit.instance)
+        });
+        drop(tree);
+        if blocked {
+            return None;
+        }
+        let target = self.targets.get(hit.instance as usize)?;
+        let action = target.on_look?;
+        Some(LookTarget {
+            target: target.identity,
+            instance: hit.instance,
+            local: hit.point,
+            action,
         })
     }
 }
@@ -1855,6 +2915,8 @@ mod tests {
             changes,
             &[
                 Change::Focus(Some(row)),
+                Change::PressLook(Some(row)),
+                Change::PressLook(None),
                 Change::Activate {
                     instance: row,
                     local: Some(Point { x: 1., y: 1. })
@@ -2105,5 +3167,436 @@ mod tests {
             &[scroll(21., Motion::Glide(-300.)), input(Input::Detached(0))],
         );
         assert_eq!(controls.settling().count(), 0);
+    }
+
+    #[test]
+    fn text_content_type_parse_and_as_str_match_swift() {
+        for (raw, expected) in [
+            ("username", TextContentType::Username),
+            ("password", TextContentType::Password),
+            ("oneTimeCode", TextContentType::OneTimeCode),
+        ] {
+            assert_eq!(TextContentType::parse(raw), Some(expected));
+            assert_eq!(expected.as_str(), raw);
+        }
+        for invalid in ["", "Password", "USERNAME", "onetimecode", "email", "tel"] {
+            assert_eq!(TextContentType::parse(invalid), None);
+        }
+    }
+
+    #[test]
+    fn selectable_property_truthiness_and_whole_mode_match_swift() {
+        use crate::{binary::Constants, values::Arena};
+        let mut arena = Arena::default();
+        let s_all = arena.push_text("all").unwrap();
+        let s_other = arena.push_text("other").unwrap();
+        let s_empty = arena.push_text("").unwrap();
+        let constants = Constants::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let cases = [
+            (Value::Bool(true), true, false),
+            (Value::Bool(false), false, false),
+            (Value::Null, false, false),
+            (s_all, true, true),
+            (s_other, true, false),
+            (s_empty, false, false),
+        ];
+        for (value, want_selectable, want_whole) in cases {
+            let prop = EvaluatedProperty {
+                key: 56,
+                value,
+                action: None,
+                binding: None,
+            };
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                &[prop],
+                Element::Text,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(target.selectable, want_selectable);
+            assert_eq!(target.select_whole, want_whole);
+        }
+    }
+
+    #[test]
+    fn takes_focus_property_declines_only_non_null_falsy_values() {
+        use crate::{binary::Constants, values::Arena};
+        let mut arena = Arena::default();
+        let s_empty = arena.push_text("").unwrap();
+        let s_yes = arena.push_text("yes").unwrap();
+        let constants = Constants::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let cases = [
+            (Value::Null, false),
+            (Value::Bool(true), false),
+            (Value::Bool(false), true),
+            (Value::Int(0), true),
+            (Value::Int(1), false),
+            (s_empty, true),
+            (s_yes, false),
+        ];
+        for (value, expected) in cases {
+            let prop = EvaluatedProperty {
+                key: 239,
+                value,
+                action: None,
+                binding: None,
+            };
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                &[prop],
+                Element::Rect,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(target.declines_focus, expected);
+        }
+    }
+
+    #[test]
+    fn move_disabled_property_matches_swift_truthiness() {
+        use crate::{binary::Constants, values::Arena};
+        let mut arena = Arena::default();
+        let s_empty = arena.push_text("").unwrap();
+        let s_fixed = arena.push_text("fixed").unwrap();
+        let constants = Constants::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let cases = [
+            (Value::Bool(true), true),
+            (Value::Bool(false), false),
+            (Value::Null, false),
+            (Value::Int(1), true),
+            (Value::Int(0), false),
+            (s_empty, false),
+            (s_fixed, true),
+        ];
+        for (value, expected) in cases {
+            let prop = EvaluatedProperty {
+                key: 176,
+                value,
+                action: None,
+                binding: None,
+            };
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                &[prop],
+                Element::Text,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(target.move_disabled, expected);
+        }
+    }
+
+    #[test]
+    fn on_look_property_stores_action_id() {
+        use crate::{binary::Constants, values::Arena};
+        let arena = Arena::default();
+        let constants = Constants::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        for action in [Some(ActionId(7)), None] {
+            let prop = EvaluatedProperty {
+                key: 247,
+                value: Value::Null,
+                action,
+                binding: None,
+            };
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                &[prop],
+                Element::Rect,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(target.on_look, action);
+        }
+    }
+
+    #[test]
+    fn morph_radius_property_and_corner_radius_rules_match_swift() {
+        use crate::{binary::Constants, values::Arena};
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let s_empty = arena.push_text("").unwrap();
+        let s_text = arena.push_text("12").unwrap();
+        let mut key_id = |text: &str| match arena.push_text(text).unwrap() {
+            Value::String(id) => id,
+            _ => unreachable!(),
+        };
+        let k_mat = key_id("material");
+        let k_radius = key_id("radius");
+        let k_corner = key_id("cornerRadius");
+        let s_glass = arena.push_text("glass").unwrap();
+        let s_menu = arena.push_text("menu").unwrap();
+        let glass_r20 = arena
+            .record(&constants, &[k_mat, k_radius], &[s_glass, Value::Double(20.0)])
+            .unwrap();
+        let glass_cr24 = arena
+            .record(&constants, &[k_mat, k_corner], &[s_glass, Value::Int(24)])
+            .unwrap();
+        let glass_both = arena
+            .record(
+                &constants,
+                &[k_mat, k_radius, k_corner],
+                &[s_glass, Value::Double(10.0), Value::Double(24.0)],
+            )
+            .unwrap();
+        let glass_default = arena.record(&constants, &[k_mat], &[s_glass]).unwrap();
+        let glass_zero = arena
+            .record(&constants, &[k_mat, k_radius], &[s_glass, Value::Int(0)])
+            .unwrap();
+        let menu_r20 = arena
+            .record(&constants, &[k_mat, k_radius], &[s_menu, Value::Double(20.0)])
+            .unwrap();
+        let glass_null_radius = arena
+            .record(
+                &constants,
+                &[k_mat, k_radius, k_corner],
+                &[s_glass, Value::Null, Value::Double(18.0)],
+            )
+            .unwrap();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+
+        let parse_cases = [
+            (Value::Null, Some(MorphRadius::Auto)),
+            (Value::Bool(true), Some(MorphRadius::Auto)),
+            (Value::Bool(false), None),
+            (Value::Int(0), Some(MorphRadius::Fixed(0.0))),
+            (Value::Int(12), Some(MorphRadius::Fixed(12.0))),
+            (Value::Int(-5), Some(MorphRadius::Fixed(0.0))),
+            (Value::Double(12.5), Some(MorphRadius::Fixed(12.5))),
+            (Value::Double(-3.5), Some(MorphRadius::Fixed(0.0))),
+            (Value::Double(f64::NAN), Some(MorphRadius::Fixed(0.0))),
+            (Value::Double(f64::NEG_INFINITY), Some(MorphRadius::Fixed(0.0))),
+            (Value::Double(f64::INFINITY), Some(MorphRadius::Fixed(f64::INFINITY))),
+            (s_empty, None),
+            (s_text, Some(MorphRadius::Auto)),
+        ];
+        for (value, expected) in parse_cases {
+            let prop = EvaluatedProperty {
+                key: 287,
+                value,
+                action: None,
+                binding: None,
+            };
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                &[prop],
+                Element::Rect,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(target.morph_radius, expected, "value={value:?}");
+        }
+
+        let read_target = |props: &[EvaluatedProperty]| {
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            read_properties(
+                values,
+                props,
+                Element::Rect,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            target
+        };
+        let prop = |key, value| EvaluatedProperty {
+            key,
+            value,
+            action: None,
+            binding: None,
+        };
+
+        let none_target = read_target(&[prop(19, Value::Double(14.0)), prop(287, Value::Bool(false))]);
+        assert_eq!(none_target.morph_corner_radius(7.0, 100.0, 60.0), 7.0);
+
+        let fixed_target = read_target(&[prop(287, Value::Double(12.5))]);
+        assert_eq!(fixed_target.morph_corner_radius(4.0, 100.0, 60.0), 12.5);
+        assert_eq!(fixed_target.morph_corner_radius(4.0, 20.0, 16.0), 8.0);
+        assert_eq!(fixed_target.morph_corner_radius(4.0, -10.0, 16.0), 0.0);
+
+        let inf_target = read_target(&[prop(287, Value::Double(f64::INFINITY))]);
+        assert_eq!(inf_target.morph_corner_radius(4.0, 40.0, 20.0), 10.0);
+
+        let zero_fixed = read_target(&[prop(19, Value::Double(14.0)), prop(287, Value::Int(0))]);
+        assert_eq!(zero_fixed.morph_corner_radius(8.0, 100.0, 60.0), 0.0);
+
+        let auto_layer = read_target(&[
+            prop(19, Value::Double(14.0)),
+            prop(87, glass_r20),
+            prop(287, Value::Null),
+        ]);
+        assert_eq!(auto_layer.morph_corner_radius(9.0, 100.0, 60.0), 9.0);
+        assert_eq!(auto_layer.morph_corner_radius(0.0, 100.0, 60.0), 14.0);
+        assert_eq!(auto_layer.morph_corner_radius(0.0, 24.0, 20.0), 10.0);
+
+        let auto_glass_r20 = read_target(&[prop(87, glass_r20), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_r20.morph_corner_radius(0.0, 100.0, 60.0), 20.0);
+        assert_eq!(auto_glass_r20.morph_corner_radius(0.0, 30.0, 40.0), 15.0);
+
+        let auto_glass_cr24 = read_target(&[prop(87, glass_cr24), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_cr24.morph_corner_radius(0.0, 100.0, 60.0), 24.0);
+
+        let auto_glass_both = read_target(&[prop(87, glass_both), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_both.morph_corner_radius(0.0, 100.0, 60.0), 10.0);
+
+        let auto_glass_default = read_target(&[prop(87, glass_default), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_default.morph_corner_radius(0.0, 100.0, 60.0), 16.0);
+
+        let auto_glass_zero = read_target(&[prop(87, glass_zero), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_zero.morph_corner_radius(0.0, 100.0, 60.0), 0.0);
+
+        let auto_glass_null = read_target(&[prop(87, glass_null_radius), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_glass_null.morph_corner_radius(0.0, 100.0, 60.0), 18.0);
+
+        let auto_menu = read_target(&[prop(87, menu_r20), prop(287, Value::Bool(true))]);
+        assert_eq!(auto_menu.morph_corner_radius(0.0, 100.0, 60.0), 0.0);
+        assert_eq!(auto_menu.glass_radius, None);
+
+        let overwritten = read_target(&[
+            prop(87, glass_r20),
+            prop(87, menu_r20),
+            prop(287, Value::Bool(true)),
+        ]);
+        assert_eq!(overwritten.morph_corner_radius(0.0, 100.0, 60.0), 0.0);
+    }
+
+    #[test]
+    fn embed_state_property_reads_values_and_handles_null() {
+        use super::super::child_document::ChildValue;
+        use crate::{binary::Constants, values::Arena};
+
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut key_id = |text: &str| match arena.push_text(text).unwrap() {
+            Value::String(id) => id,
+            _ => unreachable!(),
+        };
+        let k_title = key_id("title");
+        let k_count = key_id("count");
+        let k_flag = key_id("flag");
+        let s_card = arena.push_text("Wallet").unwrap();
+        let state_rec = arena
+            .record(
+                &constants,
+                &[k_title, k_count, k_flag],
+                &[s_card, Value::Int(3), Value::Bool(false)],
+            )
+            .unwrap();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let prop = |key, value| EvaluatedProperty {
+            key,
+            value,
+            action: None,
+            binding: None,
+        };
+        let read_state = |props: &[EvaluatedProperty]| {
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            let mut states = Vec::new();
+            read_properties(
+                values,
+                props,
+                Element::Media,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut states,
+            )
+            .unwrap();
+            target.embed_state.and_then(|i| states.get(i as usize).cloned())
+        };
+
+        assert_eq!(read_state(&[]), None);
+        assert_eq!(read_state(&[prop(269, Value::Null)]), None);
+        assert_eq!(
+            read_state(&[prop(269, state_rec), prop(269, Value::Null)]),
+            None
+        );
+        assert_eq!(
+            read_state(&[prop(269, state_rec)]),
+            Some(ChildValue::Record(vec![
+                ("count".to_owned(), ChildValue::Int(3)),
+                ("flag".to_owned(), ChildValue::Bool(false)),
+                ("title".to_owned(), ChildValue::String("Wallet".to_owned())),
+            ]))
+        );
     }
 }

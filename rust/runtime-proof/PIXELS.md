@@ -31,15 +31,35 @@ The Swift recorder plays each script on LoomRenderer.Screen and paints it into t
 
 Each page and scale runs in a fresh pair of processes. Both engines keep the page and its clock across checkpoints and draw each checkpoint in a fresh headless window. Reusing a window on just one side can change image sampling after a resize even when the image bounds are identical. The runner sets LOOM_CAPTURE_RETAIN_RESOURCES=1 for both. In a gpui capture build this keeps image and text handles alive while a single screen is being replayed across headless windows. Rebuild the desktop library linked to the Swift recorder when this behavior changes.
 
+In both engines the time that `time.media` returns moves on when a checkpoint is drawn. A handler that runs between two checkpoints reads the time of the first, a view that appears reads the time of the second. Swift's desktop page answers it with its own clock, so a value or sequence from the mock file reaches neither engine. Run `python3 -B rust/runtime-proof/check_pixel_media_time.py SWIFT_RECORDER NATIVE_RECORDER` to check this.
+
 The drawing surface publishes the viewport to widthState and heightState on first display. A projection made before this update can lack a measurement the displayed page requests. When Rust reports MissingReply, the runner calls the Swift recorder with `drawing-hosts BUNDLE FILE` to collect a fresh projection with the viewport published. If the reply is missing during scroll motion on a page that measures text, it uses `pixels BUNDLE SCALE FILE` instead. Drawing the scroll reveals labels that publishing the viewport alone can miss. It replays the original commands from checkpoint zero, matching the exact call arguments and comparing all pixels against the same Swift capture. The result retains the first error in `projectionError`. A missing reply on this second pass remains unavailable.
 
 Each native frame is LPX1 followed by four little-endian u32 fields giving the zero-based checkpoint, backing scale, physical width and physical height. Exactly width × height × 4 tightly packed RGBA8 bytes follow in top-to-bottom order. The comparator checks every channel, including alpha. PNG metadata and compression do not participate.
 
 Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. Each recorded page that failed to match contributes once, at the earliest observed failing checkpoint across the two backing scales. Named picture and hosted-slot errors retain their names in RESULTS.jsonl. Pixel differences include the topmost recorded Swift drawing operation whose bounding rectangle contains the sample, when available. This locates the difference in the reference projection. Overlapping operations, transforms and masks can affect which operation produced the final color.
 
+## Random pages
+
+Run `python3 -B rust/runtime-proof/check_random_pixels.py loom-runtime-random SWIFT_RECORDER NATIVE_RECORDER 1 300` with paths to the three executables. With no range it checks seeds 1 through 300. Give a single seed to repeat it. The generator is the `loom-runtime-random` binary in the `loom-runtime-proof` package. Each page keeps its 24 generated actions. Eight additional actions interrupt a fade on a card with text and a sample picture. Each four consecutive seeds cover both directions in both themes. Every checkpoint runs at 1× and 2×.
+
+The control changes a rectangle's color on the Swift side after recording the Rust inputs. Exactly 48 pixels at 1× and 192 at 2× must change at steps 1 and 2 only. The runner prints one JSON line per differing frame with seed, scale, step, pixel count and the first differing pixel. The first differing frame at each scale also records the most frequent pair of differing colors in commonRGBA. This keeps an isolated edge from obscuring a larger difference.
+
+For each page the runner replays the prefix up to the first difference, then removes actions, views, modifiers and rows while the same pair remains most frequent at that scale. For a difference at open, it also tests the static labels. If clearing a label makes the opening match and that label alone differs at a width of 16 to 32 points, it reduces the isolated label with its own color pair and host. If the result is a single Segments control, it also compares the page without that control and its selection commands to find other differences. Only the original page contributes to the per-frame counts. A seed can appear in more than one group.
+
+The final JSON groups contain the seeds and a reduced example for each combination of remaining view structure and actions. Check these examples against the renderers to confirm the cause. When the white host reveals a difference in an otherwise uniform capture, the report includes the host and reduction keeps it. Unavailable captures and failures to repeat are reported separately. Any difference or error gives a nonzero exit.
+
 ## Pointer tilt
 
 Run `python3 -B rust/runtime-proof/check_pixel_tilt.py SWIFT_RECORDER NATIVE_RECORDER` to compare a card that follows the pointer. Its test block uses `hover(x, y)`, which the recorder delivers to the desktop surface as a pointer move and the Rust runtime takes as `PageLayout::point_at`. Each page is hovered at six points and then far outside, with frame steps between, so the lean, the settling and the return to rest are compared at both scales. The pages cover pitch, yaw, perspective, origin, scale, depth, fit, thickness, shift, rotate, the return spring, raw, the colors of a tint along both axes, clips, shadows and two layers of one card.
+
+## Tooltips
+
+Run `python3 -B rust/runtime-proof/check_pixel_tooltips.py SWIFT_RECORDER NATIVE_RECORDER` to compare the tooltip of a view at the backing scales 1, 1.25, 1.5 and 2. The pointer rests at the middle and near the edges of the window until the tooltip is open, then until it has closed. The pages cover one word, wrapped text, lines of their own, more than twenty lines, Hebrew, Arabic, emoji, light and dark, a window smaller than the tooltip, a right-to-left page and a tooltip that moves on to its neighbour. An LPX1 header carries a scale of 1 or 2 as it is and any other scale in hundredths.
+
+## Zoomed pictures
+
+Run `python3 -B rust/runtime-proof/check_pixel_zoomed_pictures.py SWIFT_RECORDER NATIVE_RECORDER` to compare pictures that a transform makes larger, smaller, turned, mirrored or uneven, at the backing scales 1, 1.25, 1.5 and 2. Every picture is drawn with the samplings `linear`, `nearest` and `trilinear`, with its own transform and inside a group that has it. A box and a word go through the same transforms.
 
 ## Hosted media
 
@@ -80,3 +100,9 @@ Use `OUTPUT/page-keys.json` as a page index with `picture_catalog.py --manifest`
 A recording bundle can include a trusted `sample.tgm` model payload for `Model("sample")`. Both pixel hosts register it before the first checkpoint. Use a separate bundle with the original scripts and an additional scenario that selects the model. Run `python3 -B rust/runtime-proof/check_pixel_model.py SWIFT_RECORDER NATIVE_RECORDER` to compare a triangle with ambient light at both scales. The test fails if both hosts omit the mesh.
 
 When a replay using fresh drawing replies reaches an archived move without a destination index, the recorder obtains fresh events with `project` and keeps the drawing replies. It repeats the comparison from the beginning. The scale result retains the stale move diagnostic in `eventError` alongside any first `projectionError`.
+
+When a view-size retry encounters an unrecorded action, the recorder collects the calls made while drawing at that scale. It compares again from the first checkpoint and keeps the action failure in `drawingError`.
+
+The pixel host includes the source replies for `theme.scale` and `theme.components` when recording drawing calls. Run `python3 -B rust/runtime-proof/check_pixel_theme.py SWIFT_RECORDER` to check both replies and compare the traced and untraced pixels at both scales.
+
+While drawing, `theme.scale` is recorded at the backing scale being drawn, and every `effects.fly` and `effects.play` call with the handlers it sends and when. Run `python3 -B rust/runtime-proof/check_pixel_drawing_answers.py SWIFT_RECORDER NATIVE_RECORDER` to compare a page that measures text, reads both theme sources beside a bound host source and flies a sticker. Recording swaps the libraries of the open page, which binds its sources again. A source call the swap repeats with the same arguments is recorded once.

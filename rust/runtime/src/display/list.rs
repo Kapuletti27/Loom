@@ -1,4 +1,5 @@
 use super::defaults::Named;
+use super::motion::FRAME;
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::identity::InstanceId;
@@ -28,20 +29,27 @@ impl Default for Grid {
 }
 
 impl Grid {
-    fn density(self) -> f64 {
+    pub fn density(self) -> f64 {
         self.backing * self.factor
     }
 
-    fn stroke(self, width: f64) -> f64 {
-        if width <= 0.0 {
-            0.0
-        } else if width <= 1.0 / self.backing {
-            1.0 / self.density()
-        } else if self.factor == 1.0 {
-            width
-        } else {
-            (width * self.density()).round() / self.density()
+    pub fn snapped(self, frame: Frame) -> Frame {
+        let edge = |v: f64| (v * self.density()).round() / self.density();
+        let (x, y) = (edge(frame.x), edge(frame.y));
+        Frame {
+            x,
+            y,
+            width: (edge(frame.x + frame.width) - x).max(0.),
+            height: (edge(frame.y + frame.height) - y).max(0.),
         }
+    }
+
+    fn ends_inside_pixel(self, length: f64) -> bool {
+        (length * self.density()).fract() != 0.0
+    }
+
+    fn stroke(self, width: f64) -> f64 {
+        if width <= 0.0 { 0.0 } else { width.max(1.0 / self.density()) }
     }
 
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
@@ -160,7 +168,7 @@ pub struct Display {
     thumbs: Vec<(InstanceId, f64)>,
     pub(super) presenting: bool,
     pub(crate) scene_only: bool,
-    pub(crate) skip_exits: bool,
+    pub(crate) exits: super::Exits,
     pub(crate) flat_dirty: bool,
     pub(crate) skip_field_labels: bool,
     places: Vec<Place>,
@@ -188,6 +196,13 @@ impl Display {
             drawing: Some(Box::new(drawing)),
             shown: Some(([0; 5], size, grid)),
             ..Self::default()
+        })
+    }
+
+    fn is_visible(&self, at: usize) -> bool {
+        self.ops(at).iter().any(|op| match *op {
+            Op::Fill { color, .. } | Op::Corners { color, .. } | Op::Stroke { color, .. } => color[3] > 0.,
+            Op::Text { .. } | Op::Picture { .. } | Op::Vector { .. } => true,
         })
     }
 
@@ -521,11 +536,15 @@ impl PageLayout {
         }
         let skip_flat = into.scene_only && !self.matching.watches();
         let ticks = self.text_morphs.tick(stage)
+            | self.uncovered_texts.tick(stage)
             | self.counters.tick(stage)
-            | self.text_paths.tick(stage)
-            | (!self.native_loops && self.text_rolls.tick(stage))
+            | self.text_paths.tick(stage, &self.movers.clocks, &self.layout.tree)
+            | (!self.native_loops && self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree))
             | self.image_fades.tick(stage)
-            | self.step_scales.tick(&self.layout.tree, stage);
+            | self.step_scales.tick(&self.layout.tree, stage)
+            | self.tick_charts(&stage)
+            | self.tick_answers(&stage)
+            | self.tick_signs(&stage, viewport.width);
         let flat = if skip_flat {
             let shown = Some((self.stamp(), viewport, grid));
             if into.shown != shown || !into.presenting {
@@ -548,22 +567,31 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
-                    || (node.kind == Kind::Text && (self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
+                    || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
+                    || (paint.opacity > super::scene::UNSEEN && into.is_visible(at) && self.stands_between_pixels(layer.element, layer.frame, grid.density()))
+                    || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
                         || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
+                    || (matches!(node.kind, Kind::Scroll | Kind::HScroll) && {
+                        let offset = self.layout.tree.offset(layer.element);
+                        grid.ends_inside_pixel(offset.x) || grid.ends_inside_pixel(offset.y)
+                    })
             }) {
                 self.movers.time = Some(stage.time);
                 return flat || drawing.is_some();
             }
         }
+        if self.row_flights.iter().any(|row| row.moving()) {
+            entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
+        }
         let scene = drawing.get_or_insert_with(Default::default);
         scene.set_reduced_transparency(self.reduces_transparency);
-        let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, !into.skip_exits);
+        let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, into.exits);
         into.drawing = drawing;
         changed || flat
     }
@@ -675,9 +703,11 @@ impl PageLayout {
             if scope.skips && self.matching.named(e) {
                 let own = self.layout.tree.n(e).frame;
                 let origin = [frame.x - own.x, frame.y - own.y];
-                let own = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                let curve = own.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
-                if self.matching.sample(e, origin, frame, curve) {
+                let lean = self.turn(e).offset;
+                let moves = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                let curve = moves.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
+                let slack = self.scroll_slack(e, grid);
+                if self.matching.sample(e, origin, slack, lean, own, curve) {
                     self.entrances.arrived(e);
                     entrance = None;
                 }
@@ -685,7 +715,7 @@ impl PageLayout {
             let mut matched = self.matching.transform(e);
             if let Some(swipe) = self.row_flight(e) {
                 let instance = self.instance_of(e);
-                swipe.buttons(frame, |clip,shell,color| {
+                swipe.buttons(frame, |super::row_flight::ShownButton { clip, shell, color, .. }| {
                     if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
                     into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:layer_clip(crossing(scope.clip,clip)),opacity:1.,ops:into.ops.len() as u32});
                     into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
@@ -1006,6 +1036,12 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn only_wraps(&self, e: u32, kind: Kind) -> bool {
+        let tree = &self.layout.tree;
+        let children = tree.children(e);
+        kind.transparent() && children.len() <= 4 && children.iter().any(|&child| tree.n(child).kids.count > 0)
+    }
+
     pub(super) fn has_inside(&self, e: u32, pinned: &[u32]) -> bool {
         let tree = &self.layout.tree;
         let Some(mut at) = pinned.first().map(|&view| tree.n(view).parent) else { return false };
@@ -1052,8 +1088,13 @@ impl PageLayout {
             })
     }
 
+    #[inline(always)]
     pub(super) fn is_layered(&self, e: u32) -> bool {
-        self.raised != 0 && self.has_raised_child(e, 0)
+        self.raised != 0 && self.layers_children(e)
+    }
+
+    fn layers_children(&self, e: u32) -> bool {
+        self.has_raised_child(e, 0) || self.lifts_child(e)
     }
 
     fn has_raised_child(&self, e: u32, level: usize) -> bool {
@@ -1077,7 +1118,7 @@ impl PageLayout {
         }
     }
 
-    pub(super) fn inherited_ink(&self, child: u32, under: u32, fallback: Ink) -> Ink {
+    pub(crate) fn inherited_ink(&self, child: u32, under: u32, fallback: Ink) -> Ink {
         let tree = &self.layout.tree;
         let mut at = tree.n(child).parent;
         while at != NIL && at != under {
@@ -1088,6 +1129,20 @@ impl PageLayout {
             at = tree.n(at).parent;
         }
         fallback
+    }
+
+    pub fn platform_paint_order(&self) -> Vec<u32> {
+        let mut stack = vec![self.root()];
+        let mut order = Vec::new();
+        while let Some(element) = stack.pop() {
+            if matches!(self.layout.tree.n(element).kind, Kind::Media | Kind::TextField) {
+                if let Some(at) = self.instance(element) { order.push(at) }
+            }
+            let start = stack.len();
+            self.stack_children(element, None, &mut stack);
+            stack[start..].reverse();
+        }
+        order
     }
 
     pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
@@ -1103,6 +1158,9 @@ impl PageLayout {
             let depth = |id: u32| self.paints[id as usize].depth;
             depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
         });
+        if self.has_lifts() {
+            order[first..].sort_by_key(|&id| self.is_lifted(id));
+        }
     }
 
     pub(crate) fn repaint(&mut self, e: u32) {
@@ -1136,7 +1194,7 @@ impl PageLayout {
         }
         let stirs = depth >= MAX_DEPTH
             || matches!(kind, Kind::Scroll | Kind::HScroll)
-            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some())
+            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some() || effects.timing().is_some())
             || (0..self.layout.tree.children(e).len()).any(|at| {
                 let child = self.layout.tree.children(e)[at];
                 self.holds_motion(child, depth + 1)
@@ -1173,7 +1231,9 @@ impl PageLayout {
         let linear_slider = initial_effects
             .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
-        let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
+        let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
+        let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
+        let mut sides = if hidden || transparent || empty(frame) && !linear_slider && !swaps_words() && !changes_letters() {
             NOWHERE
         } else if linear_slider && empty(frame) {
             widened(around(frame), 60.0)
@@ -1225,7 +1285,9 @@ impl PageLayout {
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen: NIL, nap: NIL };
+        let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
+        let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
+        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {
@@ -1365,4 +1427,20 @@ fn rebuilding_the_display_reuses_its_storage_without_a_second_list() {
     PageLayout::default().display(Size::default(), Grid::default(), &mut display);
     assert_eq!(display.last.layers.capacity(), 0);
     assert_eq!(display.last.ops.capacity(), 0);
+}
+
+#[test]
+fn a_zoomed_border_keeps_its_width_but_never_less_than_a_pixel() {
+    for (factor, backing, asked, width) in [
+        (1., 1., 0.5, 1.),
+        (1., 2., 0.25, 0.5),
+        (1., 2., 1.25, 1.25),
+        (2., 1., 1., 1.),
+        (2., 1., 1.25, 1.25),
+        (2., 1., 0.25, 0.5),
+        (0.5, 2., 1.5, 1.5),
+        (1.5, 1., 0., 0.),
+    ] {
+        assert_eq!(Grid { factor, backing }.stroke(asked), width, "{factor} {backing} {asked}");
+    }
 }

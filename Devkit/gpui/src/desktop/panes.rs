@@ -1,5 +1,6 @@
 use super::{access, carry, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window, wm};
 use gpui::{AnyWindowHandle, App, DisplayId, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -45,6 +46,7 @@ impl Kept {
 struct Pane {
     id: u32,
     window: AnyWindowHandle,
+    can_stay_on_top: bool,
     active: bool,
     visible: bool,
     undrawn: bool,
@@ -80,6 +82,11 @@ pub fn current() -> u32 {
     CURRENT.get()
 }
 
+pub fn id_of(window: &Window) -> Option<u32> {
+    let handle = window.window_handle();
+    OPEN.with_borrow(|open| open.iter().find(|pane| pane.window == handle).map(|pane| pane.id))
+}
+
 pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
@@ -97,6 +104,10 @@ pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
 }
 
+pub fn has_others(id: u32) -> bool {
+    is_opening() || OPEN.with_borrow(|open| open.iter().any(|pane| pane.id != id && !place::floats(pane.id)))
+}
+
 pub fn free() -> u32 {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.id + 1).max().unwrap_or(0))
 }
@@ -109,12 +120,22 @@ pub fn windows() -> Vec<AnyWindowHandle> {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.window).collect())
 }
 
+fn supports_on_top(handle: RawWindowHandle) -> bool {
+    matches!(handle, RawWindowHandle::Win32(_) | RawWindowHandle::Xcb(_))
+}
+
+#[ffi_export]
+pub fn loom_host_can_stay_on_top() -> bool {
+    OPEN.with_borrow(|open| open.first().is_some_and(|pane| pane.can_stay_on_top))
+}
+
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
     super::window_handle::opened(id, window);
     super::shield::cover();
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
-    let pane = Pane { id, window: window.window_handle(), active: false, visible: true, undrawn: false, shielded: false };
+    let can_stay_on_top = HasWindowHandle::window_handle(window).is_ok_and(|handle| supports_on_top(handle.as_raw()));
+    let pane = Pane { id, window: window.window_handle(), can_stay_on_top, active: false, visible: true, undrawn: false, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
         open.push(pane);
         open.len() == 1
@@ -130,6 +151,7 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    window::picture_unasked(id);
     super::stay::closed(id);
     carry::closed(id);
     wm::closed(id);
@@ -166,6 +188,7 @@ pub fn failed(id: u32) {
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     CLOSING.with_borrow_mut(|closing| closing.retain(|closing| *closing != id));
     if !is_open(id) {
+        super::stay::closed(id);
         wm::closed(id);
         gone(id);
     }
@@ -380,6 +403,15 @@ mod tests {
     use gpui::{
         AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
+
+    #[test]
+    fn only_native_windows_with_stacking_support_offer_pin() {
+        use raw_window_handle::{WaylandWindowHandle, Win32WindowHandle, XcbWindowHandle};
+        use std::{num::{NonZeroIsize, NonZeroU32}, ptr::NonNull};
+        assert!(supports_on_top(Win32WindowHandle::new(NonZeroIsize::MIN).into()));
+        assert!(supports_on_top(XcbWindowHandle::new(NonZeroU32::MIN).into()));
+        assert!(!supports_on_top(WaylandWindowHandle::new(NonNull::dangling()).into()));
+    }
 
     #[derive(Debug, PartialEq)]
     enum Got {
@@ -602,6 +634,32 @@ mod tests {
             assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
             cx.update_window(first, |_, window, _| report(window)).unwrap();
             assert_eq!([0, 1, 2].map(|id| loom_window_hidden(id)), [false, true, false]);
+        });
+    }
+
+    #[test]
+    fn every_window_waits_for_its_own_frames() {
+        two(|cx, first, second| {
+            let ask = |cx: &mut TestAppContext, id, window| {
+                loom_host_select_window(id);
+                window::loom_host_redraw();
+                cx.update_window(window, |_, window, cx| window::settle(window, cx)).unwrap();
+            };
+            ask(cx, 0, first);
+            ask(cx, 1, second);
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            let third = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
+            draw(cx, third);
+            ask(cx, 1, third);
+            cx.advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [true; 2]);
+            for window in [first, third] {
+                cx.platform().window(window).unwrap().simulate_scheduled_frame();
+            }
+            cx.run_until_parked();
+            assert_eq!([0, 1].map(|id| loom_window_hidden(id)), [false; 2]);
         });
     }
 

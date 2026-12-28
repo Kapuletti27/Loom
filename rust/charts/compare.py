@@ -25,7 +25,7 @@ KINDS = range(8)
 LINE, AREA, STACKED_AREA, BARS, STACKED_BARS, PERCENT, STEP, PIE = KINDS
 AUTO, DAY, HOUR, MINUTES5, TIME_OF_DAY = range(5)
 INF, NAN = math.inf, math.nan
-MOVED = "limits ", "stack ", f"paths {STACKED_AREA} ", f"paths {PERCENT} "
+MOVED = "limits ", "stack ", "bars ", "paths "
 NEGATIVE_NANS = struct.unpack(">2d", bytes.fromhex("fff7d35d5aadf508fff8000000000000"))
 
 
@@ -48,7 +48,7 @@ def build():
         copies.append(out / Path(f"{name}.swift").name)
         copies[-1].write_text(text.split(end)[0] if end else text, encoding="utf-8", newline="\n")
     names = """ChartMath ChartPlotGeometry ChartTypes ChartData ChartTooltip PieChartModel PieChartSimulation ChartXLabels
-               ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
+               ChartPieLayout ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
     subprocess.run([swiftc, *flags, "-module-name", "reference", *(sources / f"LoomCore/{name}.swift" for name in names), *copies,
                     *sorted((crate / "reference").glob("*.swift")), *objects, "-o", swift_program], check=True)
 
@@ -101,6 +101,9 @@ class Batch:
     def pie(self, visible, weights=None, span=(0, 1), selected="-", points=()):
         self.add("pie", flag(*visible), optional(weights), *map(num, span), selected, *(num(value) for point in points for value in point))
 
+    def place(self, width, height, start, end, fraction, count=2, raised=0):
+        self.add("place", *map(num, (width, height, start, end, fraction)), count, num(raised))
+
     def tip(self, kind, visible, index, zoomed=False, total_value=0, dual=False, xformat=AUTO, currency="", rate=0, zoomable=False, to_pie=False,
             total="", glass=False):
         self.add("tip", kind, flag(*visible), zoomed, index, num(total_value), dual, xformat, text(currency), num(rate), zoomable, to_pie, text(total), glass)
@@ -135,6 +138,12 @@ def tested():
         case.add("page", index, count, num((index + .5) / count))
     case.data([1, 2, 3], [[1, 2, 3], [10, 20, 30]])
     case.pie([1, 1], None, (0, 1), 1)
+    for size in ((400, 300), (0, 0), (-50, 80), (NAN, 80), (80, NAN), (INF, 80), (INF, INF), (1e308, 1e308)):
+        for fraction in (.5, .0149, .015, 1, 0, -1, NAN, INF):
+            case.place(*size, 1, 2.5, fraction, 2, .5)
+    for start, end, count, raised in ((0, 0, 1, 1), (NAN, 1, 2, 1), (0, INF, 2, 1), (1e308, 1e308, 2, 0), (1, 2, 2, NAN), (1, 2, 1, INF), (1, 2, 0, 3), (1, 2, 2, -4)):
+        for size in ((400, 300), (INF, INF)):
+            case.place(*size, start, end, .25, count, raised)
     for x, rows, weights in (([0], [[1e308], [1e308]], None), ([0, 1], [[1e308, 1e308]], None), ([0], [[1e100], [3e100]], [1e308, 1e308]),
                              ([0, 1], [[INF, 10]], None), ([0, 1, 2], [[10]], None), ([0, 1], [[1e308, 1e308]] * 2, [.5, .5])):
         case.data(x, rows)
@@ -493,6 +502,8 @@ def randomized(seed, charts):
             case.hit(rng.choice((0, 1, -.1, 1.1, rng.random(), rng.random(), NAN)), interval(rng), pick(rng, step, 1, 0), bool(rng.randrange(2)), pick(rng, 0, step))
         case.pie(visible, pick(rng, None, weights), interval(rng), rng.choice(("-", "-", -1, rng.randrange(count + 2))),
                  [(rng.uniform(10, 190), rng.uniform(0, 180)) for _ in range(4)])
+        start = rng.uniform(1, 7)
+        case.place(rng.uniform(0, 500), rng.uniform(0, 500), start, start + rng.uniform(0, 7), rng.random() ** 2, rng.randrange(4), pick(rng, 0, 1, rng.random()))
         case.axis(rng.choice((360, 720, 100, 0, 1e4)), rng.choice((0, 16)), rng.randrange(5), pick(rng, step, 1), interval(rng), rng.randrange(8),
                   bool(rng.randrange(2)))
         for _ in range(2):
@@ -557,6 +568,84 @@ def fail(reason, context, line, expected="", actual=""):
     raise SystemExit("\n".join((reason, shown(context)[:4000], shown(line)[:2000], f"Swift: {expected[:3000]}", f"Rust:  {actual[:3000]}")))
 
 
+def unpacked(token):
+    return struct.unpack(f">{len(token) // 16}d", bytes.fromhex(token[1:]))
+
+
+def prefix_end(values, belongs):
+    low, high = 0, len(values)
+    while low < high:
+        middle = (low + high) // 2
+        low, high = (middle + 1, high) if belongs(values[middle]) else (low, middle)
+    return low
+
+
+class SwiftBeforeTheSwitch:
+    def __init__(self, data):
+        _, x, count, *rest = data.split(" ")
+        self.x, self.rows = unpacked(x), [unpacked(row) for row in rest[int(count):]]
+
+    def short(self, weights, end, hidden=.001):
+        return any(weight > hidden and len(row) < end for row, weight in zip(self.rows, [*weights, *[1] * len(self.rows)]))
+
+    def stops_at(self, line):
+        step, *tokens = line.split(" ")
+        if step == "limits":
+            return self.limits(*tokens)
+        if step == "paths":
+            return self.paths(*tokens)
+        weights, start, end = unpacked(tokens[0]), int(tokens[1]), min(int(tokens[2]), len(self.x))
+        return start < end and self.short(weights, end)
+
+    def limits(self, kind, visible, weights, start, end, _):
+        shown = [flag != "0" for flag in visible[1:]] + [True] * len(self.rows)
+        active = [(row, weight) for row, weight in zip(self.rows, shown if weights == "-" else unpacked(weights)) if weight > .001]
+        start, end = int(start), min(int(end), len(self.x))
+        if int(kind) not in (STACKED_AREA, STACKED_BARS) or len(active) < 2 or start >= end or all(len(row) >= end for row, _ in active):
+            return False
+        last = (end - 1) // 64 * 64
+        if end - start < 256 or any(len(row) <= max(256, last) for row, _ in active):
+            return True
+
+        def stacked(values):
+            total = 0.
+            for value, (_, weight) in zip(values, active):
+                total += max(0, value) * weight
+            return total
+
+        highest = max(stacked(row[index] for row, _ in active) for index in range(start, last))
+        return stacked(max(0, *row[last:last + 64]) for row, _ in active) > highest
+
+    def window(self, lower, upper, bars):
+        x, count = self.x, len(self.x)
+        if count < 2:
+            return 0, count
+        step, mean = x[1] - x[0], (x[-1] - x[0]) / (count - 1)
+        step = next((value for value in (step, mean) if 0 < value < INF), 1)
+        first = x[0] - (step if bars else 0)
+        span = x[-1] - first
+        if not 0 < span < INF:
+            return 0, count
+        start = prefix_end(x, lambda value: value < first + lower * span)
+        end = prefix_end(x, lambda value: value <= first + upper * span)
+        start = max(0, min(count - 1, start - 1))
+        return start, max(start + 1, min(count, end + 1))
+
+    def paths(self, kind, *tokens):
+        kind, weights = int(kind), unpacked(tokens[8 if tokens[7] == "-" else 9])
+        few = len(weights) < len(self.rows)
+        (width,), (_,), (scale,), (lower,), (upper,) = map(unpacked, tokens[:5])
+        if not abs(width * scale) < 2 ** 63:
+            return True
+        if kind == PIE or not self.rows:
+            return False
+        start, end = self.window(lower, upper, kind in (BARS, STACKED_BARS, STEP))
+        if kind in (STACKED_AREA, PERCENT):
+            return start < end and self.short(weights, end) or few and end - start > 1
+        is_thinned = end - start > max(8, math.ceil(width * scale))
+        return few or kind in (BARS, STACKED_BARS) and start < end and self.short(weights, end, .001 if is_thinned else .005)
+
+
 def check(batch, name):
     actual = execute(rust_program, [], batch.lines, f"rust-{name}")
     if actual is None or len(actual) != len(batch.lines):
@@ -582,9 +671,18 @@ def check(batch, name):
             if old != new:
                 fail(f"Different results {place}", contexts[index], batch.lines[index], old, new)
     for index in refused:
-        is_moved = batch.lines[index].startswith(MOVED)
-        if not is_moved and execute(swift_program, ["--run"], [contexts[index], batch.lines[index]], f"swift-{name}") is not None:
-            fail("Rust refuses, Swift does not", contexts[index], batch.lines[index], "", actual[index])
+        case = contexts[index], batch.lines[index]
+        if not case[1].startswith(MOVED) and execute(swift_program, ["--run"], case, f"swift-{name}") is not None:
+            fail("Rust refuses, Swift does not", *case, "", actual[index])
+    charts = {}
+    for index, line in enumerate(batch.lines):
+        if line.startswith(MOVED):
+            context = contexts[index]
+            if context not in charts:
+                charts = {context: SwiftBeforeTheSwitch(context)}
+            stops, refuses = charts[context].stops_at(line), actual[index].startswith("!")
+            if stops != refuses:
+                fail(f"Swift before the switch (#4126) {'stops' if stops else 'answers'}, Rust {'refuses' if refuses else 'answers'}", context, line, "", actual[index])
     return len(kept) * len(places), len(refused), len(tokens) * len(places)
 
 

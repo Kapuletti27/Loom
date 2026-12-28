@@ -10,7 +10,7 @@ use crate::{
     protocol::{encode, object},
     runner::{
         ast,
-        preview::{Issue, Page, Preview},
+        preview::{Finding, Page, Preview},
     },
     scenario::{Scenario, Scenarios},
 };
@@ -36,8 +36,8 @@ struct Review {
     passed: bool,
     tests: usize,
     failures: Vec<String>,
-    regressions: Vec<Issue>,
-    remaining: Vec<Issue>,
+    regressions: Vec<Finding>,
+    remaining: Vec<Finding>,
     lost: bool,
 }
 
@@ -112,7 +112,7 @@ fn shown(path: &str) -> &str {
     short.unwrap_or(path)
 }
 
-fn standardized(path: &Path) -> PathBuf {
+pub(crate) fn standardized(path: &Path) -> PathBuf {
     let mut parts = PathBuf::new();
     for part in std::path::absolute(path).unwrap_or_default().components() {
         if part == Component::ParentDir {
@@ -263,7 +263,9 @@ impl<'a> Task<'a> {
         }
         let budget =
             crate::budget::Budget::load(&self.beside.with_extension("budget.json"), &presentation)?;
-        review.failures.extend(after.measure(&scenario, &budget)?);
+        review
+            .failures
+            .extend(after.measure(&scenario, &budget)?.over);
         review.passed = review.failures.is_empty();
         Ok(review)
     }
@@ -413,7 +415,7 @@ impl<'a> Task<'a> {
         goal: &Goal,
         remaining: usize,
         entry: &mut Record,
-    ) -> Result<Option<(String, Vec<Issue>)>> {
+    ) -> Result<Option<(String, Vec<Finding>)>> {
         let source =
             ast::apply(best, edits.as_list().unwrap_or_default()).map_err(|e| shortened(&e))?;
         let compiled = self.check(&source)?;
@@ -426,7 +428,7 @@ impl<'a> Task<'a> {
                 "failures",
                 list(review.failures.iter().take(10).map(String::as_str)),
             );
-            let findings = review.regressions.iter().take(3).map(goal::finding);
+            let findings = review.regressions.iter().take(3).map(Finding::value);
             entry.set("findings", Value::list(findings.collect()));
             return Ok(None);
         }
@@ -448,7 +450,7 @@ impl<'a> Task<'a> {
     }
 }
 
-fn relevant(preview: Preview, goal: &Goal) -> Vec<Issue> {
+fn relevant(preview: Preview, goal: &Goal) -> Vec<Finding> {
     let mut issues = preview.issues;
     issues.retain(|issue| goal.covers(issue));
     issues
@@ -459,6 +461,41 @@ fn whole(number: i64, key: &str) -> Result<i64> {
         .contains(&number)
         .then_some(number)
         .ok_or_else(|| format!("{key} must be a whole number"))
+}
+
+/// `loom_task` for a screen of the host: the same run as `loomc task`, answered as a record.
+pub fn tool(id: &str, file: &Path, env: &Environment, args: &Value) -> Result<Record> {
+    use crate::protocol::Fields;
+    let count = |key: &str, default: i64| -> Result<i64> {
+        if !args.contains(key) {
+            return Ok(default);
+        }
+        args.integer(key)
+            .ok_or_else(|| format!("{key} must be a whole number"))
+    };
+    let goal = required(args, "goal")?;
+    let attempts = whole(count("budget", 0)?, "budget")?;
+    let tokens = whole(count("tokens", 4000)?, "tokens")?;
+    let variants = match args.field("variants") {
+        Value::Null => vec![],
+        list => variants::parse(&encode(list))?,
+    };
+    let beside = standardized(file);
+    Task {
+        id,
+        file,
+        beside: &beside,
+        env,
+        source: read(file).unwrap_or_default(),
+        scenarios: None,
+    }
+    .run(Request {
+        goal,
+        element: args.string("element"),
+        attempts,
+        tokens,
+        variants,
+    })
 }
 
 pub fn command(args: &[String]) -> Result<(String, bool)> {

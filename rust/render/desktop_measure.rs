@@ -1,11 +1,12 @@
 use super::{desktop_rows, face, resources};
 use loom_render::{
     Frame,
-    page_text::{FieldLines, TextPlace, TextRequest, requested},
+    page_font::PageFont,
+    page_text::{FieldLines, TextPlace, TextRequest, requested, requested_with_font},
     runtime::{Align, Size, Theme},
     text::{
-        AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, TextAnswer, TextHost,
-        TextItem, TextLink, TextSpot, Value, Values,
+        AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, ShownText, TextAnswer, TextHost,
+        TextItem, TextLink, TextPress, TextQueries, TextSpot, Value, Values,
     },
 };
 use std::collections::HashMap;
@@ -131,7 +132,7 @@ impl DesktopMeasurer {
     }
 }
 
-fn place(width: f64) -> TextPlace {
+pub(super) fn place(width: f64) -> TextPlace {
     TextPlace {
         inner: Frame {
             width,
@@ -142,6 +143,8 @@ fn place(width: f64) -> TextPlace {
         alignment: Align::Start,
         natural: false,
         indents_from_right: false,
+        uncovered: 0.,
+        reveal: None,
     }
 }
 
@@ -161,7 +164,7 @@ impl DesktopMeasurer {
         Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
     }
 
-    fn linked<T>(
+    fn at_spot<T>(
         &mut self,
         spot: TextSpot,
         session: &Session<'_>,
@@ -170,31 +173,51 @@ impl DesktopMeasurer {
         let item = session.instances().get(spot.instance as usize)?;
         let place = TextPlace {
             inner: spot.inner,
-            color: [0., 0., 0., 1.],
+            color: spot.color,
             suffix: None,
             alignment: spot.align,
             natural: spot.natural,
             indents_from_right: spot.indents_from_right,
+            uncovered: spot.uncovered,
+            reveal: None,
         };
         let props = item.properties.slice(session.properties())?;
         requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {
-            if request.spans == Value::Null {
-                return None;
-            }
             let laid = self.laid(&request, None)?;
             read(&laid, &request).ok()
         })
         .ok()?
     }
+
+    fn linked<T>(
+        &mut self,
+        spot: TextSpot,
+        session: &Session<'_>,
+        read: impl FnOnce(&desktop_rows::Laid<'_>, &TextRequest<'_>) -> Result<T, super::Error>,
+    ) -> Option<T> {
+        let read = |laid: &desktop_rows::Laid<'_>, request: &TextRequest<'_>| {
+            (request.spans != Value::Null).then(|| read(laid, request)).transpose()
+        };
+        self.at_spot(spot, session, read)?
+    }
 }
 
 impl TextHost for DesktopMeasurer {
+    fn text_queries(&self) -> Option<TextQueries> {
+        Some(super::desktop_queries::answer)
+    }
+
     fn marker_width(&mut self, size: f32) -> Option<f64> {
         self.label_width("A", size, 400.)
     }
 
     fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
         self.label_width(label, size, 500.)
+    }
+
+    fn line_size(&mut self, text: &str, size: f32, weight: f32, room: Option<f64>) -> Option<Size> {
+        let label = super::desktop_steps::lines(&mut Vec::new(), &mut self.paragraphs)(text, size, weight, room).ok()?;
+        Some(Size { width: label.width, height: label.height })
     }
 
     fn weighted_width(&mut self, label: &str, size: f32, weight: &str) -> Option<f64> {
@@ -225,6 +248,21 @@ impl TextHost for DesktopMeasurer {
             },
             reusable: true,
         }
+    }
+
+    fn text_lines(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>) -> Option<(f64, usize)> {
+        let props = session.instances().get(item.instance as usize)?.properties.slice(session.properties())?;
+        let own = PageFont::local(props, session.values()).ok()?;
+        requested_with_font(session, item.instance, &[], own, item.text.to_owned(), Value::Null, place(width), |request| {
+            let laid = self.laid(&request, None)?;
+            let size = laid.measured(&mut Vec::new(), width).ok()?.answer(true).size;
+            Some((size.width, laid.rows.len()))
+        })
+        .ok()?
+    }
+
+    fn icon_size(&mut self, name: &str) -> Option<Size> {
+        self.pictures.natural(name, None).filter(|s| s.width > 0. && s.height > 0.)
     }
 
     fn image(&mut self, name: &str) -> Size {
@@ -324,14 +362,20 @@ impl TextHost for DesktopMeasurer {
         }
     }
 
-    fn text_link(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<String> {
+    fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
         let at = [spot.point.x, spot.point.y];
-        self.linked(spot, session, |laid, request| Ok(laid.link_at(request, at)?.map(str::to_owned)))?
+        self.linked(spot, session, |laid, request| laid.press_at(request, at))?
     }
 
     fn link_frames(&mut self, spot: TextSpot, links: &[TextLink], session: &Session<'_>) -> Vec<Option<Frame>> {
         self.linked(spot, session, |laid, request| laid.link_frames(request, links))
             .unwrap_or_else(|| vec![None; links.len()])
+    }
+
+    fn shown_text(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<ShownText> {
+        self.at_spot(spot, session, |laid, request| {
+            Ok(ShownText { letters: laid.shown_letters(request)?, text: request.text.to_string() })
+        })
     }
 
     fn text_broke(&mut self, element: InstanceId) -> Option<bool> {

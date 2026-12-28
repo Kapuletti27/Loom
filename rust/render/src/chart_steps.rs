@@ -24,6 +24,43 @@ impl StepFills {
             .collect()
     }
 
+    fn chart_bars(
+        &mut self,
+        area: Frame,
+        colors: &[u32],
+        bars: Vec<(usize, Vec<loom_runtime::display::ChartRect>)>,
+    ) -> Result<(), Error> {
+        for (index, rects) in bars {
+            if let Some(&color) = colors.get(index) {
+                if rects.len() > MAX_COMMANDS.saturating_sub(self.commands.len()) {
+                    return Err(Error::Limit);
+                }
+                for rect in rects {
+                    self.rect(
+                        Frame {
+                            x: area.x + rect.x,
+                            y: area.y + rect.y,
+                            width: rect.width,
+                            height: rect.height,
+                        },
+                        color,
+                        0.,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn chart_planes(&self) -> [&[Command]; 2] {
+        let (plot, overlay) = self.commands.split_at(if self.chart_overlay == 0 {
+            self.commands.len()
+        } else {
+            self.chart_overlay
+        });
+        [plot, overlay]
+    }
+
     pub fn step_preview(
         source: &ChartSource<'_>,
         snapshot: &Snapshot<'_, '_>,
@@ -46,6 +83,18 @@ impl StepFills {
         };
         let mut drawing = Self::default();
         let colors = Self::chart_colors(snapshot, &preview.colors);
+        for (index, points) in preview.bands {
+            if let Some(&color) = colors.get(index) {
+                drawing.chart_path(
+                    area,
+                    points.iter().map(|p| (p.x, p.y)),
+                    color,
+                    PathStyle::Fill { even_odd: false },
+                    None,
+                )?;
+            }
+        }
+        drawing.chart_bars(area, &colors, preview.bars)?;
         for (index, points) in preview.strokes {
             if let Some(&color) = colors.get(index) {
                 drawing.chart_line(
@@ -223,6 +272,96 @@ impl StepFills {
         }
     }
 
+    fn currency_icon(&mut self, currency: &str, ox: f64, oy: f64, tint: u32) -> Result<(), Error> {
+        let p = |x: f64, y: f64| [(ox + x) as f32, (oy + y) as f32];
+        match currency {
+            "TON" => {
+                let verbs = [0u8, 1, 3, 1, 3, 1, 3, 4, 0, 1];
+                if verbs.len() > MAX_COMMANDS.saturating_sub(self.verbs.len()) {
+                    return Err(Error::Limit);
+                }
+                let quad = |from: (f64, f64), ctrl: (f64, f64), to: (f64, f64)| {
+                    [
+                        p(
+                            from.0 + (ctrl.0 - from.0) * (2. / 3.),
+                            from.1 + (ctrl.1 - from.1) * (2. / 3.),
+                        ),
+                        p(
+                            to.0 + (ctrl.0 - to.0) * (2. / 3.),
+                            to.1 + (ctrl.1 - to.1) * (2. / 3.),
+                        ),
+                        p(to.0, to.1),
+                    ]
+                };
+                let c1 = quad((7., 0.8), (7.8, 0.8), (7.6, 1.8));
+                let c2 = quad((4.3, 7.4), (4., 7.9), (3.7, 7.4));
+                let c3 = quad((0.4, 1.8), (0.2, 0.8), (1., 0.8));
+                let points = [
+                    p(1., 0.8),
+                    p(7., 0.8),
+                    c1[0],
+                    c1[1],
+                    c1[2],
+                    p(4.3, 7.4),
+                    c2[0],
+                    c2[1],
+                    c2[2],
+                    p(0.4, 1.8),
+                    c3[0],
+                    c3[1],
+                    c3[2],
+                    p(4., 1.),
+                    p(4., 7.3),
+                ];
+                self.commands.push(Command::Path(self.paths.len() as u32));
+                self.paths.push(Path {
+                    verbs: TableRange {
+                        start: self.verbs.len() as u32,
+                        count: verbs.len() as u32,
+                    },
+                    coordinates: TableRange {
+                        start: self.coordinates.len() as u32,
+                        count: (points.len() * 2) as u32,
+                    },
+                    transform: Affine::IDENTITY,
+                    color: tint,
+                    gradient: None,
+                    style: PathStyle::Stroke {
+                        width: 1.1,
+                        miter: 10.,
+                        cap: 0,
+                        join: 1,
+                        dash: TableRange::default(),
+                    },
+                });
+                self.verbs.extend_from_slice(&verbs);
+                self.coordinates.extend(points.as_flattened());
+                Ok(())
+            }
+            "XTR" => {
+                let points = (0..10).map(|index| {
+                    let radius = if index % 2 == 0 { 4. } else { 1.75 };
+                    let angle = -std::f64::consts::FRAC_PI_2
+                        + f64::from(index) * std::f64::consts::PI / 5.;
+                    (4.2 + angle.cos() * radius, 4.2 + angle.sin() * radius)
+                });
+                self.chart_path(
+                    Frame {
+                        x: ox,
+                        y: oy,
+                        width: 0.,
+                        height: 0.,
+                    },
+                    points,
+                    0xffaa00ff,
+                    PathStyle::Fill { even_odd: false },
+                    None,
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn step_chart(
         source: &ChartSource<'_>,
         snapshot: &Snapshot<'_, '_>,
@@ -238,12 +377,42 @@ impl StepFills {
             return Ok(None);
         };
         let mut drawing = Self::default();
-        let area = chart.plot;
+        let (area, local) = (chart.plot, chart.local_plot);
         let secondary = packed(theme.token("secondary"), 1.);
         let colors = Self::chart_colors(snapshot, &chart.colors);
+        for sector in &chart.sectors {
+            let path = &sector.path;
+            if path.verbs.len() > MAX_COMMANDS.saturating_sub(drawing.verbs.len()) {
+                return Err(Error::Limit);
+            }
+            drawing.commands.push(Command::Path(drawing.paths.len() as u32));
+            drawing.paths.push(Path {
+                verbs: TableRange { start: drawing.verbs.len() as u32, count: path.verbs.len() as u32 },
+                coordinates: TableRange { start: drawing.coordinates.len() as u32, count: (path.points.len() * 2) as u32 },
+                transform: Affine::IDENTITY,
+                color: *colors.get(sector.series).ok_or(Error::Index)?,
+                style: PathStyle::Fill { even_odd: false },
+                gradient: None,
+            });
+            drawing.verbs.extend_from_slice(&path.verbs);
+            drawing.coordinates.extend(path.points.as_flattened().iter().map(|&v| v as f32));
+            if let Some((text, size, [x, y])) = &sector.label {
+                let label = line(text, *size as f32, 700.)?;
+                let height = label.height + (label.height * 0.12).floor();
+                let origin = (x - label.width / 2., y - height / 2.);
+                drawing.label(label, origin.0, origin.1, 0xffffffff);
+            }
+        }
         let fill_alpha = source.area_fill_alpha();
-        let paths = chart.strokes.len() * if fill_alpha.is_some() { 2 } else { 1 };
-        if paths + chart.vertical.len() * 2 + chart.horizontal.len() + 5 > MAX_COMMANDS {
+        let has_currency = matches!(chart.currency.as_str(), "TON" | "XTR");
+        let icons = if has_currency {
+            chart.vertical.iter().filter(|(_, _, right, _)| !*right).count()
+        } else {
+            0
+        };
+        let paths =
+            chart.bands.len() + chart.strokes.len() * if fill_alpha.is_some() { 2 } else { 1 };
+        if paths + icons + chart.vertical.len() * 2 + chart.horizontal.len() + 5 > MAX_COMMANDS {
             return Err(Error::Limit);
         }
         if let Some(alpha) = fill_alpha {
@@ -289,6 +458,18 @@ impl StepFills {
                 )?;
             }
         }
+        for (index, points) in chart.bands {
+            if let Some(&color) = colors.get(index) {
+                drawing.chart_path(
+                    area,
+                    points.iter().map(|p| (p.x, p.y)),
+                    color,
+                    PathStyle::Fill { even_odd: false },
+                    None,
+                )?;
+            }
+        }
+        drawing.chart_bars(area, &colors, chart.bars)?;
         for (index, points) in chart.strokes {
             if let Some(&color) = colors.get(index) {
                 drawing.chart_line(
@@ -306,7 +487,7 @@ impl StepFills {
             width: area.width + 32.,
             height: area.height + 2.,
         }));
-        let (grid, baseline) = if source.mitered_stroke() && !chart.dual_axis {
+        let (grid, baseline) = if source.uses_bar_grid(chart.dual_axis) {
             let bar = if theme.dark { 0xbacce173 } else { 0x25252933 };
             (bar, bar)
         } else if theme.dark {
@@ -324,26 +505,31 @@ impl StepFills {
         };
         for &(y, _, right, _) in &chart.vertical {
             let y = (y * scale).ceil() / scale;
-            if !right && y < end - 2. && y >= area.y - pixel {
-                drawing.rect(strip(y), grid, 0.);
+            if !right && y < local.y + local.height - 2. && y >= local.y - pixel {
+                drawing.rect(strip(frame.y + y), grid, 0.);
             }
         }
-        drawing.rect(strip(end), baseline, 0.);
+        if chart.sectors.is_empty() {
+            drawing.rect(strip(end), baseline, 0.);
+        }
         for (y, value, right, series) in &chart.vertical {
-            if *y < area.y || *y > end {
+            if *y < local.y || *y > local.y + local.height {
                 continue;
             }
             let label = line(value, 11., 400.)?;
             let tint = series
                 .and_then(|i| colors.get(i).copied())
                 .unwrap_or(secondary);
-            let x = area.x
-                + if *right {
-                    area.width - (label.width + 2.).ceil()
-                } else {
-                    0.
-                };
-            drawing.label(label, x + 0.5, y - 18.5, tint);
+            let has_icon = !*right && !chart.currency.is_empty();
+            let lead = if has_icon { 11. } else { 0. };
+            let width = (label.width + lead + 2.).ceil();
+            let height = (label.height + 2.).ceil();
+            let x = area.x + if *right { area.width - width } else { 0. };
+            let top = frame.y + y - 19.;
+            if has_icon {
+                drawing.currency_icon(&chart.currency, x + 0.5, top + (height - 8.) * 0.5, tint)?;
+            }
+            drawing.label(label, x + lead + 0.5, top + 0.5, tint);
         }
         for (x, value) in &chart.horizontal {
             let label = line(value, 11., 400.)?;
@@ -384,6 +570,113 @@ impl StepFills {
             let y = button.y + ((button.height - height) * 0.5).floor() + 0.5;
             drawing.label(label, button.x + 10.5, y, tint);
         }
+        if let Some(overlay) = chart.overlay {
+            drawing.chart_overlay = drawing.commands.len();
+            if let Some(crosshair) = overlay.crosshair {
+                let color = if theme.dark { 0xbacce173 } else { 0x182d3b59 };
+                drawing.rect(
+                    Frame {
+                        x: area.x + crosshair.x,
+                        y: area.y + crosshair.y,
+                        width: crosshair.width,
+                        height: crosshair.height,
+                    },
+                    color,
+                    0.,
+                );
+            }
+            let card = packed(theme.token("card"), 1.);
+            for bullet in &overlay.bullets {
+                let Some(&series_color) = colors.get(bullet.series) else {
+                    continue;
+                };
+                let rect = Frame {
+                    x: area.x + bullet.frame.x - 1.,
+                    y: area.y + bullet.frame.y - 1.,
+                    width: bullet.frame.width + 2.,
+                    height: bullet.frame.height + 2.,
+                };
+                drawing.rect(rect, card, (rect.width * 0.5) as f32);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.border = 2.;
+                    quad.border_color = series_color;
+                }
+            }
+            if let Some(tip) = overlay.tooltip {
+                use loom_runtime::display::{ChartTooltipInk, ChartTooltipMark};
+                let mut failed = None;
+                let plan = tip.plan(frame.width, scale, |text, bold| {
+                    if text.is_empty() || failed.is_some() {
+                        return 0.;
+                    }
+                    match line(text, 12., if bold { 700. } else { 400. }) {
+                        Ok(label) => label.width,
+                        Err(error) => {
+                            failed = Some(error);
+                            0.
+                        }
+                    }
+                });
+                if let Some(error) = failed {
+                    return Err(error);
+                }
+                let box_frame = Frame {
+                    x: frame.x + plan.x,
+                    y: area.y + 5.,
+                    width: plan.width,
+                    height: plan.height,
+                };
+                let radius = plan.corner_radius as f32;
+                let shadow_color = if theme.dark { 0x00000059 } else { 0x00000024 };
+                drawing.commands.push(Command::Shadow(drawing.shadows.len() as u32));
+                drawing.shadows.push(crate::list::Shadow {
+                    shape: crate::list::BoxShape {
+                        frame: box_frame,
+                        radii: [radius; 4],
+                        smooth: false,
+                    },
+                    offset: [0., 2.],
+                    blur: 8.,
+                    spread: 0.,
+                    inset: false,
+                    color: shadow_color,
+                });
+                let card_alpha = if theme.dark { 0.94 } else { 0.96 };
+                let card_fill = packed(theme.token("card"), card_alpha);
+                let border_color = if theme.dark { 0xffffff24 } else { 0x00000014 };
+                drawing.rect(box_frame, card_fill, radius);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.border = 1.;
+                    quad.border_color = border_color;
+                }
+                let text_rgba = theme.token("text");
+                let text_tint = packed(text_rgba, 1.);
+                let soft_tint = packed(text_rgba, 0.75);
+                let resolve = |ink: ChartTooltipInk| match ink {
+                    ChartTooltipInk::Text => text_tint,
+                    ChartTooltipInk::SoftText => soft_tint,
+                    ChartTooltipInk::Secondary => secondary,
+                    ChartTooltipInk::Series(i) => colors.get(i).copied().unwrap_or(text_tint),
+                };
+                for mark in plan.marks {
+                    match mark {
+                        ChartTooltipMark::Text { text, bold, ink, baseline } => {
+                            let label = line(&text, 12., if bold { 700. } else { 400. })?;
+                            let y = box_frame.y + baseline[1] - label.ascent;
+                            drawing.label(label, box_frame.x + baseline[0], y, resolve(ink));
+                        }
+                        ChartTooltipMark::Currency { currency, ink, origin } => {
+                            drawing.currency_icon(
+                                &currency,
+                                box_frame.x + origin[0],
+                                box_frame.y + origin[1],
+                                resolve(ink),
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
         Ok(Some(drawing))
     }
 
@@ -407,12 +700,14 @@ impl StepFills {
         let mut names: Vec<String> = Vec::with_capacity(legend.chips.len());
         let mut raw_colors: Vec<String> = Vec::with_capacity(legend.chips.len());
         let mut active = Vec::with_capacity(legend.chips.len());
+        let mut shifts = Vec::with_capacity(legend.chips.len());
         let mut counts = Vec::with_capacity(legend.chips.len());
         for chip in legend.chips {
             counts.push(chip.title.chars().count() as u32);
             names.push(chip.title);
             raw_colors.push(chip.color);
             active.push(chip.active);
+            shifts.push(chip.shift);
         }
         let colors = Self::chart_colors(snapshot, &raw_colors);
         let fitted_text = |name: &str, shown: Shown| -> String {
@@ -448,13 +743,14 @@ impl StepFills {
         let opaque = |color: u32, alpha: f64| {
             (color & 0xffffff00) | (alpha.clamp(0., 1.) * 255.).round() as u32
         };
-        for ((chip, name), (&color, &is_on)) in placed
+        for (((chip, name), (&color, &is_on)), &shift) in placed
             .into_iter()
             .zip(&names)
             .zip(colors.iter().zip(&active))
+            .zip(&shifts)
         {
             let rect = Frame {
-                x: frame.x + chip.frame.x,
+                x: frame.x + chip.frame.x + shift,
                 y: frame.y + chip.frame.y,
                 width: chip.frame.width,
                 height: chip.frame.height,

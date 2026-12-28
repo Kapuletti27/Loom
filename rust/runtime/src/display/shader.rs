@@ -1,9 +1,9 @@
 use super::effects::Fields;
+use super::View;
 use super::motion::FRAME;
 use super::scene::{Effect, Pen, Shell, Step};
 use super::theme::Theme;
 use super::timing;
-use crate::identity::InstanceId;
 use crate::layout::tree::Kind;
 use crate::model::Value;
 use crate::values::{Result, Values};
@@ -81,6 +81,7 @@ pub enum TextureFilter {
 pub enum TextureSource {
     Numbers { width: u32, height: u32, values: Arc<[f32]> },
     Element(Arc<str>),
+    Asset(Arc<str>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,15 +256,17 @@ pub struct ShaderPass {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shader {
-    name: Arc<str>,
-    arguments: ShaderArguments,
+    pub(super) name: Arc<str>,
+    pub(super) arguments: ShaderArguments,
+    pub(super) animates_arguments: bool,
+    pub(super) glides: bool,
     animated: bool,
     fills: bool,
     still: bool,
     trusted: bool,
     pub is_partial: bool,
-    passes: Vec<ShaderPass>,
-    blurs: Vec<super::FillBlur>,
+    pub(super) passes: Vec<ShaderPass>,
+    pub(super) blurs: Vec<super::FillBlur>,
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
     textures: [Option<ShaderTexture>; 2],
@@ -302,7 +305,7 @@ pub(super) struct ShaderClock {
     phase: f64,
     last_frame: Option<u32>,
     kick_at: Option<f64>,
-    pub drawn: bool,
+    pub shared: Option<Arc<str>>,
 }
 
 impl ShaderClock {
@@ -464,13 +467,12 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<ShaderTexture
         },
         _ => return Ok(None),
     };
-    for forbidden in ["asset", "glyphs"] {
-        if fields.find(forbidden)?.is_some() {
-            return Ok(None);
-        }
+    if fields.find("glyphs")?.is_some() {
+        return Ok(None);
     }
-    if let Some(element) = fields.find("element")? {
-        let Value::String(id) = element else {
+    let (element, asset) = (fields.find("element")?, fields.find("asset")?);
+    if let Some(named) = element.or(asset) {
+        let Value::String(id) = named else {
             return Ok(None);
         };
         let id = values.string(id)?;
@@ -479,8 +481,9 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<ShaderTexture
                 return Ok(None);
             }
         }
-        let is_named = !id.is_empty() && id.len() <= MAX_TEXTURE_NAME;
-        return Ok(is_named.then(|| ShaderTexture { source: TextureSource::Element(id.into()), wrap, filter }));
+        let is_named = !id.is_empty() && id.len() <= MAX_TEXTURE_NAME && (element.is_none() || asset.is_none());
+        let source = if element.is_some() { TextureSource::Element } else { TextureSource::Asset };
+        return Ok(is_named.then(|| ShaderTexture { source: source(id.into()), wrap, filter }));
     }
     if filter == TextureFilter::Trilinear {
         return Ok(None);
@@ -975,7 +978,7 @@ fn read_textures(
             continue;
         }
         match parse_texture(values, item)? {
-            Some(ShaderTexture { source: TextureSource::Element(_), .. }) if !trusted => {}
+            Some(ShaderTexture { source: TextureSource::Element(_) | TextureSource::Asset(_), .. }) if !trusted => {}
             Some(texture) => out[index] = Some(texture),
             None => partial = true,
         }
@@ -1235,7 +1238,7 @@ impl Shader {
         } else {
             None
         };
-        let mut is_partial = truthy("animatesArgs")? || given("place")?;
+        let mut is_partial = given("place")?;
         if fills {
             is_partial |= (has_instances && instances.is_none()) || given("passes")? || partial_textures;
         } else if name != "mosaic" {
@@ -1251,6 +1254,8 @@ impl Shader {
         Ok(Some(Self {
             name: name.into(),
             arguments: arguments(fields, theme, clamped_limit)?,
+            animates_arguments: truthy("animatesArgs")?,
+            glides: false,
             animated: truthy("animated")? && !(fills && name == "gradient"),
             fills,
             still: truthy("still")?,
@@ -1264,6 +1269,10 @@ impl Shader {
             glyph_atlas,
             is_partial,
         }))
+    }
+
+    pub(super) fn can_glide(&self) -> bool {
+        self.animates_arguments || !self.passes.is_empty() || !self.blurs.is_empty()
     }
 
     pub(super) fn needs_argument(&self, slot: usize, value: [f32; 4]) -> bool {
@@ -1295,21 +1304,21 @@ impl Shader {
         self.fills && BUILTIN_FILLS.contains(&&*self.name)
     }
 
-    pub(super) fn fill(&self, id: InstanceId, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
+    pub(super) fn fill(&self, view: View, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
         if !self.fills {
             return;
         }
         let running = self.animated && !frame.reduces_motion && frame.time.is_some();
-        let clock_name = self.clock.as_ref().and_then(|c| c.name.as_deref());
+        let clock_name = self.clock.as_ref().and_then(|c| c.name.as_ref());
         let (elapsed, moving, wake) = pen
-            .shader_clock(id, clock_name)
+            .shader_clock(view, clock_name)
             .sample(self.clock.as_ref(), frame, running, f64::NEG_INFINITY, f64::INFINITY);
         if moving {
             pen.endless(FRAME);
         } else if let Some(wait) = wake {
             pen.again(wait);
         }
-        let seconds = if self.still && !moving {
+        let seconds = if self.still && !self.animated && !self.glides {
             0.0
         } else {
             (elapsed % LOOP) as f32
@@ -1318,7 +1327,7 @@ impl Shader {
             name: self.name.clone(),
             arguments: self.arguments,
             seconds,
-            moving,
+            moving: moving || self.glides,
             passes: self.passes.clone(),
             blurs: self.blurs.clone(),
             starts: Vec::new(),
@@ -1330,7 +1339,7 @@ impl Shader {
         pen.put(Step::Shader { shell, shader });
     }
 
-    pub(super) fn open(&self, id: InstanceId, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
+    pub(super) fn open(&self, view: View, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
         if self.fills {
             return;
         }
@@ -1339,7 +1348,7 @@ impl Shader {
         if name == "mosaic" && moves && self.animated && frame.reduces_motion {
             return;
         }
-        if name == "grayscale" && self.blurs.is_empty() && self.arguments[0][0] <= 0.0 {
+        if name == "grayscale" && self.blurs.is_empty() && !self.glides && self.arguments[0][0] <= 0.0 {
             return;
         }
         let (starts, columns) = match name {
@@ -1378,13 +1387,9 @@ impl Shader {
             _ => (f64::NEG_INFINITY, f64::INFINITY),
         };
         let running = moves && self.animated && !frame.reduces_motion && frame.time.is_some();
-        let clock_name = self.clock.as_ref().and_then(|c| c.name.as_deref());
-        let (elapsed, moving, wake) = if moves {
-            if let Some(clock) = pen.shader_clock_if(id, clock_name, running) {
-                clock.sample(self.clock.as_ref(), frame, running, start, end)
-            } else {
-                (0.0, false, None)
-            }
+        let clock_name = self.clock.as_ref().and_then(|c| c.name.as_ref());
+        let (elapsed, moving, wake) = if moves && (running || pen.has_shader_clock(view)) {
+            pen.shader_clock(view, clock_name).sample(self.clock.as_ref(), frame, running, start, end)
         } else {
             (0.0, false, None)
         };
@@ -1398,7 +1403,7 @@ impl Shader {
             name: self.name.clone(),
             arguments: self.arguments,
             seconds,
-            moving,
+            moving: moving || self.glides,
             passes: Vec::new(),
             blurs: self.blurs.clone(),
             starts,
@@ -1474,6 +1479,30 @@ mod tests {
         ] {
             assert_eq!(read(&wrong, true), (None, true));
         }
+    }
+
+    #[test]
+    fn a_texture_names_a_picture_of_the_app() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut read = |fields: &[(&str, Input<'_>)], trusted| {
+            let list = Input::List(&[Input::Record(fields)]).value(&constants, &mut arena).unwrap();
+            let ([first, _], _, partial) = read_textures(Values { constants: &constants, arena: &arena }, list, trusted).unwrap();
+            (first, partial)
+        };
+        let gift = [("asset", Input::Text("giftSymbol:7")), ("wrap", Input::Text("repeat")), ("filter", Input::Text("trilinear"))];
+        let made = ShaderTexture {
+            source: TextureSource::Asset("giftSymbol:7".into()),
+            wrap: TextureWrap::Repeat,
+            filter: TextureFilter::Trilinear,
+        };
+        assert_eq!(read(&gift, true), (Some(made), false));
+        assert_eq!(read(&gift, false), (None, false));
+        let long = "e".repeat(201);
+        for name in [Input::Text(""), Input::Text(&long), Input::Int(1)] {
+            assert_eq!(read(&[("asset", name)], true), (None, true));
+        }
+        assert_eq!(read(&[gift[0], ("noise", Input::Int(1))], true), (None, true));
     }
 
     #[test]

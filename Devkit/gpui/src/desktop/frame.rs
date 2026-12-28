@@ -32,6 +32,7 @@ enum Part {
 #[derive(Default)]
 pub struct Kept {
     shape: Option<Shape>,
+    asked: bool,
     title: SharedString,
     color: u32,
     hover: Option<Part>,
@@ -59,6 +60,7 @@ pub fn loom_host_content_inset_bottom() -> f32 {
 
 pub fn swap(kept: &mut Kept) {
     kept.shape = SHAPE.replace(kept.shape);
+    kept.asked = ASKED.replace(kept.asked);
     TITLE_TEXT.with_borrow_mut(|title| std::mem::swap(title, &mut kept.title));
     kept.color = COLOR.replace(kept.color);
     kept.hover = HOVER.replace(kept.hover);
@@ -175,22 +177,32 @@ pub fn moved(position: Point<Pixels>, held: bool, window: &mut Window, cx: &mut 
         }
     }
     let part = (!held || HELD.get().is_some()).then(|| found(position, window, cx)).flatten();
-    if HOVER.replace(part) != part {
-        window.refresh();
-        if part.is_some() {
-            window::left(window, cx);
-        }
-    }
+    hover(part, window, cx);
     part.is_some() || HELD.get().is_some()
 }
 
-pub fn release(position: Point<Pixels>, window: &mut Window, cx: &App) -> bool {
+fn hover(part: Option<Part>, window: &mut Window, cx: &mut App) {
+    let previous = HOVER.replace(part);
+    if previous == part {
+        return;
+    }
+    if matches!(previous, Some(Part::Button(_))) || matches!(part, Some(Part::Button(_))) {
+        window.refresh();
+    } else {
+        window::refresh_cursor(window, cx);
+    }
+    if part.is_some() {
+        window::left(window, cx);
+    }
+}
+
+pub fn release(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
     let Some((part, _)) = HELD.take() else { return false };
     if let Part::Button(button) = part
         && found(position, window, cx) == Some(part)
     {
         match button {
-            WindowButton::Close => window::close(window),
+            WindowButton::Close => window::close(window, cx),
             WindowButton::Minimize => window.minimize_window(),
             WindowButton::Maximize => window.zoom_window(),
         }
@@ -198,10 +210,8 @@ pub fn release(position: Point<Pixels>, window: &mut Window, cx: &App) -> bool {
     true
 }
 
-pub fn exited(window: &mut Window) {
-    if HOVER.take().is_some() {
-        window.refresh();
-    }
+pub fn exited(window: &mut Window, cx: &mut App) {
+    hover(None, window, cx);
 }
 
 fn cursor(edge: ResizeEdge) -> CursorStyle {
@@ -220,21 +230,21 @@ fn ink(color: u32) -> (Hsla, Hsla) {
     (background.into(), text.into())
 }
 
-pub fn fill_below(content: Bounds<Pixels>, window: &mut Window, covered: Pixels) {
-    if covered > px(0.) {
-        return;
-    }
+pub fn fill_below(content: Bounds<Pixels>, window: &mut Window) {
     let below = Bounds::from_corners(content.bottom_left(), window.viewport_size().into());
     if !below.is_empty() {
         window.paint_quad(fill(below, ink(COLOR.get()).0));
     }
 }
 
-pub fn paint(window: &mut Window, cx: &mut App) {
-    let Some(shape) = shown() else { return };
-    if let Some(part) = HOVER.get() {
+pub fn show_cursor(window: &mut Window) {
+    if shown().is_some() && let Some(part) = HOVER.get() {
         window.set_window_cursor_style(if let Part::Edge(edge) = part { cursor(edge) } else { CursorStyle::Arrow });
     }
+}
+
+pub fn paint(window: &mut Window, cx: &mut App) {
+    let Some(shape) = shown() else { return };
     if shape.bare {
         return;
     }
@@ -455,6 +465,89 @@ mod tests {
                 assert_eq!(cursor_at(Some(EXTENT.center()), cx), "PointingHand", "{edge:?}");
             }
         });
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn only_a_button_repaints_the_page_as_the_pointer_crosses_the_frame() {
+        use crate::desktop::stage;
+        use gpui::{Modifiers, MouseExitEvent, RequestFrameOptions};
+        extern "C" fn still(w: f32, h: f32, scale: f32, time: f64) {
+            page_under_the_bar(w, h, scale, time);
+            stage::loom_quad(25., 55., 65., 78., 3., 3., 3., 3., 0x3390ecff, 0., 0);
+        }
+
+        window_with_its_frame(still, gpui::WindowBounds::Windowed(Bounds::new(Point::default(), EXTENT)), |cx, cursor_at| {
+            let close = cx.update(|_, cx| buttons(EXTENT.width, layout(cx))
+                .find(|(button, _)| *button == WindowButton::Close).unwrap().1.center());
+            let at = |x, y| Some(point(px(x), px(y)));
+            assert_eq!(cursor_at(Some(EXTENT.center()), cx), "PointingHand");
+            let quads = |cx: &mut gpui::VisualTestContext| cx.update(|window, _|
+                window.painted_quads().into_iter().map(|q| (q.bounds, q.background)).collect::<Vec<_>>());
+            let plain = quads(cx);
+            let mut was_hot = false;
+            for (position, cursor, hot) in [
+                (at(450., 20.), "Arrow", false),
+                (at(450., 2.), "ResizeUpDown", false),
+                (at(2., 2.), "ResizeUpLeftDownRight", false),
+                (at(2., 300.), "ResizeLeftRight", false),
+                (Some(EXTENT.center()), "PointingHand", false),
+                (at(2., 300.), "ResizeLeftRight", false),
+                (None, "PointingHand", false),
+                (Some(close), "Arrow", true),
+                (at(450., 20.), "Arrow", false),
+                (Some(close), "Arrow", true),
+                (None, "PointingHand", false),
+            ] {
+                let painted = stage::painted_items();
+                if let Some(point) = position {
+                    cx.simulate_mouse_move(point, None, Modifiers::default());
+                } else {
+                    cx.simulate_event(MouseExitEvent { position: point(px(-1.), px(-1.)), ..Default::default() });
+                }
+                if position == at(450., 2.) {
+                    let mut other = Kept::default();
+                    swap(&mut other);
+                    cx.update(|window, _| begin(window));
+                    SHAPE.set(Some(free()));
+                    assert!(shown().is_none());
+                    swap(&mut other);
+                }
+                cx.platform_window().simulate_frame_request(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+                cx.cx.run_until_parked();
+                assert_eq!(cx.cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone()), cursor, "{position:?}");
+                assert_eq!(quads(cx) != plain, hot, "{position:?}");
+                if !was_hot && !hot {
+                    assert_eq!(stage::painted_items(), painted, "{position:?}");
+                }
+                was_hot = hot;
+            }
+        });
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_close_button_asks_first_and_leaves_a_window_that_refuses() {
+        thread_local! {
+            static ASKS: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn refuses(id: u32) -> bool {
+            ASKS.with_borrow_mut(|asks| asks.push(id));
+            false
+        }
+        extern "C" fn agrees(_: u32) -> bool {
+            true
+        }
+        panes::loom_host_on_close(refuses);
+        window_with_its_frame(page_under_the_bar, gpui::WindowBounds::Windowed(Bounds::new(Point::default(), EXTENT)), |cx, cursor_at| {
+            let close = cx.update(|_, cx| buttons(EXTENT.width, layout(cx)).find(|(button, _)| *button == WindowButton::Close).map(|(_, bounds)| bounds.center()));
+            let close = close.unwrap();
+            cursor_at(Some(close), cx);
+            cx.simulate_click(close, gpui::Modifiers::default());
+            assert_eq!(ASKS.take(), [0]);
+            assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
+        });
+        panes::loom_host_on_close(agrees);
     }
 
     #[cfg(feature = "capture")]

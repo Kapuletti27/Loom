@@ -2,51 +2,150 @@ use super::values::reason;
 use crate::{Value, protocol::object, scenario::Scenario};
 use loom_compiler::Document;
 use loom_runtime::{
+    host::TextQueries,
     layout::{
         box_model::Size,
         engine::TextAnswer,
+        flights::Moment,
         page::{PageLayout, TextHost, TextItem},
         tree::Kind,
     },
     model::Frame,
-    session::Session,
+    session::{EvaluatedProperty, Session},
 };
+use std::cell::RefCell;
 
-pub(super) fn measure(text: &str, max_width: f64) -> (f64, usize) {
+pub(super) fn rows(text: &str, max_width: f64) -> impl Iterator<Item = (usize, usize)> {
     let columns = (max_width / 7.).floor().max(1.) as usize;
-    let mut width = 0;
-    let mut lines = 0;
-    for line in text.split('\n') {
-        let count = line.chars().count();
-        width = width.max(count.min(columns));
-        lines += count.div_ceil(columns).max(1);
-    }
+    let mut lines = text.split('\n');
+    let mut line = lines.next();
+    let mut end = 0;
+    std::iter::from_fn(move || {
+        let left = line?;
+        let (row, rest) = if left.len() <= columns {
+            (left, "")
+        } else {
+            let cut = left.char_indices().nth(columns);
+            left.split_at(cut.map_or(left.len(), |(at, _)| at))
+        };
+        end += row.len();
+        line = Some(rest).filter(|rest| !rest.is_empty());
+        if line.is_none() {
+            line = lines.next();
+            end += usize::from(line.is_some());
+        }
+        Some((end, row.chars().count()))
+    })
+}
+
+fn measure(text: &str, max_width: f64) -> (f64, usize) {
+    let (width, lines) = rows(text, max_width).fold((0, 0), |(width, lines), (_, count)| {
+        (width.max(count), lines + 1)
+    });
     (width as f64 * 7., lines)
 }
 
-struct Fallback;
-impl TextHost for Fallback {
-    fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
-        let (width, mut lines) = measure(item.text, max_width);
-        if item.line_limit > 0 {
-            lines = lines.min(item.line_limit as usize)
+#[derive(Clone, Copy)]
+pub enum Fonts {
+    Fixed,
+    Host(fn(&Scenario) -> Box<dyn LayoutHost>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Fallback;
+impl Fallback {
+    pub(super) fn size(self, text: &str, max_width: f64, line_limit: i64) -> (Size, usize) {
+        let (width, mut lines) = measure(text, max_width);
+        if line_limit > 0 {
+            lines = lines.min(line_limit as usize)
         }
+        let size = Size {
+            width: width.min(max_width.max(0.)),
+            height: lines as f64 * 16.,
+        };
+        (size, lines)
+    }
+}
+impl TextHost for Fallback {
+    fn text_lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+    ) -> Option<(f64, usize)> {
+        Some(measure(item.text, width))
+    }
+    fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
         TextAnswer {
-            size: Size {
-                width: width.min(max_width.max(0.)),
-                height: lines as f64 * 16.,
-            },
+            size: self.size(item.text, max_width, item.line_limit).0,
             reusable: true,
         }
     }
     fn image(&mut self, _: &str) -> Size {
         Size::default()
     }
+    fn field_prompt(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        _: &Session<'_>,
+        _: &[EvaluatedProperty],
+    ) -> Option<TextAnswer> {
+        Some(self.text(item, width))
+    }
 }
 
-pub(super) struct Viewport {
+pub trait LayoutHost {
+    fn text_queries(&self) -> Option<TextQueries> {
+        None
+    }
+    fn lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+    ) -> Option<(f64, usize)>;
+    fn show(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut Session<'_>,
+        size: Size,
+        moment: Moment,
+    ) -> Result<(), String>;
+}
+
+impl<T: TextHost> LayoutHost for T {
+    fn text_queries(&self) -> Option<TextQueries> {
+        TextHost::text_queries(self)
+    }
+    fn lines(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+    ) -> Option<(f64, usize)> {
+        self.text_lines(item, width, session)
+    }
+    fn show(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut Session<'_>,
+        size: Size,
+        moment: Moment,
+    ) -> Result<(), String> {
+        session
+            .project(|session| {
+                page.show(session, self, size)?;
+                page.move_scrolls(session, self, size, moment).map(|_| ())
+            })
+            .map_err(reason)
+    }
+}
+
+pub(super) struct Viewport<'a> {
     pub page: PageLayout,
     pub size: Size,
+    host: RefCell<&'a mut dyn LayoutHost>,
 }
 
 pub(super) fn record(frame: Frame) -> Value {
@@ -58,8 +157,13 @@ pub(super) fn record(frame: Frame) -> Value {
     ])
 }
 
-impl Viewport {
-    pub fn new(doc: &Document, scenario: &Scenario) -> Self {
+impl<'a> Viewport<'a> {
+    pub fn new(
+        doc: &Document,
+        scenario: &Scenario,
+        host: &'a mut dyn LayoutHost,
+        backing: Option<f64>,
+    ) -> Self {
         let dim = |key: &str, value: Option<f64>, default: f64| {
             value
                 .or_else(|| {
@@ -75,10 +179,31 @@ impl Viewport {
             height: dim("height", scenario.height, 700.),
         };
         let mut page = PageLayout::default();
+        if let Some(backing) = backing {
+            page.layout.scale = backing;
+        }
         page.layout.right_to_left = scenario.direction.as_deref() == Some("rtl");
         page.theme =
             loom_runtime::display::Theme::standard(scenario.theme.as_deref() == Some("dark"));
-        Self { page, size }
+        Self {
+            page,
+            size,
+            host: RefCell::new(host),
+        }
+    }
+    pub fn lines(
+        &self,
+        session: &Session<'_>,
+        index: usize,
+        text: &str,
+        width: f64,
+    ) -> Option<(f64, usize)> {
+        let item = TextItem {
+            text,
+            line_limit: 0,
+            instance: index as u32,
+        };
+        self.host.borrow_mut().lines(item, width, session)
     }
     pub fn show(
         &mut self,
@@ -86,21 +211,15 @@ impl Viewport {
         now: f64,
         reduces_motion: bool,
     ) -> Result<(), String> {
-        self.page
-            .show(session, &mut Fallback, self.size)
-            .map_err(reason)?;
-        self.page
-            .move_scrolls(
-                session,
-                &mut Fallback,
-                self.size,
-                loom_runtime::layout::flights::Moment {
-                    now,
-                    reduces_motion,
-                },
-            )
-            .map_err(reason)?;
-        Ok(())
+        self.host.get_mut().show(
+            &mut self.page,
+            session,
+            self.size,
+            Moment {
+                now,
+                reduces_motion,
+            },
+        )
     }
     pub fn scrollable(&self, i: usize) -> bool {
         self.page
@@ -108,9 +227,10 @@ impl Viewport {
             .is_some_and(|e| matches!(self.page.layout.n(e).kind, Kind::Scroll | Kind::HScroll))
     }
     pub fn scroll(&mut self, i: usize, distance: f64) -> bool {
-        self.page
-            .element(i)
-            .is_some_and(|e| self.page.scroll_by(e, distance))
+        self.page.element(i).is_some_and(|e| {
+            self.page.cancel_scroll(e);
+            self.page.scroll_by(e, distance)
+        })
     }
     pub fn furthest(&self, i: usize) -> f64 {
         let tree = &self.page.layout.tree;

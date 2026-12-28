@@ -1,4 +1,5 @@
-use super::{Error, TableRange, resources};
+use super::{Error, TableRange, desktop_field, resources};
+use loom_render::{runtime::Size, text::TextPress};
 use resources::{Face, Paragraphs, Row, Span};
 use std::{
     borrow::Cow,
@@ -66,6 +67,18 @@ pub(super) enum Cut {
     Balance,
 }
 
+impl Cut {
+    pub(super) fn named(name: &str) -> Self {
+        match name {
+            "middle" => Self::Middle,
+            "head" | "start" => Self::Start,
+            "clip" => Self::Clip,
+            "balance" => Self::Balance,
+            _ => Self::End,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Cluster {
     advance: f64,
@@ -95,7 +108,7 @@ impl Cluster {
     }
 
     #[inline(always)]
-    fn allowed(self) -> bool {
+    fn allowed(&self) -> bool {
         self.flags & ALLOWED != 0
     }
 }
@@ -392,6 +405,73 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
     cs.len()
 }
 
+fn fit_joined(
+    text: &str,
+    spans: &[Span<'_>],
+    face: Face<'_>,
+    cs: &[Cluster],
+    start: usize,
+    mut end: usize,
+    width: f64,
+) -> Result<usize, Error> {
+    if end <= start
+        || !width.is_finite()
+        || !(splits_run(cs, start, spans) || splits_run(cs, end, spans))
+    {
+        return Ok(end);
+    }
+    let byte = |index: usize| if index == 0 { 0 } else { cs[index - 1].end };
+    while end > start {
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            spans,
+            &[Row { bytes: range(byte(start), byte(end)), cut: None }],
+        )?;
+        if block.measured_line(0, false)?.width <= width || end == start + 1 {
+            return Ok(end);
+        }
+        end = cs[start..end - 1]
+            .iter()
+            .rposition(Cluster::allowed)
+            .map_or(end - 1, |index| start + index + 1);
+    }
+    Ok(end)
+}
+
+// Match Swift's ink correction only when a candidate boundary splits one shaped run.
+fn splits_run(cs: &[Cluster], index: usize, spans: &[Span<'_>]) -> bool {
+    if index == 0 || index >= cs.len() {
+        return false;
+    }
+    let before = &cs[index - 1];
+    let after = &cs[index];
+    if before.allowed() || before.whitespace() || after.whitespace() {
+        return false;
+    }
+    let boundary = before.end;
+    let Some(previous) = boundary.checked_sub(1) else {
+        return false;
+    };
+    let Some(left) = spans.iter().find(|span| {
+        span.bytes.start <= previous && previous < span.bytes.start.saturating_add(span.bytes.count)
+    }) else {
+        return false;
+    };
+    let Some(right) = spans.iter().find(|span| {
+        span.bytes.start <= boundary && boundary < span.bytes.start.saturating_add(span.bytes.count)
+    }) else {
+        return false;
+    };
+    left.attachment.is_none()
+        && right.attachment.is_none()
+        && left.kern == right.kern
+        && left.face.family == right.face.family
+        && left.face.size == right.face.size
+        && left.face.weight == right.face.weight
+        && (left.face.flags & !6) == (right.face.flags & !6)
+}
+
 fn settled(frame: loom_render::Frame, base: [f64; 2], scale: Option<f64>) -> loom_render::Frame {
     let on_pixel = |at: f64| scale.map_or(at, |scale| (at * scale).floor() / scale);
     loom_render::Frame { x: on_pixel(frame.x) + base[0], y: on_pixel(frame.y) + base[1], ..frame }
@@ -474,7 +554,7 @@ pub(super) fn rows(
             },
         };
         let width = width - inset;
-        let end = next(&cs, start, width);
+        let end = fit_joined(text, spans, face, &cs, start, next(&cs, start, width), width)?;
         let is_cut = rows.len() + 1 == limit && end < cs.len() && cut != Cut::Clip;
         let shows_rest = is_cut && matches!(cut, Cut::Middle | Cut::Start) && held(&resolved(&cs, start)[start..]) < width;
         let shown = if shows_rest { cs.len() } else { end };
@@ -573,16 +653,17 @@ pub(super) struct Laid<'a> {
     pub rows: Vec<Row>,
     pub grid: loom_render::text::LineGrid,
     indent: loom_render::text::FirstLineIndent,
-    font: Face<'a>,
+    pub font: Face<'a>,
     end: u32,
     fixed: Option<f64>,
-    spans: Vec<Span<'a>>,
+    pub spans: Vec<Span<'a>>,
     marks: Vec<loom_render::inline::Mark>,
     emoji: Vec<(loom_render::inline::Mark, loom_render::page_paint::ImageRequest<'static>)>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
+    pictured: Vec<TableRange>,
     links: Vec<super::desktop_highlights::Link<'a>>,
-    quotes: Option<super::desktop_quotes::Layout<'a>>,
+    pub quotes: Option<super::desktop_quotes::Layout<'a>>,
     counts: bool,
     cut_width: Option<f64>,
     narrowest: f64,
@@ -591,12 +672,14 @@ pub(super) struct Laid<'a> {
 }
 
 impl<'t> Laid<'t> {
-    pub fn link_at(
+    pub fn press_at(
         &self,
         request: &loom_render::page_text::TextRequest<'_>,
         [x, y]: [f64; 2],
-    ) -> Result<Option<&'t str>, Error> {
-        if self.links.is_empty() && self.quotes.is_none() {
+    ) -> Result<Option<TextPress>, Error> {
+        let link = |target: &str| Ok(Some(TextPress::Link(target.to_owned())));
+        let covers = request.uncovered == 0. && !self.spoilers.is_empty();
+        if self.links.is_empty() && self.quotes.is_none() && !covers {
             return Ok(None);
         }
         let mut widths = Vec::new();
@@ -607,23 +690,25 @@ impl<'t> Laid<'t> {
         };
         let header = self.quotes.as_ref().and_then(|quotes| quotes.link_headers(request).find(|(_, frame)| holds(*frame)));
         if let Some((target, _)) = header {
-            return Ok(Some(target));
+            return link(target);
         }
         let metrics = self.line_metrics()?;
         let lines = self.lines(&metrics, &bands);
-        let mut is_covered = false;
-        lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
-            is_covered |= holds(frame);
-            Ok(())
-        })?;
-        if is_covered {
-            return Ok(None);
+        if covers {
+            let mut is_covered = false;
+            lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
+                is_covered |= holds(frame);
+                Ok(())
+            })?;
+            if is_covered {
+                return Ok(Some(TextPress::Hidden));
+            }
         }
-        for link in &self.links {
+        for shown in &self.links {
             let mut is_here = false;
-            lines.link(link.bytes, |frame| is_here |= holds(frame))?;
+            lines.link(shown.bytes, |frame| is_here |= holds(frame))?;
             if is_here {
-                return Ok(Some(link.target));
+                return link(shown.target);
             }
         }
         Ok(None)
@@ -668,10 +753,30 @@ impl<'t> Laid<'t> {
         Ok(frames)
     }
 
+    pub fn shown_letters(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+    ) -> Result<Vec<loom_render::text::ShownLetter>, Error> {
+        let is_hidden = |span: &&Span<'_>| {
+            let is_picture = || self.pictured.binary_search_by_key(&span.bytes.start, |range| range.start).is_ok();
+            span.bytes.count > 0 && (span.face.color & 255 == 0 || is_picture())
+        };
+        let hidden: Vec<_> = self.spans.iter().filter(is_hidden).map(|span| span.bytes).collect();
+        let mut widths = Vec::new();
+        let measured = self.measured(&mut widths, request.inner.width)?;
+        let bands = self.bands(measured.origin(request), request, &measured)?;
+        let metrics = self.line_metrics()?;
+        self.lines(&metrics, &bands).letters(&request.text, &hidden)
+    }
+
     fn line_metrics(&self) -> Result<Vec<(f64, f64)>, Error> {
-        let ends = self.rows[1..].iter().map(|row| row.bytes.start).chain([self.end]);
-        let metrics = |(row, end)| super::desktop_highlights::line_metrics(&self.spans, row, end, self.font);
-        self.rows.iter().zip(ends).map(metrics).collect()
+        (0..self.rows.len()).map(|line| self.metrics_of(line)).collect()
+    }
+
+    fn metrics_of(&self, line: usize) -> Result<(f64, f64), Error> {
+        let row = self.rows.get(line).ok_or(Error::Index)?;
+        let end = self.rows.get(line + 1).map_or(self.end, |next| next.bytes.start);
+        super::desktop_highlights::line_metrics(&self.spans, row, end, self.font)
     }
 
     fn lines<'a>(
@@ -750,7 +855,7 @@ pub(super) fn lay<'a>(
 ) -> Result<Laid<'a>, Error> {
     use super::{desktop_text, face};
     use loom_render::text::{FirstLineIndent, LineGrid, Value};
-    let font = face(request)?;
+    let mut font = face(request)?;
     let bytes = TableRange {
         start: 0,
         count: request.text.len().try_into().map_err(|_| Error::Limit)?,
@@ -772,11 +877,15 @@ pub(super) fn lay<'a>(
         &mut quotes,
         missing,
     )?;
+    if highlights.iter().any(|mark| mark.shape == super::desktop_highlights::Shape::Strike) {
+        font.flags &= !4;
+    }
     if let Some(dots) = field_lines.and_then(|field| field.dots(font.size.into(), font.weight.into())) {
         for span in &mut spans {
             span.kern = dots.kern as f32;
         }
     }
+    let pictured = inline.iter().map(|picture| spans[picture.span].bytes).collect();
     let mut marks = Vec::new();
     let mut emoji = Vec::new();
     if !inline.is_empty() {
@@ -804,7 +913,11 @@ pub(super) fn lay<'a>(
                 height: asset.map(|asset| asset.size.height),
                 tint: asset.and_then(|asset| asset.tint),
                 emoji: false,
-                shown: if span.face.color & 255 == 0 { 0. } else { 1. },
+                shown: if spoilers.contains(&span.bytes) {
+                    request.uncovered
+                } else {
+                    1.
+                },
             })
         };
         let mut indices = Vec::new();
@@ -852,13 +965,7 @@ pub(super) fn lay<'a>(
             216 => indent = n.unwrap_or(0.),
             139 => {
                 if let Value::String(id) = p.value {
-                    cut = match request.values.string(id).map_err(|_| Error::Index)? {
-                        "middle" => Cut::Middle,
-                        "head" | "start" => Cut::Start,
-                        "clip" => Cut::Clip,
-                        "balance" => Cut::Balance,
-                        _ => Cut::End,
-                    }
+                    cut = Cut::named(request.values.string(id).map_err(|_| Error::Index)?);
                 }
             }
             _ => {}
@@ -889,7 +996,7 @@ pub(super) fn lay<'a>(
     }
     let indent = FirstLineIndent::new(indent, width, request.indents_from_right);
     let quotes = super::desktop_quotes::Quotes { ranges: &quotes, length: bytes.count };
-    let (rows, token_color, cut_width, narrowest, end) = rows(
+    let (mut rows, token_color, cut_width, narrowest, mut end) = rows(
         cache,
         &request.text,
         &spans,
@@ -899,6 +1006,9 @@ pub(super) fn lay<'a>(
         limit,
         cut,
     )?;
+    if field_lines.is_some_and(|field| field.opens_line(&request.text)) {
+        rows.push(Row { bytes: range(bytes.count, bytes.count), cut: None });
+    }
     let metrics = font.metrics()?;
     let ascent = f64::from(metrics.ascent);
     let descent = f64::from(metrics.descent);
@@ -930,6 +1040,10 @@ pub(super) fn lay<'a>(
             Ok::<_, Error>(layout)
         })
         .transpose()?;
+    if let Some(shown) = quotes.as_ref().map(|quotes| quotes.lines()).filter(|shown| *shown < rows.len()) {
+        end = rows[shown].bytes.start;
+        rows.truncate(shown);
+    }
     Ok(Laid {
         counts,
         cut_width,
@@ -946,6 +1060,7 @@ pub(super) fn lay<'a>(
         emoji,
         highlights,
         spoilers,
+        pictured,
         links,
         quotes,
         height,
@@ -953,14 +1068,53 @@ pub(super) fn lay<'a>(
     })
 }
 
-struct FieldBlock(u32);
+pub(super) fn plain<'a>(
+    cache: &mut Paragraphs,
+    text: &str,
+    face: Face<'a>,
+    width: f64,
+    limit: usize,
+) -> Result<Laid<'a>, Error> {
+    let bytes = TableRange { start: 0, count: text.len().try_into().map_err(|_| Error::Limit)? };
+    let spans = vec![Span { bytes, face, gap: 0., kern: 0., attachment: None }];
+    faces(cache, text, spans, face, width, limit, Cut::End)
+}
 
-impl loom_render::page_text::field_geometry::ShapedField for FieldBlock {
-    fn glyph_x(&self, line: usize, byte: usize) -> f64 {
-        crate::desktop::text::loom_text_x(self.0, line as u32, byte as u32).into()
-    }
-
-    fn extents(&self, _: usize, _: std::ops::Range<usize>, _: impl FnMut(std::ops::RangeInclusive<f64>)) {}
+pub(super) fn faces<'a>(
+    cache: &mut Paragraphs,
+    text: &str,
+    spans: Vec<Span<'a>>,
+    face: Face<'a>,
+    width: f64,
+    limit: usize,
+    cut: Cut,
+) -> Result<Laid<'a>, Error> {
+    let (rows, _, cut_width, narrowest, end) =
+        rows(cache, text, &spans, face, width, Inset::First(0.), limit, cut)?;
+    let metrics = face.metrics()?;
+    let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
+    Ok(Laid {
+        counts: false,
+        cut_width,
+        narrowest,
+        block: resources::ShapedText::prepare(text, face, &spans, &rows)?,
+        rows,
+        grid: loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.),
+        indent: loom_render::text::FirstLineIndent::new(0., width, false),
+        font: face,
+        end,
+        fixed: None,
+        spans,
+        marks: Vec::new(),
+        emoji: Vec::new(),
+        pictured: Vec::new(),
+        highlights: Vec::new(),
+        spoilers: Vec::new(),
+        links: Vec::new(),
+        quotes: None,
+        height,
+        descent: f64::from(metrics.descent),
+    })
 }
 
 pub(super) fn shape<'a>(
@@ -1021,7 +1175,7 @@ pub(super) fn shape<'a>(
             &metrics,
             &bands,
             fixed.unwrap_or(*height),
-            measured.origin(request)[0],
+            request.inner.x,
             output,
         )?;
         laid.lines(&metrics, &bands)
@@ -1057,10 +1211,38 @@ pub(super) fn shape<'a>(
             for (mut picture, asset) in pictures.into_iter().zip(assets) {
                 if let Some(asset) = asset {
                     (picture.handle, picture.tint) = (asset.handle, asset.tint);
-                    output.attachment(picture)?;
+                    output.emoji(picture)?;
                 }
             }
         }
+    }
+    if let Some(reveal) = request.reveal {
+        let origin = if quotes.is_some() { request.block_origin(measured.size) } else { measured.origin(request) };
+        let reveal_rows = if quotes.is_some() {
+            bands.clone()
+        } else {
+            laid.bands(origin, request, &measured)?
+        };
+        let metrics = laid.line_metrics()?;
+        let leading = (laid.grid.advance() - *height).max(0.);
+        let reveal_bands = laid
+            .lines(&metrics, &reveal_rows)
+            .reveal_bands(&request.text, reveal, output.view(), leading)?;
+        output.place_reveal_bands(reveal_bands);
+    }
+    if super::desktop_morph::Labels::tracked(request) {
+        let origin = if quotes.is_some() { request.block_origin(measured.size) } else { measured.origin(request) };
+        let mut rows = laid.bands(origin, request, &measured)?;
+        for (row, (ascent, descent)) in rows.iter_mut().zip(laid.line_metrics()?) {
+            (row.ascent, row.descent) = (ascent, descent);
+        }
+        let area = loom_render::Frame {
+            x: request.inner.x,
+            y: origin[1],
+            width: request.inner.width.max(measured.size.width),
+            height: measured.answer(true).size.height,
+        };
+        output.place_bands(loom_render::page_text::TextBands::new(area, &rows));
     }
     if let Some(search) = search {
         let assets = loom_render::page_images::PageImages::resolve_inline(
@@ -1070,8 +1252,8 @@ pub(super) fn shape<'a>(
         let size = measured.answer(true).size;
         let mut origin = search.paint([size.width, size.height], scale, &assets, output)?;
         let area = search.query_area(output);
-        let shape = FieldBlock(block.handle());
-        origin[0] -= output.field_shift(area, [measured.reach.ceil(), size.height], &shape, rows[0].bytes.count as usize, false);
+        let size = Size { width: measured.reach.ceil(), ..size };
+        origin[0] -= desktop_field::shift(output, area, size, block.handle(), rows, &laid.grid, false)[0];
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
     } else if let Some(field) = field_lines {
         let mut origin = measured.origin(request);
@@ -1088,11 +1270,10 @@ pub(super) fn shape<'a>(
         if field.text_field() {
             origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         }
-        if field.single_line() && !field.wraps() {
-            let size = [measured.reach.ceil(), measured.size.height];
-            let shape = FieldBlock(block.handle());
-            let end = rows[0].bytes.count as usize;
-            origin[0] -= output.field_shift(request.inner, size, &shape, end, request.suffix.is_some());
+        if field.editing() || !field.wraps() {
+            let size = Size { width: measured.reach.ceil(), height: measured.size.height };
+            let shift = desktop_field::shift(output, request.inner, size, block.handle(), rows, &laid.grid, request.suffix.is_some());
+            origin = [origin[0] - shift[0], origin[1] - shift[1]];
         }
         if let Some(font) = spans.first().map(|span| span.face)
             && let Some(dots) = field.dots(font.size.into(), font.weight.into())
@@ -1100,7 +1281,12 @@ pub(super) fn shape<'a>(
             let radius = dots.diameter / 2.;
             let id = block.handle();
             for (line, row) in rows.iter().enumerate() {
-                let y = origin[1] + laid.grid.baseline(line) - dots.rise - radius;
+                let baseline = laid.grid.baseline(line);
+                output.line(loom_render::list::TextLine {
+                    opacity: 0.,
+                    ..loom_render::list::TextLine::placed(id, loom_render::text::PlacedLine { line, x: 0., baseline }, origin)?
+                })?;
+                let y = origin[1] + baseline - dots.rise - radius;
                 let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
                 for byte in (0..row.bytes.count).step_by("•".len()) {
                     let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
@@ -1113,6 +1299,8 @@ pub(super) fn shape<'a>(
                         },
                         radius: radius as f32,
                         color: font.color,
+                        covers_text: false,
+                        block: None,
                     })?;
                 }
             }
@@ -1142,7 +1330,10 @@ pub(super) fn shape<'a>(
     } else if laid.counts {
         measured.paint_at(measured.origin(request), request.alignment, request.natural, output)?;
     } else if quotes.is_none() {
-        measured.paint(request, output)?;
+        measured.paint(request, |line| laid.metrics_of(line).ok(), output)?;
+    }
+    if let Some(quotes) = quotes {
+        quotes.fit(request, |line| laid.metrics_of(line).ok(), output);
     }
     if let Some(quotes) = laid.quotes {
         headers.extend(quotes.boxes.into_iter().filter_map(|part| part.title).map(|title| title.block));
@@ -1181,6 +1372,58 @@ mod tests {
     }
 
     #[test]
+    fn joined_non_latin_text_backtracks_to_fit_ink() {
+        crate::desktop::text::tests::install_bundled();
+        let text = "شستصظطضر";
+        let face = Face { family: ".SystemUIFont", size: 16., weight: 400., flags: 0, color: 255 };
+        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
+        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
+        let end = 6;
+        let prefix_end = cs[end - 1].end;
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            &spans,
+            &[Row { bytes: range(0, prefix_end), cut: None }],
+        )
+        .unwrap();
+        let ink = block.measured_line(0, false).unwrap().width;
+        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
+        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
+        let width = (ink + advance) / 2.;
+        assert_eq!(next(&cs, 0, width), end);
+        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
+        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
+        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+    }
+
+    #[test]
+    fn cyrillic_joined_text_backtracks_to_fit_ink() {
+        crate::desktop::text::tests::install_bundled();
+        let text = "ивет";
+        let face = Face { family: ".SystemUIFont", size: 22., weight: 400., flags: 0, color: 255 };
+        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
+        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
+        let end = 3;
+        let prefix_end = cs[end - 1].end;
+        let block = resources::ShapedText::prepare(
+            text,
+            face,
+            &spans,
+            &[Row { bytes: range(0, prefix_end), cut: None }],
+        )
+        .unwrap();
+        let ink = block.measured_line(0, false).unwrap().width;
+        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
+        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
+        let width = (ink + advance) / 2.;
+        assert_eq!(next(&cs, 0, width), end);
+        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
+        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
+        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+    }
+
+    #[test]
     fn a_text_without_letters_draws_one_empty_line() {
         crate::desktop::text::tests::install_bundled();
         let face = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
@@ -1194,6 +1437,58 @@ mod tests {
         measured.place([0.; 2], loom_render::runtime::Align::Start, false, &mut lines).unwrap();
         assert_eq!((plan.len(), lines.len()), (1, 1));
         assert_eq!((measured.size.width, measured.size.height), (0., grid.advance()));
+    }
+
+    #[test]
+    fn text_reveal_bands_clip_multiline_text() {
+        crate::desktop::text::tests::install_bundled();
+        let source = "Hello world\nSecond line";
+        let face = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
+        let laid = plain(&mut Paragraphs::default(), source, face, 200., usize::MAX).unwrap();
+        assert_eq!(laid.rows.len(), 2);
+        let mut widths = Vec::new();
+        let measured = laid.measured(&mut widths, 200.).unwrap();
+        let frame = loom_render::Frame { x: 10., y: 20., width: 200., height: 48. };
+        let mut bands = Vec::new();
+        measured
+            .bands([frame.x, frame.y], loom_render::runtime::Align::Start, false, &mut bands)
+            .unwrap();
+        let metrics = laid.line_metrics().unwrap();
+        let leading = (laid.grid.advance() - laid.height).max(0.);
+        let lines = laid.lines(&metrics, &bands);
+
+        let none = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 0., to: 23., progress: 0.0 }, frame, leading)
+            .unwrap();
+        assert_eq!(none, Some(Vec::new()));
+
+        let line1 = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 5., to: 5., progress: 1.0 }, frame, leading)
+            .unwrap()
+            .unwrap();
+        assert_eq!(line1.len(), 1);
+        assert_eq!(line1[0].x, 0.);
+        assert_eq!(line1[0].y, 0.);
+        assert!(line1[0].width > 0. && line1[0].width < frame.width);
+        assert!(line1[0].height > 0. && line1[0].height < frame.height);
+
+        let line2 = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 18., to: 18., progress: 1.0 }, frame, leading)
+            .unwrap()
+            .unwrap();
+        assert_eq!(line2.len(), 2);
+        assert_eq!(line2[0].x, 0.);
+        assert_eq!(line2[0].y, 0.);
+        assert_eq!(line2[0].width, frame.width);
+        assert_eq!(line2[1].x, 0.);
+        assert!((line2[1].y - line2[0].height).abs() < 1e-6);
+        assert!(line2[1].width > 0. && line2[1].width < frame.width);
+        assert!((line2[1].y + line2[1].height - frame.height).abs() < 1e-6);
+
+        let full = lines
+            .reveal_bands(source, loom_render::runtime::TextReveal { from: 0., to: 23., progress: 1.0 }, frame, leading)
+            .unwrap();
+        assert_eq!(full, None);
     }
 
     #[test]

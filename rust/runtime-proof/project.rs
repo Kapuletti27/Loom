@@ -1,5 +1,7 @@
 #[path = "keyboard_outline.rs"]
 mod keyboard_outline;
+#[path = "tooltips.rs"]
+mod tooltips;
 use super::{
     Binding, Input, Item, Reader, Result, Session, Trust, Value, compare_value, inputs, run_step,
 };
@@ -293,14 +295,14 @@ fn scroll_target(page: &PageLayout, e: u32, area: [f64; 4], x: f64, y: f64, opti
         .find_map(|&child| scroll_target(page, child, area, x - offset.x, y - offset.y, optional))
 }
 
-fn hover(frame: &[u8], page: &mut PageLayout) -> Result<()> {
+fn hover(frame: &[u8]) -> Result<loom_runtime::controls::Point> {
     let mut reader = Reader {
         bytes: frame,
         nodes: vec![],
     };
     let op = reader.parse(0)?;
     if reader.text(op)? != "hover" {
-        return Ok(());
+        return Err("invalid hover".into());
     }
     let arg = reader.parse(0)?;
     let Item::List(args) = &reader.nodes[arg].item else {
@@ -314,8 +316,7 @@ fn hover(frame: &[u8], page: &mut PageLayout) -> Result<()> {
         Item::Scalar(Input::Double(v)) => Ok(v),
         _ => Err("invalid hover".to_string()),
     };
-    page.point_at(Some([number(x)?, number(y)?]));
-    Ok(())
+    Ok(loom_runtime::controls::Point { x: number(x)?, y: number(y)? })
 }
 
 fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size) -> Result<()> {
@@ -483,10 +484,17 @@ struct PureReplies<'a> {
     reader: &'a Reader<'a>,
     scripts: std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<(usize, Input<'a>)>>>,
     clock: std::sync::atomic::AtomicU64,
+    clock_moves_with_frames: bool,
     physics: std::sync::atomic::AtomicU64,
 }
 
 impl PureReplies<'_> {
+    fn begin_event(&self, seconds: f64) {
+        if !self.clock_moves_with_frames {
+            self.set_time(seconds);
+        }
+    }
+
     fn set_time(&self, seconds: f64) {
         self.clock.store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
@@ -716,15 +724,15 @@ impl<'a> Host<'a> {
                 && next_reply.is_none_or(|due| seconds <= due / 1000.0));
             if let Some(seconds) = timer {
                 self.now = seconds * 1000.0;
-                pure.set_time(seconds);
+                pure.begin_event(seconds);
                 session.step(&[Event::Clock(seconds)]).map_err(|e| format!("clock: {e:?}"))?;
             } else if next_reply.is_none_or(|due| due > end) {
                 self.now = end;
-                pure.set_time(end / 1000.0);
+                pure.begin_event(end / 1000.0);
                 return Ok(());
             } else if let Some(due) = next_reply.filter(|&due| due > self.now) {
                 self.now = due;
-                pure.set_time(due / 1000.0);
+                pure.begin_event(due / 1000.0);
                 session.step(&[Event::Clock(due / 1000.0)]).map_err(|e| format!("clock: {e:?}"))?;
             } else {
                 let (_, event) = self.pending.remove(0);
@@ -754,21 +762,32 @@ fn same_input(a: Input<'_>, b: Input<'_>) -> bool {
     }
 }
 
+fn repeated_sources<'a>(calls: impl Iterator<Item = &'a usize> + Clone, items: &[Input<'_>], count: usize) -> bool {
+    let mut pairs = calls.clone().zip(calls.skip(count));
+    (0..count).all(|_| matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b])))
+}
+
 fn replay_calls<'a>(calls: &'a [usize], items: &[Input<'_>], sources: usize) -> impl Iterator<Item = &'a usize> {
     let source = |id: &&usize| matches!(items[**id], Input::List([_, Input::Text("source"), ..]));
+    let theme = |id: &&usize| matches!(items[**id],
+        Input::List([Input::Text("theme.scale" | "theme.components"), Input::Text("source"), _, _, _]));
+    let appended = calls.iter().filter(theme);
+    let total = if sources == 0 { 0 } else { appended.clone().count() };
+    let themes = total / 2;
     let opening = calls.iter()
         .take_while(|id| source(id) || matches!(items[**id], Input::List([_, Input::Text("pure"), ..])))
-        .filter(source);
-    let mut pairs = opening.clone().zip(opening.skip(sources));
-    let repeated = (0..sources).all(|_| {
-        matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b]))
-    });
-    let mut skip = if repeated { sources } else { 0 };
+        .filter(|id| source(id) && !theme(id));
+    let repeated = total == 2 * themes && themes <= sources
+        && repeated_sources(appended, items, themes)
+        && repeated_sources(opening, items, sources - themes);
+    let mut skip = if repeated { sources - themes } else { 0 };
+    let mut skip_theme = if repeated { themes } else { 0 };
     calls.iter().filter(move |id| {
-        if skip == 0 || !source(id) {
+        let remaining = if theme(id) { &mut skip_theme } else { &mut skip };
+        if *remaining == 0 || !source(id) {
             return true;
         }
-        skip -= 1;
+        *remaining -= 1;
         false
     })
 }
@@ -840,7 +859,7 @@ impl Report {
                 return Err("invalid script length".into());
             }
             let pixel_grid = capture.is_some();
-            let window = |points: f64| if pixel_grid { (points * scale).round() / scale } else { points };
+            let window = |points: f64| if pixel_grid { f64::from((points as f32 * scale as f32).round() / scale as f32) } else { points };
             let mut size = Size {
                 width: window(*w),
                 height: window(*h),
@@ -854,6 +873,7 @@ impl Report {
                 reader: &reader,
                 scripts: Default::default(),
                 clock: Default::default(),
+                clock_moves_with_frames: capture.is_some(),
                 physics: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()),
             };
             for &id in replay_calls(calls, items, self.drawing_sources) {
@@ -894,9 +914,9 @@ impl Report {
                     });
                 }
                 let policy = tail.first();
-                if capture.is_some() && kind == Kind::Pure && *name == "p2d.time" && args.is_empty()
-                    && matches!(value, Input::Null) && matches!(policy, None | Some(Input::Null))
-                {
+                let is_idle_physics = *name == "p2d.time" && matches!(value, Input::Null) && matches!(policy, None | Some(Input::Null));
+                let is_mocked_clock = *name == "time.media" && matches!(policy, Some(Input::Text("fixed" | "sequence")));
+                if capture.is_some() && kind == Kind::Pure && args.is_empty() && (is_idle_physics || is_mocked_clock) {
                     continue;
                 }
                 if kind == Kind::Pure && (matches!(policy, Some(Input::Text("sequence"))) ||
@@ -932,7 +952,7 @@ impl Report {
             page.wave_seed = capture.is_some().then_some(1);
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
-            page.row_keep = Some(4.0);
+            page.row_keep = capture.is_none().then_some(4.0);
             page.builds_rows_later = capture.is_some();
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
@@ -948,6 +968,7 @@ impl Report {
             let active = capture.is_some() && std::env::var("LOOM_PROOF_ACTIVE").as_deref() == Ok("1");
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
+            let mut tooltips = tooltips::Tooltips::default();
             for at in 0..*n {
                 let command = packet(stream)?;
                 let text = packet(stream)?;
@@ -958,6 +979,7 @@ impl Report {
                 let result = (|| {
                     let mut asked = Vec::new();
                     let mut consumed = false;
+                    let mut collected = 0;
                     if let Some(s) = session.as_mut() {
                         let mut input = Reader {
                             bytes: &command,
@@ -984,6 +1006,7 @@ impl Report {
                                 let Item::Scalar(Input::Double(end)) = input.nodes[id].item else {
                                     return Err("invalid time".into());
                                 };
+                                let before = s.revision();
                                 host.advance(s, &reader, end * 1000.0, &pure)?;
                                 if capture.is_some() {
                                     let prior = s.effects().len();
@@ -993,10 +1016,18 @@ impl Report {
                                     s.advance_physics(display.drawing(), end).map_err(|e| format!("physics: {e:?}"))?;
                                     s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
                                     host.collect_from(s, &reader, prior)?;
+                                    consumed = s.revision() != before && s.animation_ms() > 0;
+                                    if consumed {
+                                        collected = s.effects().len();
+                                    }
                                 }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
-                            "hover" => hover(&command, &mut page)?,
+                            "hover" => {
+                                let point = hover(&command)?;
+                                page.point_at(Some([point.x, point.y]));
+                                tooltips.hover(&mut page, s, point, host.now / 1000.)?;
+                            }
                             "observe"
                                 if capture.is_some()
                                     && step_name(&text).as_deref() == Some("scrollIfPresent") =>
@@ -1027,7 +1058,7 @@ impl Report {
                                 size = next;
                                 changed
                             });
-                            host.collect(s, &reader)?;
+                            host.collect_from(s, &reader, collected)?;
                             if at == 0 && *rtl {
                                 let doc = s.document();
                                 if let Some(index) = doc.slots.iter().position(|slot| {
@@ -1043,7 +1074,15 @@ impl Report {
                                 }
                             }
                             host.advance(s, &reader, host.now, &pure)?;
+                            let moment = loom_runtime::layout::flights::Moment {
+                                now: host.now / 1000.0,
+                                reduces_motion: false,
+                            };
+                            slides.step(&mut page, moment);
                             page.build_more_rows();
+                            if capture.is_some() {
+                                pure.set_time(host.now / 1000.0);
+                            }
                             for pass in 0..16 {
                                 let prior = s.effects().len();
                                 if capture.is_some() || resized {
@@ -1063,16 +1102,18 @@ impl Report {
                                 }
                             }
                             if capture.is_some() {
-                                let moment = loom_runtime::layout::flights::Moment {
-                                    now: host.now / 1000.0,
-                                    reduces_motion: false,
-                                };
                                 for request in host.scrolls.drain(..) {
                                     page.scroll_to(request);
                                 }
                                 let prior = s.effects().len();
-                                pager_turns = page.move_scrolls(s, measure, size, moment)
-                                    .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
+                                let moved = page.move_scrolls(s, measure, size, moment)
+                                    .map_err(|e| format!("scroll motion: {e:?}"))?;
+                                pager_turns = moved.turns;
+                                moved.strips.into_iter().for_each(|strip| slides.stop(strip));
+                                host.collect_from(s, &reader, prior)?;
+                                let prior = s.effects().len();
+                                slides.start(&mut page, s, measure, size, moment)
+                                    .map_err(|e| format!("slide: {e:?}"))?;
                                 host.collect_from(s, &reader, prior)?;
                             }
                             shown = true;
@@ -1101,6 +1142,7 @@ impl Report {
                             return Err("incomplete runtime display".into());
                         }
                         page.look_for_more(s).map_err(|e| format!("look for more: {e:?}"))?;
+                        let tooltip = tooltips.shown(&mut page, s, host.now / 1000.)?;
                         return capture(self.index, size, &Snapshot {
                             seconds: host.now / 1000.0,
                             session_id: (self.index - at as usize) as u64 + 1,
@@ -1112,6 +1154,9 @@ impl Report {
                             layout: &page,
                             display: &display,
                             access: &[],
+                            viewport: size,
+                            tooltip,
+                            edit_menus: Default::default(),
                         });
                     }
                     let want = Reference::parse(&text, self.index)?;
@@ -1304,6 +1349,26 @@ mod tests {
         let packet = b"57\t-\tstep\tsc2Nyb2xsSWZQcmVzZW50\n57\t@0\tkind\tsroot\n";
         assert_eq!(step_name(packet).as_deref(), Some("scrollIfPresent"));
         assert_eq!(step_name(b"57\t@0\tkind\tsroot\n"), None);
+    }
+
+    #[test]
+    fn drawing_rebind_includes_theme_replies_appended_after_mock_calls() {
+        use Input::{Bool, Int, List, Null, Text};
+        let calls = [
+            List(&[Text("items"), Text("source"), List(&[Bool(false)]), Bool(true), Int(3), Null]),
+            List(&[Text("items"), Text("source"), List(&[Bool(true)]), Bool(true), Int(4), Null]),
+            List(&[Text("go"), Text("action"), List(&[]), Bool(false), Null, Null]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(2)]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(1)]),
+            List(&[Text("theme.components"), Text("source"), List(&[Int(1)]), Bool(true), Int(8)]),
+        ];
+        let replay = |ids: &[usize], count| replay_calls(ids, &calls, count).copied().collect::<Vec<_>>();
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 3], 2), [0, 2, 1, 3]);
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 5, 3, 5], 3), [0, 2, 1, 3, 5]);
+        for order in [[0, 0, 2, 1, 3, 4], [0, 1, 2, 1, 3, 3], [0, 2, 0, 1, 3, 3]] {
+            assert_eq!(replay(&order, 2), order);
+        }
+        assert_eq!(replay(&[0, 0, 2, 1, 3], 2), [0, 0, 2, 1, 3]);
     }
 
     #[test]

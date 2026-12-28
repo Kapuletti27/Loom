@@ -114,7 +114,7 @@ Past the edge of the window the text becomes a drag of the system, also from Loo
 
 `emit("dragFiles", paths)` in `onDrag` lets the pointer take files out of the window, to a folder or another program. `paths` is one path or a list. Missing files are left out, and only a document with `app` trust may do it. The press ends without a tap, and a picture of the pressed view follows the pointer until it leaves the window. A view that prevents capture has no picture. Letting go inside the window drops nothing, except on X11 after the pointer was outside: then a view with `dropKinds("files")` in the window gets the files. `demo/shelf.loom` shows it.
 
-A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. A `LoomView` in a window calls `dragFiles(paths, picture:)` in the same way: the picture is an image with its place in the view, for example from `LoomModalMorph.controlImage`, and without one the pressed view is shown. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
+A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. A `LoomView` in a window calls `dragFiles(paths, picture:)` in the same way: the picture is an image with its place in the view, for example from `LoomModalMorph.controlImage`, and without one the pressed view is shown. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window or is over another window that lies on it. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
 
 With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture drag_out -- --ignored` in `Devkit/gpui` drags files over windows that answer late, refuse them or go away, and over two windows of the same program.
 
@@ -339,7 +339,7 @@ On Windows the program needs a manifest that declares it DPI aware. Without one 
 linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
 ```
 
-With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
+With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray or another window is open, and the program goes on. Menus and tooltips don't count as windows. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon the program ends with its last window, also while the first one is hidden. When the panel that shows the icon is gone, a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
 
 A program that calls `loom_host_start_hidden(true)` before `run` (together with `staysInTray`) starts with its first window hidden, so a start at login shows nothing. On X11 and Windows the window is opened unmapped and is shown by the first thing that activates the program: a click on the icon, its menu, a second start, a notification. On Wayland, where a window can't be left unmapped, it opens shown and is minimized at once where the compositor offers minimize; on one that doesn't, and on the Mac, the first window is shown as in an ordinary start, so no window is ever left that nothing can bring back. If no icon is there after ten seconds, the window is shown. `loom_host_start_hidden` can be called from Swift as it is, since `CLoomHost` is imported.
 
@@ -823,11 +823,11 @@ The handlers of the window hear a press anywhere in the page, also in a frame. O
 
 They hear keys of the page too, on Windows and Linux in the order of the Mac. Escape goes to the window first, and to the page when no handler takes it. While an element of the page fills the screen, Escape only ends that. Ctrl with a letter or a digit goes to the page first, and then to the window unless the page called `preventDefault`. Typing, Tab, the arrows and Ctrl with A, B, C, I, U, V, X, Y or Z stay with the page. Ctrl and the wheel don't change its size. `HostPageKeys.swift` holds this rule for both systems.
 
-The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
+The page is a child window, so it lies above what Loom draws in its place. A modal, a notice or a menu of its window stays visible: `DesktopStage` finds the places that they cover, and `web.rs` cuts them out of the page. While a modal or a menu is open, the page takes no clicks, and Tab doesn't go into it. Tooltips, a `LoomPopoverSurface` and what a document raises with `aboveNatives` still lie under the page. The page and the cuts have square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
 
 `WebViewTests` run the control with local pages from an own scheme and need no network.
 
-On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The rules are in `PlatformLinux`, and `HostWebPage.swift` passes the events on. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there.
+On Linux the pages come from WebKitGTK in a program of its own, `loom-webkit` from `Devkit/webkit`. LoomDesktop starts it on the first use of `webViews` and talks to it over a socket pair, so it doesn't link GTK. The rules are in `PlatformLinux`, and `HostWebPage.swift` passes the events on. The program lies next to `LoomDesktop`, or `LOOM_WEBKIT` names it. Without it, or without WebKitGTK 4.1, `webViews` is `nil`. `package.sh` adds it when the WebKitGTK headers are there. `prefers-color-scheme` in a page follows the theme of the app, not that of the system.
 
 ```sh
 sudo apt-get install libwebkit2gtk-4.1-dev
@@ -837,6 +837,8 @@ cd Devkit/webkit && cargo build --release
 The program draws a page off screen and sends the changed pixels. `gpui/src/desktop/webkit.rs` keeps the picture of each page, and `DesktopStage` draws it in the place of the `WebPane`, so Loom can draw over a page and clip it. The pointer, the wheel and the keys go back as events. When the program ends, its pages fail with an error, and the next page starts it again. A page keeps its data where Windows does, in `Web` in the folder named after the id of the app, below `~/.local/share`. Only its user can open that folder. `HostWebViews` moves the folder of an earlier version there.
 
 The popup of a `<select>` is a Loom menu with the chosen row over the field. Input methods and dead keys work as in Loom's own fields: the helper reports the caret of the focused field, the unfinished text is drawn there, and only the finished text goes to the page, so a page gets no `compositionupdate` events.
+
+A right click opens a Loom menu with what WebKit offers for the text or the link under the pointer: Cut, Copy, Paste, Select All and Copy Link. A page with a menu of its own keeps it.
 
 Pages run only in the sandbox of WebKit, which needs `bwrap` and `xdg-dbus-proxy` and a system that lets `bwrap` make user namespaces. Without them `loom-webkit` says so on standard error and ends, `webViews` is `nil`, and everything else works. Ubuntu 24.04 forbids user namespaces for programs without an AppArmor profile. To allow them for the pages, put this into `/etc/apparmor.d/loom-webkit`, with the path of your copy, and run `sudo apparmor_parser -r /etc/apparmor.d/loom-webkit`:
 
@@ -848,7 +850,7 @@ profile loom-webkit /opt/LoomDesktop/loom-webkit flags=(unconfined) {
 }
 ```
 
-Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
+Not there yet: Tab leaving the page after its last field, touch, files and pictures from the clipboard. A navigation in a frame is reported as one of the page. An address for another program, such as `tg:`, passes only when the page itself asks for it: by a link, a form, a script or a redirect. Before WebKitGTK 2.52 a script of the page can set `location` to one only right after a click in the page. A web address that a frame asks for is a clicked link or a new window only in the ten seconds after a press of a button or a key in the page. A page made with `enableLockdown` loads nothing, because WebKitGTK can't hold it to those rules.
 
 `WebViewTests` in `LinuxPortalTests` need `LOOM_WEBKIT`, a display and the sandbox, `cargo test` in `Devkit/webkit` needs a display and the sandbox.
 
@@ -880,7 +882,7 @@ System dialogs that don't name a window belong to the app window: file panels, o
 
 `swift test --filter LinuxPortalTests` skips the native test by default. In a disposable X session with a portal, set `LOOM_PORTAL_SMOKE` to a program that operates the dialog. It receives the step name and the folder.
 
-`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again.
+`Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again. In window managers that portal is often missing or answers without an effect, so the host also holds the screen itself: with `ScreenSaverSuspend` on X11 and with an idle inhibitor on Wayland, which follows the focus between the windows of the app.
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
 
@@ -896,7 +898,7 @@ Tokens also come from the status icon (`ProvideXdgActivationToken`) and from the
 
 In the other direction the host asks the Wayland compositor for a token when the app opens a link, a file, a folder or a preview, so that the other program can come to the front. The token names the last click or key press of the user in a window of the app, at most 5 seconds old. A compositor that doesn't answer within half a second is not waited for, and the link opens without a token.
 
-`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native test needs a session bus and a headless sway with `focus_on_window_activation focus`:
+`wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native tests need a session bus, `wtype` and a headless sway with `focus_on_window_activation focus`:
 
 ```sh
 GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --features capture sway_tests -- --ignored
@@ -937,6 +939,8 @@ python3 -B Tests/search/check.py swift test --filter SearchTests
 ## Linux media controls
 
 LoomDesktop also shows the current track to the desktop and receives media keys over MPRIS. The Rust host owns the bus name `org.mpris.MediaPlayer2.telegram.instance<pid>` while something is playing or paused, and `MprisMediaControls` decides which commands reach the player.
+
+While something plays, the host also asks the Inhibit portal to keep the computer from going to sleep by itself. The screen may still turn off.
 
 ## Linux location
 

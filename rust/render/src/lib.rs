@@ -29,6 +29,7 @@ pub mod runtime;
 pub mod sampling;
 pub mod stroke;
 pub mod text;
+pub mod token_field;
 pub mod vector;
 
 pub mod picture;
@@ -39,6 +40,8 @@ pub mod scene_lens;
 pub mod scene_pictures;
 pub mod software;
 pub mod step_fills;
+pub mod edit_menu;
+pub mod tooltip;
 
 mod scene_masks;
 pub mod scene_content;

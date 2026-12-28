@@ -4,6 +4,12 @@ use crate::document::Instruction;
 
 pub(super) enum Write<'a> {
     Direct(Input<'a>),
+    Edit {
+        slot: SlotId,
+        head: usize,
+        tail: usize,
+        items: &'a [Input<'a>],
+    },
     Handler {
         expression: ExprId,
         arguments: &'a [Input<'a>],
@@ -21,7 +27,7 @@ impl Event<'_> {
     pub(super) fn keeps_tree(&self) -> bool {
         !matches!(
             self,
-            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Refresh
+            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Reorder { .. } | Self::Refresh
         )
     }
 }
@@ -37,7 +43,9 @@ impl FrameState {
 
     pub(super) fn trade_outcome(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.animation_ms, &mut other.animation_ms);
+        std::mem::swap(&mut self.asked_curve, &mut other.asked_curve);
         std::mem::swap(&mut self.effects, &mut other.effects);
+        std::mem::swap(&mut self.hovered, &mut other.hovered);
         std::mem::swap(&mut self.moved, &mut other.moved);
         std::mem::swap(&mut self.pending, &mut other.pending);
         std::mem::swap(&mut self.timers, &mut other.timers);
@@ -90,10 +98,12 @@ impl Turn<'_, '_> {
             return None;
         }
         let mark = self.state.arena.mark();
+        let recorded = crate::journal::count();
         let mut budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
         self.budget.swap_calls(&mut budget);
         let update = self.update(tree, &written).ok().flatten();
         if update.is_none() {
+            crate::journal::keep(recorded);
             self.state.arena.rewind(mark);
             self.budget.swap_calls(&mut budget);
             self.budget = budget;
@@ -213,6 +223,7 @@ impl Write<'_> {
     pub(super) fn value(&self, turn: &mut Turn<'_, '_>) -> Result<Value> {
         match *self {
             Self::Direct(input) => input.value(&turn.doc.constants, &mut turn.state.arena),
+            Self::Edit { slot, head, tail, items } => turn.edited(slot, head, tail, items),
             Self::Handler {
                 expression,
                 arguments,

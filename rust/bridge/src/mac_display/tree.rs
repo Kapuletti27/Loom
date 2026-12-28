@@ -1,15 +1,66 @@
 use super::Node;
-use loom_runtime::hashing::Map;
-use std::collections::HashSet;
+use loom_runtime::display::Affine;
+use loom_runtime::hashing::{Map, Set};
 
 pub(super) type Key = (u64, u32, u32);
 pub(super) type Place = (Key, Option<usize>);
 
 #[derive(Default)]
+pub(super) struct Ordinals {
+    slots: Vec<(u64, u32, u32, u32)>,
+    round: u32,
+    count: usize,
+}
+
+impl Ordinals {
+    pub(super) fn begin(&mut self) {
+        self.count = 0;
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 || self.slots.len() > 8192 {
+            (self.slots, self.round) = (Vec::new(), 1);
+        }
+    }
+
+    pub(super) fn next(&mut self, identity: u64, kind: u32) -> u32 {
+        if self.count * 2 >= self.slots.len() {
+            let grown = vec![(0, 0, 0, 0); (self.slots.len() * 2).max(256)];
+            for (identity, kind, next, round) in std::mem::replace(&mut self.slots, grown) {
+                if round == self.round {
+                    let at = self.slot(identity, kind);
+                    self.slots[at] = (identity, kind, next, round);
+                }
+            }
+        }
+        let at = self.slot(identity, kind);
+        let slot = &mut self.slots[at];
+        if slot.3 != self.round {
+            *slot = (identity, kind, 0, self.round);
+            self.count += 1;
+        }
+        slot.2 += 1;
+        slot.2 - 1
+    }
+
+    fn slot(&self, identity: u64, kind: u32) -> usize {
+        let mask = self.slots.len() - 1;
+        let hash = (identity.rotate_left(7) ^ u64::from(kind)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut at = (hash >> 32) as usize & mask;
+        while self.slots[at].3 == self.round && (self.slots[at].0, self.slots[at].1) != (identity, kind) {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Tree {
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
-    pub(super) underlays: HashSet<(u64, u64)>,
+    pub(super) underlays: Set<(u64, u64)>,
+    pub(super) exits: Vec<(u64, u32, u32, Affine)>,
+    pub(super) matched: Vec<(u64, u64, u32)>,
+    pub(super) entered: Vec<(u64, loom_motion::element_transition::Pose)>,
+    pub(super) left: Vec<super::leaving::Left>,
     pub(super) labels: Vec<String>,
     pub(super) child_lists: Vec<Vec<u64>>,
     pub(super) stop_lists: Vec<Vec<[f64; 5]>>,
@@ -44,7 +95,14 @@ impl Tree {
         (key, self.places.get(index).is_some_and(|place| place.0 == key).then_some(index))
     }
 
+    #[inline(always)]
     pub(super) fn add(&mut self, id: u64, node: Node, place: Place) {
+        if self.nodes.len() == self.nodes.capacity() && self.nodes.len() >= 256 {
+            self.nodes.reserve_exact(self.nodes.len() / 4);
+        }
+        if self.places.len() == self.places.capacity() && self.places.len() >= 256 {
+            self.places.reserve_exact(self.places.len() / 4);
+        }
         self.places.push(place);
         self.nodes.push((id, node));
     }
@@ -70,26 +128,35 @@ impl Tree {
         self.child_lists.clear();
         self.stop_lists.clear();
         self.operand_lists.clear();
-        while let Some((_, mut node)) = self.nodes.pop() {
+        for (_, node) in self.nodes.iter_mut().rev() {
             if node.style.kind == 9 && (1..=256).contains(&node.name.capacity()) && self.labels.len() < 256 {
-                node.name.clear();
-                self.labels.push(node.name);
+                let mut name = std::mem::take(&mut node.name);
+                name.clear();
+                self.labels.push(name);
             }
             if (1..=4096).contains(&node.children.capacity()) && self.child_lists.len() < 512 {
-                node.children.clear();
-                self.child_lists.push(node.children);
+                let mut children = std::mem::take(&mut node.children);
+                children.clear();
+                self.child_lists.push(children);
             }
             if (1..=64).contains(&node.stops.capacity()) && self.stop_lists.len() < 256 {
-                node.stops.clear();
-                self.stop_lists.push(node.stops);
+                let mut stops = std::mem::take(&mut node.stops);
+                stops.clear();
+                self.stop_lists.push(stops);
             }
             if (1..=256).contains(&node.operands.capacity()) && self.operand_lists.len() < 256 {
-                node.operands.clear();
-                self.operand_lists.push(node.operands);
+                let mut operands = std::mem::take(&mut node.operands);
+                operands.clear();
+                self.operand_lists.push(operands);
             }
         }
+        self.nodes.clear();
         self.places.clear();
         self.underlays.clear();
+        self.exits.clear();
+        self.matched.clear();
+        self.entered.clear();
+        self.left.clear();
         self
     }
 }
@@ -105,6 +172,22 @@ mod tests {
             tree.add(id as u64, Node::default(), (*key, None));
         }
         tree
+    }
+
+    #[test]
+    fn ordinals_count_like_a_map() {
+        let (mut counts, mut seed) = (Ordinals::default(), 9u64);
+        for round in 0..40 {
+            counts.begin();
+            let mut expected = Map::<(u64, u32), u32>::default();
+            for _ in 0..round * 40 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let (identity, kind) = ((seed >> 33) % 700, (seed >> 50) as u32 % 3);
+                let next = expected.entry((identity, kind)).or_insert(0);
+                assert_eq!(counts.next(identity, kind), *next);
+                *next += 1;
+            }
+        }
     }
 
     #[test]

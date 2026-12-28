@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::{allowed, offered_actions, text_links},
+    access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields, tokens},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -24,7 +24,7 @@ impl Writer {
     pub(super) fn u32(&mut self, n: u32) -> Option<()> {
         self.put(&n.to_le_bytes())
     }
-    fn u64(&mut self, n: u64) -> Option<()> {
+    pub(super) fn u64(&mut self, n: u64) -> Option<()> {
         self.put(&n.to_le_bytes())
     }
     pub(super) fn count(&mut self, n: usize) -> Option<()> {
@@ -313,6 +313,53 @@ fn access_rows(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
+pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtime::session::Instance]) -> Option<Vec<u8>> {
+    let mut w = Writer(b"LPI1\x06".to_vec());
+    w.count(rows.len())?;
+    for row in rows {
+        w.byte(6)?;
+        w.count(16)?;
+        let identity = instances.get(row.instance as usize)?.identity.0 as i64;
+        for number in [identity, row.part.into(), row.role as i64, row.allowed.0.into()] {
+            w.byte(3)?;
+            w.u64(number as u64)?;
+        }
+        for state in [Some(row.is_enabled), row.on, row.is_selected] {
+            w.byte(state.map_or(0, |is_on| 1 + is_on as u8))?;
+        }
+        let numbers = |w: &mut Writer, all: &[f64]| all.iter().try_for_each(|&n| w.byte(4).and_then(|_| w.floats(&[n])));
+        numbers(&mut w, &[row.frame.x, row.frame.y, row.frame.width, row.frame.height])?;
+        w.byte(6)?;
+        w.count(row.range.map_or(0, |range| range.len()))?;
+        numbers(&mut w, row.range.as_ref().map_or(&[], |range| range))?;
+        for text in [&row.label, &row.value, &row.help] {
+            w.byte(5)?;
+            w.string(text)?;
+        }
+        w.byte(6)?;
+        w.count(row.actions.len())?;
+        for name in &row.actions {
+            w.byte(5)?;
+            w.string(name)?;
+        }
+    }
+    Some(w.0)
+}
+
+pub(super) fn speech(speech: &loom_runtime::access::Speech) -> Option<Vec<u8>> {
+    let mut w = Writer(b"LPA1".to_vec());
+    w.count(speech.lines.len())?;
+    for (part, text) in &speech.lines {
+        w.u32(*part)?;
+        w.string(text)?;
+    }
+    w.byte(speech.next.is_some() as u8)?;
+    if let Some(next) = speech.next {
+        w.floats(&[next])?;
+    }
+    Some(w.0)
+}
+
 pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPX1".to_vec());
     w.u64(s.session_id)?;
@@ -336,7 +383,12 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
         }
         w.byte(node.focused as u8)?;
         w.u32(allowed(s.session, node).ok()?.0)?;
-        let actions = offered_actions(s.session, s.layout, node.instance).ok()?;
+        let bar = node.scroll_bar(s.layout);
+        let actions = if node.has_actions() {
+            offered_actions(s.session, s.layout, node.instance).ok()?
+        } else {
+            Vec::new()
+        };
         w.count(actions.len())?;
         for action in actions {
             let (kind, index) = match action.action {
@@ -344,10 +396,17 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 AccessAction::Swipe(place) => (4, place),
                 AccessAction::MoveBack => (5, 0),
                 AccessAction::MoveForward => (5, 1),
+                AccessAction::Chart(index) => (13, index),
                 AccessAction::Press
                 | AccessAction::Increment
                 | AccessAction::Decrement
-                | AccessAction::Link(_) => return None,
+                | AccessAction::ScrollTo(_)
+                | AccessAction::Link(_)
+                | AccessAction::Segment(_)
+                | AccessAction::StepField(..)
+                | AccessAction::SetField(..)
+                | AccessAction::Token(_)
+                | AccessAction::Reveal(_) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;
@@ -361,6 +420,51 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.string(&link.text)?;
             w.string(&link.target)?;
             w.byte(link.is_answered as u8)?;
+        }
+        let split = segments(s.session, s.layout, s.display.drawing(), node).ok()?;
+        w.u32(split.allowed.0)?;
+        w.count(split.items.len())?;
+        for segment in split.items {
+            w.string(&segment.title)?;
+            w.byte(segment.is_selected as u8)?;
+            w.byte(segment.frame.is_some() as u8)?;
+            if let Some(frame) = segment.frame {
+                w.rect(frame)?;
+            }
+        }
+        if let Some(position) = bar {
+            w.floats(&[position.page_percent()])?;
+            w.byte(position.horizontal as u8)?;
+        }
+        if node.role == Role::CodeField {
+            let cells = code_cells(s.session, s.layout, node).ok()?;
+            w.u32(cells.allowed.0)?;
+            w.count(cells.items.len())?;
+            for cell in cells.items {
+                w.string(&cell.label)?;
+                w.string(&cell.value.map_or(String::new(), |digit| digit.to_string()))?;
+                w.byte(cell.is_focused as u8)?;
+                w.rect(cell.frame)?;
+            }
+        }
+        if node.role == Role::TimePicker {
+            let fields = time_fields(s.session, s.layout, node).ok()?;
+            w.u32(fields.allowed.0)?;
+            w.count(fields.items.len())?;
+            for field in fields.items {
+                w.string(&field.label)?;
+                w.floats(&[field.value as f64, field.limit as f64])?;
+                w.byte(field.is_focused as u8)?;
+            }
+        }
+        if node.role == Role::Tokens {
+            let tokens = tokens(s.session, s.layout, node).ok()?;
+            w.u32(tokens.allowed.0)?;
+            w.count(tokens.items.len())?;
+            for token in tokens.items {
+                w.string(&token.title)?;
+                w.byte(token.is_selected as u8)?;
+            }
         }
     }
     Some(w.0)

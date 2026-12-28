@@ -1,4 +1,6 @@
-mod border;
+mod counters;
+mod steps;
+mod wave;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
@@ -6,25 +8,36 @@ mod glass_tests;
 #[cfg(test)]
 mod copy_tests;
 #[cfg(test)]
+mod leaving_tests;
+#[cfg(test)]
+mod loop_tests;
+#[cfg(test)]
 mod shader_tests;
+#[cfg(test)]
+mod grid_tests;
 #[cfg(test)]
 mod slide_tests;
 mod particles;
 pub(crate) mod panels;
 pub(crate) mod files;
+pub(crate) mod fits;
+mod leaving;
 mod places;
 mod slide;
 mod tree;
+mod vectors;
 pub(crate) use slide::{inside, slide};
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{Affine, AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
-use loom_runtime::hashing::Map;
+use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::hashing::{Map, Set};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
+use loom_runtime::session::EvaluatedProperty;
+use loom_runtime::values::Values;
 use std::{collections::HashMap, sync::Mutex};
 
 #[repr(C)]
@@ -152,18 +165,21 @@ struct Node {
     resource: u64,
     identity: u64,
     instance: u32,
+    resource_instance: u32,
     look: u64,
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
     path: PathRows,
+    looped: Option<Box<(Loop, LoopPart)>>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
+    is_leaving: bool,
 }
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -173,6 +189,7 @@ impl Node {
 
 #[derive(Default)]
 struct Presenter {
+    direct_controls: bool,
     stamp: Option<(u64, u64, u64, u64)>,
     keys: LayerKeys,
     next: u64,
@@ -183,22 +200,25 @@ struct Presenter {
     panels: panels::Panels,
     in_panel: bool,
     scene: Scene,
+    vectors: vectors::Cache,
+    counters: counters::Cache,
     reason: String,
     spare: Tree,
-    counts: Map<(u64, u32), u32>,
+    counts: tree::Ordinals,
     routes: Vec<u64>,
+    held: Vec<u64>,
     first_child: Map<(usize, u32), (usize, u64)>,
     by_place: Map<tree::Key, usize>,
     by_id: Map<u64, usize>,
     inside: Map<u64, bool>,
-    inherited_look: Map<u32, Option<(u64, u16)>>,
-    look_trail: Vec<u32>,
+    looks: crate::page::host::Looks,
     groups: Vec<(usize, usize, usize)>,
     gone: Vec<bool>,
     changes: Vec<usize>,
     moves: Vec<usize>,
     orders: Vec<usize>,
     slides: Vec<usize>,
+    marks: Vec<u32>,
 }
 
 fn recycle_vec<T>(vec: &mut Vec<T>, limit: usize) {
@@ -243,8 +263,13 @@ impl Drop for Presenter {
     }
 }
 
-fn open() -> LoomBridgeAnswer {
+pub(crate) fn open() -> LoomBridgeAnswer {
+    open_with_controls(false)
+}
+
+pub(crate) fn open_with_controls(direct_controls: bool) -> LoomBridgeAnswer {
     let mut presenter = Presenter::default();
+    presenter.direct_controls = direct_controls;
     if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
         (presenter.spare.nodes, presenter.spare.places, presenter.scene.commands) = buffers;
     }
@@ -259,15 +284,22 @@ fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) ->
 }
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
-    let (bytes, length) = if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
+    let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
+        let mut rows = node.path.as_slice().to_vec();
+        rows.extend(looped.0.rows(looped.1));
+        rows
+    });
+    let (bytes, length) = if let Some(rows) = &looped {
+        (rows.as_ptr().cast(), rows.len() * size_of::<[f64; 7]>())
+    } else if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
-    } else if event == 2 && !node.operands.is_empty() {
+    } else if (event == 2 || event == 0 && node.style.kind == FIN_CYCLE) && !node.operands.is_empty() {
         (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
     } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
-    } else if event == 2 && matches!(node.style.kind, 20 | 21) {
+    } else if event == 2 && matches!(node.style.kind, 20 | 21) || event == 0 && node.style.kind == VECTOR_BITMAP {
         (
             node.path.as_ptr().cast(),
             node.path.len() * size_of::<[f64; 7]>(),
@@ -280,7 +312,7 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         event,
         id,
         node.identity,
-        node.instance,
+        if event == 0 && node.resource_instance != 0 { node.resource_instance } else { node.instance },
         &node.style,
         bytes,
         length,
@@ -290,14 +322,17 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
 }
 
 fn snapped(frame: Frame, scale: f64) -> Frame {
-    let edge = |v: f64| (v * scale).round() / scale;
-    let (x, y) = (edge(frame.x), edge(frame.y));
-    Frame {
-        x,
-        y,
-        width: (edge(frame.x + frame.width) - x).max(0.),
-        height: (edge(frame.y + frame.height) - y).max(0.),
+    let mut placed = Grid { backing: scale, factor: 1. }.snapped(frame);
+    let leading = |v: f64| (v * scale + 0.5).floor() / scale;
+    if frame.x < 0. && frame.width > 0. && (frame.width * scale).fract() == 0. {
+        placed.x = leading(frame.x);
+        placed.width = frame.width;
     }
+    if frame.y < 0. && frame.height > 0. && (frame.height * scale).fract() == 0. {
+        placed.y = leading(frame.y);
+        placed.height = frame.height;
+    }
+    placed
 }
 
 fn wallpaper_axis(
@@ -490,9 +525,6 @@ fn read_shimmer_band(
     if values.string(kind).ok()? != "shimmer" {
         return None;
     }
-    if find("outside").is_some_and(|v| v != Value::Null) {
-        return None;
-    }
     let Value::List(range) = find("colors")? else { return None };
     let items = values.list(range).ok()?;
     if items.len() < 2 {
@@ -548,9 +580,14 @@ const LOWER_ROOT: u64 = u64::MAX;
 const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
+const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
+const FIN_CYCLE: u32 = 47;
+const ROTATING_ARC: u32 = 48;
+const VECTOR_BITMAP: u32 = 49;
+const HELD: u32 = 50;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -592,8 +629,8 @@ fn roots(routes: usize) -> impl Iterator<Item = u64> {
 #[derive(Default)]
 struct Planes {
     routes: Vec<u64>,
-    known: HashMap<u32, usize>,
-    copies: HashMap<(usize, usize), Option<usize>>,
+    known: Map<u32, usize>,
+    copies: Map<(usize, usize), Option<usize>>,
 }
 
 impl Planes {
@@ -634,6 +671,43 @@ impl Planes {
             self.known.insert(index, plane);
         }
         plane
+    }
+
+    fn under(
+        &mut self,
+        tree: &mut Tree,
+        groups: &[(usize, usize, usize)],
+        plane: usize,
+        reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+    ) -> Option<Option<usize>> {
+        let mut place = Some(plane);
+        for &(_, group, _) in &groups[1..] {
+            let Some(under) = place else { break };
+            place = if let Some(&known) = self.copies.get(&(group, plane)) {
+                known
+            } else {
+                let source = &tree.nodes.get(group)?.1;
+                let copy = Self::copy(&source.style).map(|style| Node {
+                    identity: source.identity,
+                    instance: source.instance,
+                    operands: source.operands.clone(),
+                    looped: source.looped.clone(),
+                    style,
+                    ..Node::default()
+                });
+                let made = if let Some(copy) = copy {
+                    let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
+                    tree.add(id, copy, found);
+                    tree.push_child(under, id)?;
+                    Some(tree.nodes.len() - 1)
+                } else {
+                    None
+                };
+                self.copies.insert((group, plane), made);
+                made
+            };
+        }
+        Some(place)
     }
 
     fn copy(style: &Style) -> Option<Style> {
@@ -684,12 +758,13 @@ impl Copies {
 }
 
 #[derive(Default)]
-struct Pins {
-    known: HashMap<u32, Option<u32>>,
+struct Pins<'a> {
+    held: &'a [u64],
+    known: Map<u32, Option<u32>>,
     open: Option<(u32, usize)>,
 }
 
-impl Pins {
+impl Pins<'_> {
     fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> Option<u32> {
         let mut next = Some(instance);
         let mut pin = None;
@@ -702,7 +777,7 @@ impl Pins {
             path.push(index);
             let props = item.properties.slice(session.properties()).unwrap_or_default();
             let last = props.iter().rev().find(|p| p.action.is_none() && p.key == ROW_PIN);
-            if last.is_some_and(|p| p.value != Value::Null) {
+            if last.is_some_and(|p| p.value != Value::Null) || self.held.contains(&item.identity.0) {
                 pin = Some(index);
                 break;
             }
@@ -761,6 +836,23 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
+fn artwork_frame(commands: &[loom_runtime::display::Command], instance: u32) -> Option<Frame> {
+    let mut frame = None;
+    for cmd in commands {
+        let next = match cmd.step {
+            Step::Group { effect: Effect::Opacity(_) | Effect::Blur(_), .. } if cmd.instance == instance => continue,
+            Step::Fill { shell, .. } | Step::Shade { shell, .. } | Step::Border { shell, .. } => shell.frame,
+            Step::Path { frame, .. } => frame,
+            Step::Content(op) => op.frame(),
+            _ => return None,
+        };
+        if frame.replace(next).is_some_and(|previous| previous != next) {
+            return None;
+        }
+    }
+    frame
+}
+
 fn plain_blur(cmd: &loom_runtime::display::Command) -> Option<Shell> {
     match cmd.step {
         Step::Backdrop { shell, filter } if filter.plate().is_none() && filter.fade().is_none() => Some(shell),
@@ -792,12 +884,49 @@ fn own_blur(commands: &[loom_runtime::display::Command], start: usize) -> Option
     }
 }
 
+fn mixed(mode: Mixing, props: &[EvaluatedProperty], values: Values<'_>) -> Option<(u32, String)> {
+    Some(match mode {
+        Mixing::DestinationOut => (0, "destinationOut".into()),
+        Mixing::Copy => (0, "copy".into()),
+        Mixing::SourceOut => (1, "CISourceOutCompositing".into()),
+        Mixing::Mode { linear, .. } => {
+            let blend = props
+                .iter()
+                .rev()
+                .find(|p| p.key == 86 && p.action.is_none())?;
+            let Value::String(id) = blend.value else {
+                return None;
+            };
+            let name = values.string(id).ok()?;
+            if linear {
+                let (first, rest) = name.split_at_checked(1)?;
+                (
+                    1,
+                    format!("CI{}{rest}BlendMode", first.to_ascii_uppercase()),
+                )
+            } else {
+                (0, name.into())
+            }
+        }
+    })
+}
+
 impl Presenter {
     fn collect(
         &mut self,
         s: Snapshot<'_, '_>,
         scale: f64,
         command: &mut Option<(usize, u32, u32)>,
+    ) -> Option<Tree> {
+        self.collect_frame(s, scale, command, None)
+    }
+
+    fn collect_frame(
+        &mut self,
+        s: Snapshot<'_, '_>,
+        scale: f64,
+        command: &mut Option<(usize, u32, u32)>,
+        mut labels: Option<&mut crate::page::ControlResources<'_>>,
     ) -> Option<Tree> {
         let Some(scene) = s.layout.native_display_scene(s.display, &mut self.scene) else {
             self.reason = "Incomplete display scene".into();
@@ -811,23 +940,16 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        let mut outside_shimmers = std::collections::HashSet::new();
-        let mut gradient_tracks = std::collections::HashSet::new();
+        let mut gradient_tracks = Set::default();
         if !scene.missing.is_empty() {
             const KEYFRAMES: u16 = 72;
-            const GRADIENT: u16 = 75;
             const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
             const SHADER: u16 = 135;
-            let native: std::collections::HashSet<_> = scene
+            let native: Set<_> = scene
                 .commands
                 .iter()
                 .filter_map(|cmd| match cmd.step {
-                    Step::Fill { .. }
-                        if s.session.instances().get(cmd.instance as usize)?.kind == Kind::Rect as u8 =>
-                    {
-                        Some((cmd.element, GRADIENT))
-                    }
                     Step::Shade { .. } => {
                         let item = s.session.instances().get(cmd.instance as usize)?;
                         if item.kind != Kind::Rect as u8 {
@@ -863,9 +985,7 @@ impl Presenter {
                     self.reason = format!("Missing display operands {key:#x} at element {element}");
                     return None;
                 }
-                if key == GRADIENT {
-                    outside_shimmers.insert(element);
-                } else if key == KEYFRAMES {
+                if key == KEYFRAMES {
                     gradient_tracks.insert(element);
                 }
             }
@@ -900,26 +1020,24 @@ impl Presenter {
                 }
             }
         }
-        let mut path = if self.keys.planes || self.keys.pins || !self.routes.is_empty() {
+        let has_pins = self.keys.pins || !self.held.is_empty();
+        let mut path = if self.keys.planes || has_pins || !self.routes.is_empty() {
             Vec::with_capacity(s.session.instances().len() + 1)
         } else {
             Vec::new()
         };
         let mut planes = Planes { routes: self.routes.clone(), ..Planes::default() };
-        let mut pins = Pins::default();
+        let mut pins = Pins { held: &self.held, ..Pins::default() };
         let mut groups = std::mem::take(&mut self.groups);
         groups.clear();
         groups.push((scene.commands.len(), 0usize, 0usize));
-        self.counts.clear();
+        self.counts.begin();
         let mut near = tree.nodes.len();
         let mut all = std::mem::take(&mut self.by_place);
-        let mut inherited_look = std::mem::take(&mut self.inherited_look);
-        let mut look_trail = std::mem::take(&mut self.look_trail);
+        self.looks.begin(&s);
         let mut copies = Copies::default();
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
-            let ordinal = self.counts.entry((identity, kind)).or_insert(0);
-            let key = (identity, kind, *ordinal);
-            *ordinal += 1;
+            let key = (identity, kind, self.counts.next(identity, kind));
             let before = self.previous.find(key, near, &mut all);
             let id = if let Some(at) = before {
                 near = at + 1;
@@ -930,30 +1048,31 @@ impl Presenter {
             };
             Some(((key, before), id))
         };
-        let mut stencil_starts = HashMap::new();
+        let mut stencil_starts = Map::default();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
         let track_underlays = if initial { self.keys.sides } else { !self.previous.underlays.is_empty() };
         let mut first_child = std::mem::take(&mut self.first_child);
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut absorbed = std::collections::HashSet::new();
+        let mut absorbed = Set::default();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut dust_budget = particles::PIXEL_BUDGET;
-        let mut shimmer_done = std::collections::HashSet::new();
-        let mut native_controls = std::collections::HashSet::new();
+        let mut shimmer_done = Set::default();
+        let mut native_controls = Set::default();
         let page = PagePaint::new(s.session);
         let mut containers = Vec::with_capacity(scene.glass_groups.len());
-        let glass: HashMap<usize, _> = scene
+        let glass: Map<usize, _> = scene
             .glass
             .iter()
             .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
             .collect();
+        let mut raster_pixels = 16usize << 20;
         let mut painted = 0;
         let mut blurred = None;
         let mut last_blur = 0;
-        let mut around_blurs = std::collections::HashSet::new();
+        let mut around_blurs = Set::default();
         for (at, cmd) in scene.commands.iter().enumerate().filter(|(_, cmd)| plain_blur(cmd).is_some()) {
             last_blur = at;
             let mut around = s.session.instances().get(cmd.instance as usize)?.parent;
@@ -961,8 +1080,19 @@ impl Presenter {
                 around = s.session.instances().get(instance as usize)?.parent;
             }
         }
+        let mut marks = std::mem::take(&mut self.marks);
+        let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
+        let blank = Tree::default();
+        let known = if initial { &blank } else { &self.previous };
+        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
+            if marked > 0 && i <= marked {
+                marks.push(tree.nodes.len() as u32);
+            }
+            if leaving.waits(i) {
+                leaving.open(i, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            }
             let letters;
             let (cmd, shown_letters) = if let Step::Letters { text, copy, frame, color, align } = cmd.step {
                 letters = loom_runtime::display::Command { step: Step::Content(Op::Text { frame, color, align }), ..*cmd };
@@ -973,12 +1103,16 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
+            if leaving.waits(i) {
+                leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
             if i < painted || absorbed.remove(&i) {
                 continue;
             }
             if matches!(cmd.step, Step::Shadow { .. } | Step::Group { .. })
                 && let Some(own) = own_blur(&scene.commands, i)
+                && (i..own.at).all(|at| scene.loop_at(at).is_none())
             {
                 painted = own.at;
                 blurred = Some(own);
@@ -1004,33 +1138,7 @@ impl Presenter {
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
                 } else if plane != 0 && inside == 0 {
-                    let mut place = Some(plane);
-                    for &(_, group, _) in &groups[1..] {
-                        let Some(under) = place else { break };
-                        place = if let Some(&known) = planes.copies.get(&(group, plane)) {
-                            known
-                        } else {
-                            let source = &tree.nodes.get(group)?.1;
-                            let copy = Planes::copy(&source.style).map(|style| Node {
-                                identity: source.identity,
-                                instance: source.instance,
-                                operands: source.operands.clone(),
-                                style,
-                                ..Node::default()
-                            });
-                            let made = if let Some(copy) = copy {
-                                let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
-                                tree.add(id, copy, found);
-                                tree.push_child(under, id)?;
-                                Some(tree.nodes.len() - 1)
-                            } else {
-                                None
-                            };
-                            planes.copies.insert((group, plane), made);
-                            made
-                        };
-                    }
-                    if let Some(place) = place {
+                    if let Some(place) = planes.under(&mut tree, &groups, plane, &mut reserve)? {
                         parent = place;
                     } else {
                         plane = 0;
@@ -1038,7 +1146,7 @@ impl Presenter {
                 }
             }
             pins.open = pins.open.filter(|open| i < open.1);
-            if self.keys.pins && pins.open.is_none() && let Some(pin) = pins.of(s.session, cmd.instance, &mut path) {
+            if has_pins && pins.open.is_none() && let Some(pin) = pins.of(s.session, cmd.instance, &mut path) {
                 let mut end = i + 1;
                 while scene.commands.get(end).is_some_and(|next| pins.of(s.session, next.instance, &mut path) == Some(pin)) {
                     end += 1;
@@ -1048,8 +1156,12 @@ impl Presenter {
                 let mut style = Style { kind: PINNED, ..Style::default() };
                 style.rect(canvas);
                 style.args = [f64::from(owner.node.0), f64::from(name(s.session.instances(), pin as usize)), 0., 0., 0., 0.];
+                if self.held.contains(&owner.identity.0) {
+                    style.kind = HELD;
+                    style.rect(snapped(frame_on_page(&s.layout.layout.tree, s.layout.element(pin as usize)?), scale));
+                }
                 let holder = Node { identity: owner.identity.0, instance: pin, style, ..Node::default() };
-                let (found, id) = reserve(holder.identity, PINNED)?;
+                let (found, id) = reserve(holder.identity, holder.style.kind)?;
                 tree.add(id, holder, found);
                 tree.push_child(parent, id)?;
                 parent = tree.nodes.len() - 1;
@@ -1067,7 +1179,8 @@ impl Presenter {
                 ..Node::default()
             };
             let elem_node = s.layout.layout.tree.nodes.get(cmd.element as usize);
-            let snap_own = !s.layout.moves(cmd.element)
+            let moves = s.layout.moves(cmd.element);
+            let snap_own = !moves
                 && elem_node.is_some_and(|n| {
                     !s.layout
                         .layout
@@ -1115,6 +1228,14 @@ impl Presenter {
                     frame
                 }
             };
+            let pivot_shift = |command: usize| {
+                let (Some([x, y]), Some(((width, height), _))) = (scene.known_turn_origin(command), own_sizes) else {
+                    return [0.; 2];
+                };
+                let frame = Frame { x, y, width, height };
+                let [from, to] = [frame, snap_frame(frame)].map(|frame| s.layout.pivot(cmd.element, frame));
+                [to[0] - from[0], to[1] - from[1]]
+            };
             let props = item.properties.slice(s.session.properties())?;
             let prop_value = |key: u16| {
                 props
@@ -1123,11 +1244,21 @@ impl Presenter {
                     .find(|p| p.action.is_none() && p.key == key)
                     .map_or(Value::Null, |p| p.value)
             };
-            let corners_prop = prop_value(109);
+            let [mut corners_prop, mut radius_prop, mut shadow_prop, mut shimmer_prop, mut snap_prop] = [Value::Null; 5];
+            for prop in props.iter().filter(|p| p.action.is_none()) {
+                match prop.key {
+                    19 => radius_prop = prop.value,
+                    23 => shadow_prop = prop.value,
+                    75 => shimmer_prop = prop.value,
+                    109 => corners_prop = prop.value,
+                    loom_runtime::layout::style::key::PIXEL_SNAP => snap_prop = prop.value,
+                    _ => {}
+                }
+            }
             let corner_radius_prop = s
                 .session
                 .values()
-                .double(prop_value(19))
+                .double(radius_prop)
                 .filter(|r| r.is_finite() && *r > 0.);
             let corner_curve = || -> Option<&str> {
                 let Value::Record(record) = corners_prop else { return None };
@@ -1179,7 +1310,7 @@ impl Presenter {
             let has_shadow = s
                 .session
                 .values()
-                .double(prop_value(23))
+                .double(shadow_prop)
                 .is_some_and(|v| v.is_finite() && v > 0.);
             let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
@@ -1209,9 +1340,7 @@ impl Presenter {
                     absorbed.insert(edge);
                 }
             };
-            let shimmer_band = (!outside_shimmers.contains(&cmd.element))
-                .then(|| read_shimmer_band(prop_value(75), s.session.values(), &s.layout.theme))
-                .flatten();
+            let shimmer_band = read_shimmer_band(shimmer_prop, s.session.values(), &s.layout.theme);
             let slider_vertical = item.kind == Kind::Slider as u8
                 && s.session.values().truth(prop_value(188)).unwrap_or(false);
             let slider_line = item.kind == Kind::Slider as u8
@@ -1241,8 +1370,13 @@ impl Presenter {
             let mut gradient_clip = None;
             let mut shape_fill = None;
             let mut end = None;
+            let chart_sweep = match cmd.step {
+                Step::Shade { shell, .. } if item.kind == Kind::Chart as u8 =>
+                    own_sizes.and_then(|(size, _)| s.layout.chart_sweep(cmd.element, shell.frame, size)),
+                _ => None,
+            };
             match cmd.step {
-                Step::Letters { .. } => continue,
+                Step::Letters { .. } | Step::RowLabel { .. } => continue,
                 Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
                 Step::Dust { specks, frame, opacity } => {
                     if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
@@ -1267,6 +1401,7 @@ impl Presenter {
                         style.radii = [size / 2.; 4];
                     }
                 }
+                _ if surface.is_some() && item.kind == Kind::Segments as u8 => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
@@ -1289,7 +1424,11 @@ impl Presenter {
                             host.style.args[0] = scene.glass_groups[index].1;
                             let at = tree.nodes.len();
                             tree.add(id, host, place);
-                            tree.nodes[parent].1.children.insert(*start, id);
+                            let owner = &mut tree.nodes[parent].1;
+                            owner.children.insert(*start, id);
+                            if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                                owner.style.args[0] += 1.;
+                            }
                             *container = Some(at);
                             at
                         };
@@ -1297,14 +1436,10 @@ impl Presenter {
                         style.frame[1] -= frame.y;
                     }
                 }
-                Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
-                    style.control(snap_frame(shell.frame), item.kind);
-                    node.resource = s.resources;
-                }
                 Step::Path { frame, .. }
                 | Step::Content(Op::Picture { frame, .. })
                 | Step::Fill { shell: Shell { frame, .. }, .. }
-                    if item.kind == Kind::RadialProgress as u8 =>
+                    if item.kind == Kind::RadialProgress as u8 && s.layout.meter_needs_host(cmd.element) =>
                 {
                     if !native_controls.insert(cmd.element) {
                         continue;
@@ -1315,7 +1450,7 @@ impl Presenter {
                         width: ow,
                         height: oh,
                     });
-                    let place = if !s.layout.moves(cmd.element)
+                    let place = if !moves
                         && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
                     {
                         snapped(control_frame, scale)
@@ -1334,87 +1469,31 @@ impl Presenter {
                 {
                     continue;
                 }
-                Step::Shade { shell, .. } if item.kind == Kind::Chart as u8 => {
-                    if !native_controls.insert(cmd.element) {
-                        continue;
+                Step::Shade { .. } if chart_sweep.is_some() => {
+                    let sweep = chart_sweep?;
+                    let channel = sweep.channel;
+                    style.kind = 33;
+                    style.flags = 3;
+                    style.rect(snap_frame(sweep.frame));
+                    style.radii = [0., 0.5, 1., sweep.duration];
+                    style.color = [sweep.base, sweep.shine, sweep.base, 1.];
+                    style.args = [-1., -0.5, 0., 1., 1.5, 2.];
+                    node.children = tree.take_children();
+                    for part in &scene.commands[i..] {
+                        let Step::Shade { shell, .. } = part.step else { break };
+                        if part.instance != cmd.instance { break; }
+                        let mut fill = Style {
+                            kind: 28,
+                            color: [channel, channel, channel, 1.],
+                            ..Style::default()
+                        };
+                        fill.shell(shell);
+                        let (place, id) = reserve(node.identity, fill.kind)?;
+                        tree.add(id, Node { style: fill, identity: node.identity, instance: cmd.instance, ..Node::default() }, place);
+                        node.children.push(id);
                     }
-                    let Some(((ow, oh), _)) = own_sizes else {
-                        continue;
-                    };
-                    let control_frame = Frame {
-                        x: shell.frame.x - ((ow - 140.) * 0.5).floor(),
-                        y: shell.frame.y - 14.,
-                        width: ow,
-                        height: oh,
-                    };
-                    let place = if !s.layout.moves(cmd.element)
-                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
-                    {
-                        snapped(control_frame, scale)
-                    } else {
-                        control_frame
-                    };
-                    style.control(place, item.kind);
-                    node.resource = s.resources;
+                    painted = painted.max(i + node.children.len());
                 }
-                Step::Fill { shell, .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && shell.radii == [0.; 4]
-                        && !shell.smooth
-                        && scene.commands.get(i + 1).is_some_and(|next| {
-                            next.instance == cmd.instance
-                                && matches!(next.step, Step::Shade { .. })
-                        }) =>
-                {
-                    if !native_controls.insert(cmd.element) {
-                        continue;
-                    }
-                    let Some(((ow, oh), _)) = own_sizes else {
-                        continue;
-                    };
-                    let control_frame = Frame {
-                        x: shell.frame.x,
-                        y: shell.frame.y - (oh - shell.frame.height),
-                        width: ow,
-                        height: oh,
-                    };
-                    let place = if !s.layout.moves(cmd.element)
-                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
-                    {
-                        snapped(control_frame, scale)
-                    } else {
-                        control_frame
-                    };
-                    style.control(place, item.kind);
-                    node.resource = s.resources;
-                }
-                Step::Shade { .. }
-                | Step::Shadow { .. }
-                | Step::Fill { .. }
-                | Step::Path { .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element) =>
-                {
-                    continue;
-                }
-                Step::Border { shell, .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element)
-                        && own_sizes.is_none_or(|((ow, oh), _)| {
-                            (shell.frame.width - ow).abs() > 1e-6
-                                || (shell.frame.height - oh).abs() > 1e-6
-                        }) =>
-                {
-                    continue;
-                }
-                Step::Group { effect: Effect::Clip(_), end: stop }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element) =>
-                {
-                    painted = painted.max(stop as usize);
-                    continue;
-                }
-                Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
                 Step::Fill { shell, .. } if shimmer_band.is_some() => {
                     if !shimmer_done.insert(cmd.element) {
                         continue;
@@ -1426,6 +1505,17 @@ impl Presenter {
                         continue;
                     }
                     emit_shimmer(style, &mut node.operands, shell);
+                }
+                Step::Group { effect: Effect::Clip(shell), end: stop }
+                    if item.kind == Kind::ColorPicker as u8
+                        && shell.radii == [0.; 4]
+                        && shell.frame.width * scale <= 2048.
+                        && shell.frame.height * scale <= 2048.
+                        && scene.commands[i + 1..stop as usize].iter().all(|c| {
+                            c.element == cmd.element && matches!(c.step, Step::Path { frame, .. } if frame == shell.frame)
+                        }) =>
+                {
+                    continue;
                 }
                 Step::Group { effect: Effect::Clip(_), end: stop }
                     if shimmer_band.is_some()
@@ -1477,7 +1567,10 @@ impl Presenter {
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
                     let mut stops = tree.take_stops();
-                    let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
+                    let binding = if source.stops.count == 0 { s.layout.gradient_space(cmd.element) } else { None };
+                    let shape = if binding.is_some() {
+                        Shape::Axial { start: [0.5, 0.], end: [0.5, 1.] }
+                    } else if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
                         stops.extend(paint.stops.iter().map(|&(position, ink)| {
                             let [r, g, b, a] = theme.color(ink, "clear");
                             [position, r, g, b, a]
@@ -1547,6 +1640,12 @@ impl Presenter {
                     style.shell(shell);
                     if path_corners {
                         style.flags |= 8;
+                    }
+                    if let Some((name, samples, at)) = binding {
+                        node.name = name.to_owned();
+                        style.flags |= 2 | (u32::from(at.is_some()) << 2);
+                        style.args[4] = samples as f64;
+                        style.args[5] = at.unwrap_or_default();
                     }
                     style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
                 }
@@ -1660,6 +1759,24 @@ impl Presenter {
                     style.args[5] = scale;
                     absorbed.insert(i + 1);
                 }
+                Step::Fill { shell, color }
+                    if item.kind == Kind::ColorPicker as u8 && shell.radii[0] > 0. && shell.frame.width == shell.frame.height =>
+                {
+                    let radius = shell.radii[0];
+                    let at = |v: f64| (v * scale).floor() / scale;
+                    let x = at(shell.frame.x);
+                    let y = at(shell.frame.y);
+                    let center = [shell.frame.x - x + radius, shell.frame.y - y + radius];
+                    style.kind = VECTOR_BITMAP;
+                    style.rect(Frame { x, y, width: shell.frame.width + 1., height: shell.frame.height + 1. });
+                    style.flags = 4;
+                    style.color = color;
+                    style.args[5] = scale;
+                    node.path = PathRows::Owned(vec![
+                        [7., center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
+                        [4., 0., 0., 0., 0., 0., 0.],
+                    ]);
+                }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
                         && color == s.layout.theme.token("surface")
@@ -1684,7 +1801,7 @@ impl Presenter {
                         style.flags |= 2 | 32;
                         style.color = color;
                         end = Some(shadow_group_end(&scene.commands, s.session.instances(), i + 1, groups.last()?.0, cmd.instance));
-                    } else if drawn_corners {
+                    } else if drawn_corners || (item.kind == Kind::ColorPicker as u8 && shell.radii[0] > 0.) {
                         let hard = box_edges()?.0;
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance
@@ -1854,13 +1971,32 @@ impl Presenter {
                     };
                     style.shell(snap_shell(shell));
                     style.args[5] = scale;
-                    node.resource = s.resources;
-                    node.name = program.name.to_string();
-                    node.operands.push(f64::from(program.seconds));
-                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                    if style.kind == 41 && program.name.as_ref() == "identity"
+                        && let [blur] = program.blurs.as_slice()
+                    {
+                        style.flags |= LAYER_BLUR;
+                        style.args[..2].copy_from_slice(&blur.radius.map(f64::from));
+                        style.args[2..4].copy_from_slice(&blur.scale.map(f64::from));
+                        style.args[4] = f64::from(blur.flags);
+                        style.color = blur.within.map(f64::from);
+                    } else {
+                        node.resource = s.resources;
+                        if style.kind == 29 && item.kind == Kind::Rect as u8 && let Some(labels) = labels.as_deref_mut() {
+                            let bytes = crate::page::host::metal_fill(s.session, prop_value(135), &program.arguments)?;
+                            node.resource_instance = labels.keep(bytes)?;
+                        }
+                        node.name = program.name.to_string();
+                        node.operands.push(f64::from(program.seconds));
+                        node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                    }
                 }
                 Step::Group { effect, end: stop } => {
                     end = Some(stop as usize);
+                    if matches!(effect, Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_))
+                        && let Some(frame) = artwork_frame(scene.commands.get(i + 1..stop as usize)?, cmd.instance)
+                    {
+                        style.rect(snap_frame(frame));
+                    }
                     match effect {
                         Effect::Clip(shell) => {
                             let mut placed = snap_shell(shell);
@@ -1890,6 +2026,10 @@ impl Presenter {
                                 style.radii = [0.; 4];
                                 style.flags = 0;
                             } else if native_radius(placed).is_some() {
+                                if item.kind == Kind::ColorPicker as u8 && placed.radii[0] > 0. {
+                                    style.flags |= 256;
+                                    style.args[5] = scale;
+                                }
                                 if box_edges()?.0 {
                                     style.flags |= 4;
                                 }
@@ -1976,6 +2116,11 @@ impl Presenter {
                             style.kind = 5;
                             style.args[0] = 1.;
                         }
+                        Effect::Opacity(a) if scene.loop_at(i).is_some() => {
+                            style.kind = 5;
+                            style.args[0] = a;
+                            node.looped = Some(Box::new((scene.loop_at(i)?.0.clone(), LoopPart::Fade)));
+                        }
                         Effect::Opacity(a) => {
                             let clip_matches_end = |shell: Shell, c_stop: usize| {
                                 c_stop == stop as usize
@@ -1987,8 +2132,7 @@ impl Presenter {
                                                     if panel == shell && stroke.dash.count == 0 && stroke.trim.is_none())
                                         }))
                             };
-                            let plain_box = !outside_shimmers.contains(&cmd.element)
-                                && shimmer_band.is_none()
+                            let plain_box = shimmer_band.is_none()
                                 && !matches!(item.kind, k if k == Kind::Toggle as u8 || k == Kind::CodeField as u8 || k == Kind::RadialProgress as u8);
                             if !drawn_corners
                                 && plain_box
@@ -2021,6 +2165,7 @@ impl Presenter {
                                 && let Some(fill_cmd) = scene.commands.get(i + 1)
                                 && fill_cmd.instance == cmd.instance
                                 && match fill_cmd.step {
+                                    Step::Content(Op::Picture { .. }) => item.kind == Kind::Image as u8,
                                     Step::Fill { shell, .. } => {
                                         drawn_corners || native_radius(shell).is_some()
                                     }
@@ -2040,7 +2185,17 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            let [dx, dy] = pivot_shift(i);
+                            let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            if let Some((turns, [x, y])) = scene.loop_at(i) {
+                                let (x, y) = (x + dx, y + dy);
+                                (style.frame[0], style.frame[1]) = (x, y);
+                                node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
+                            }
+                            let [x, y, ..] = style.frame;
+                            style.args[4] += x * t.a + y * t.c - x;
+                            style.args[5] += x * t.b + y * t.d - y;
                         }
                         Effect::Shadow {
                             offset,
@@ -2123,7 +2278,8 @@ impl Presenter {
                         }
                         Effect::Project { matrix, anchor } => {
                             style.kind = 24;
-                            style.args[..2].copy_from_slice(&anchor);
+                            let [dx, dy] = pivot_shift(i);
+                            style.args[..2].copy_from_slice(&[anchor[0] + dx, anchor[1] + dy]);
                             if node.operands.capacity() == 0 {
                                 node.operands = tree.take_operands();
                             }
@@ -2167,35 +2323,10 @@ impl Presenter {
                             copies.open(cmd.element, i, stop as usize);
                             shimmer_done.clear();
                         }
-                        Effect::Shader { .. } => return None,
+                        Effect::Shader { .. } | Effect::TextReveal { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
-                            node.name = match mode {
-                                Mixing::DestinationOut => "destinationOut".into(),
-                                Mixing::Copy => "copy".into(),
-                                Mixing::SourceOut => {
-                                    style.flags = 1;
-                                    "CISourceOutCompositing".into()
-                                }
-                                Mixing::Mode { linear, .. } => {
-                                    let props = item.properties.slice(s.session.properties())?;
-                                    let blend = props
-                                        .iter()
-                                        .rev()
-                                        .find(|p| p.key == 86 && p.action.is_none())?;
-                                    let Value::String(id) = blend.value else {
-                                        return None;
-                                    };
-                                    let name = s.session.values().string(id).ok()?;
-                                    if linear {
-                                        style.flags = 1;
-                                        let (first, rest) = name.split_at_checked(1)?;
-                                        format!("CI{}{rest}BlendMode", first.to_ascii_uppercase())
-                                    } else {
-                                        name.into()
-                                    }
-                                }
-                            };
+                            (style.flags, node.name) = mixed(mode, item.properties.slice(s.session.properties())?, s.session.values())?;
                         }
                     }
                 }
@@ -2208,7 +2339,9 @@ impl Presenter {
                         opacity: 1.,
                         ops: 0,
                     };
-                    node.resource = s.resources;
+                    if !matches!(op, Op::Text { .. }) {
+                        node.resource = s.resources;
+                    }
                     let props = item.properties.slice(s.session.properties())?;
                     let last = |key| {
                         props
@@ -2218,8 +2351,7 @@ impl Presenter {
                             .map(|p| p.value)
                             .unwrap_or(Value::Null)
                     };
-                    let snap = !s.layout.moves(cmd.element)
-                        && last(loom_runtime::layout::style::key::PIXEL_SNAP) != Value::Bool(false);
+                    let snap = !moves && snap_prop != Value::Bool(false);
                     let content_frame = |frame| if snap { snapped(frame, scale) } else { frame };
                     match op {
                         Op::Text {
@@ -2230,6 +2362,9 @@ impl Presenter {
                             style.kind = 9;
                             style.color = color;
                             style.flags = align as u32;
+                            if s.layout.is_uncovered(cmd.element) {
+                                style.flags |= 1 << 8;
+                            }
                             let pad = s.layout.insets(cmd.element);
                             let frame = content_frame(frame);
                             style.rect(content_frame(Frame {
@@ -2279,7 +2414,44 @@ impl Presenter {
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
                             style.args[1] = font_weight(text(26), weight);
+                            if matches!(spans, Value::List(_)) {
+                                node.resource = s.layout.theme.generation();
+                            }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
+                            if last(131) != Value::Null && values.truth(last(131)).ok()?
+                                && shown_letters.is_none() && spans == Value::Null
+                                && [173, 244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
+                                && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
+                                && let Some(resources) = labels.as_deref_mut()
+                            {
+                                let count = || match last(132) {
+                                    Value::Int(n) => n.to_string(),
+                                    Value::String(_) => text(132).to_owned(),
+                                    _ => node.name.clone(),
+                                };
+                                let look = self.looks.of(&s, cmd.element, cmd.instance);
+                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
+                                    && run.fits(style)
+                                {
+                                    node.children = tree.take_children();
+                                    let mut names = std::mem::take(&mut tree.labels);
+                                    node.name.clear();
+                                    names.push(std::mem::take(&mut node.name));
+                                    for part in run.parts(style, resources, cmd.instance, node.identity, &mut names) {
+                                        let part = part?;
+                                        let (place, id) = reserve(part.identity, part.style.kind)?;
+                                        tree.add(id, part, place);
+                                        node.children.push(id);
+                                    }
+                                    tree.labels = names;
+                                    *style = Style { kind: 5, frame: style.frame, ..Style::default() };
+                                    style.args[0] = 1.;
+                                    node.resource = 0;
+                                } else {
+                                    style.args[2] = 1.;
+                                    node.resource_instance = resources.keep(crate::page::host::counter_text(&s, cmd.instance, &node.name, None)?)?;
+                                }
+                            }
                         }
                         Op::Fill {
                             frame,
@@ -2304,6 +2476,19 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                let values = s.session.values();
+                                if loom_render::page_paint::checkmark_name(values, props).is_some() {
+                                    style.flags |= 128;
+                                    if values.double(last(30)).unwrap_or_default() != 0. {
+                                        style.flags |= 256;
+                                    }
+                                    node.operands = tree.take_operands();
+                                    node.operands.extend([0.2, 0.2, 5., 900., 88., loom_motion::PRESS_DURATION]);
+                                }
+                                if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                                    style.flags |= 64;
+                                    style.args[0] = opacity;
+                                }
                                 style.rect(content_frame(frame));
                                 node.name = page.image_name(&layer).ok()?.unwrap_or("").into();
                             }
@@ -2314,10 +2499,48 @@ impl Presenter {
                             color,
                             tint,
                         } => {
-                            style.kind = 12;
-                            style.rect(snap_frame(frame));
-                            style.args[0] = picture as f64;
-                            style.color = tint.unwrap_or(color);
+                            if !self.direct_controls && s.layout.vector_stroke(cmd.element).moves {
+                                self.reason = format!("Unsupported moving stroke of a vector at element {}", cmd.element);
+                                return None;
+                            }
+                            let frame = snap_frame(frame);
+                            style.rect(frame);
+                            let raster = s.session.values().truth(last(113)).unwrap_or(false);
+                            let layers = self.vectors.layers(&s, cmd.element, op, frame, self.direct_controls && !raster);
+                            if raster && let Some(path) = layers.as_deref().and_then(|paths| vectors::bitmap(paths, frame, scale)) {
+                                *style = path.style.clone();
+                                style.rect(frame);
+                                style.kind = VECTOR_BITMAP;
+                                style.flags |= u32::from(s.session.values().truth(last(150)).unwrap_or(false)) << 8;
+                                style.args[5] = scale;
+                                node.path = path.path.clone();
+                            } else if !raster && let Some(layers) = layers {
+                                style.kind = 4;
+                                node.children = tree.take_children();
+                                for mut path in layers.iter().cloned() {
+                                    path.identity = node.identity;
+                                    path.instance = node.instance;
+                                    path.style.rect(frame);
+                                    let (place, id) = reserve(node.identity, path.style.kind)?;
+                                    node.children.push(id);
+                                    tree.add(id, path, place);
+                                }
+                            } else if self.direct_controls {
+                                if frame.width <= 0. || frame.height <= 0. {
+                                    continue;
+                                }
+                                let Some(image) = self.vectors.pixels(&s, cmd.element, op, frame, scale, &mut raster_pixels) else {
+                                    self.reason = format!("Cannot rasterize vector at element {}", cmd.element);
+                                    return None;
+                                };
+                                style.kind = 22;
+                                style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
+                                node.pixels = Some(image);
+                            } else {
+                                style.kind = 12;
+                                style.args[0] = picture as f64;
+                                style.color = tint.unwrap_or(color);
+                            }
                         }
                         Op::Corners { .. } | Op::Stroke { .. } => {
                             self.reason = format!(
@@ -2336,56 +2559,132 @@ impl Presenter {
                     style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
                     node.rgba = Some(picture.pixels.clone());
                 }
+                Step::Control { kind: Kind::InfiniteProgress, frame }
+                | Step::Path { frame, fill: None, stroke: Some(_), .. }
+                    if item.kind == Kind::InfiniteProgress as u8 =>
+                {
+                    let (arc, ink, timing) = s.layout.progress_ring(scene, cmd.element, frame)?;
+                    style.kind = ROTATING_ARC;
+                    style.rect(frame);
+                    style.color = ink;
+                    style.radii = timing;
+                    style.args[..5].copy_from_slice(&arc);
+                    style.args[5] = scale;
+                }
+                Step::Control { kind: Kind::GlassWave, frame } if self.direct_controls => {
+                    let sample = scene.wave(cmd.instance)?;
+                    let frame = snap_frame(frame);
+                    style.kind = 4;
+                    style.rect(frame);
+                    let glass = !sample.disc && labels.as_ref().is_some_and(|h| h.glass_waves());
+                    let rim = glass.then_some(if s.layout.theme.dark { 0.135 } else { 0.3 });
+                    let (children, count) = wave::layers(sample, frame, node.identity, node.instance, rim, &mut tree, &mut reserve)?;
+                    node.children = children;
+                    if glass {
+                        style.kind = 19;
+                        style.args[0] = count as f64;
+                    }
+                }
+                Step::Control { kind: Kind::ChartPreview, frame } if self.direct_controls => {
+                    let frame = snap_frame(frame);
+                    let Some(image) = steps::chart_preview(&s, cmd, frame, scale, &mut raster_pixels)? else {
+                        continue;
+                    };
+                    style.kind = 22;
+                    style.rect(frame);
+                    style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
+                    node.pixels = Some(std::sync::Arc::new(image));
+                }
                 Step::Control { kind, frame } => {
-                    let frame = if kind == Kind::StepSlider {
-                        let pad = s.layout.insets(cmd.element);
-                        let style_node = s.layout.layout.tree.style(cmd.element);
-                        let titled = style_node.has(loom_runtime::layout::style::flag::TITLED);
-                        let placed = Frame {
-                            x: frame.x + pad.leading,
-                            y: if titled { frame.y - pad.bottom } else { frame.y },
-                            width: (frame.width - pad.horizontal()).max(0.),
-                            height: frame.height,
-                        };
-                        if !s.layout.moves(cmd.element)
-                            && !style_node.has(loom_runtime::layout::style::flag::FRACTIONAL)
-                        {
-                            snapped(placed, scale)
+                    let error = kind == Kind::Chart && cmd.chart(s.session, s.layout).ok().flatten()
+                        .is_some_and(|chart| matches!(chart.error_message(), Ok(Some(_))));
+                    let parts = if error || kind == Kind::PieChart || self.direct_controls && matches!(kind, Kind::Chart | Kind::ChartLegend) {
+                        let parts = steps::chart(
+                            &s, scene, cmd, snap_frame(frame), node.identity, labels.as_deref_mut()?,
+                            scale, &mut raster_pixels, kind, &mut tree, &mut reserve,
+                        )?;
+                        Some((parts, 1., None))
+                    } else {
+                        labels.as_deref_mut().and_then(|labels| match kind {
+                            Kind::StepSlider => steps::slider(&s, cmd, frame, node.identity, labels, scale).map(|parts| (parts, 1., None)),
+                            Kind::Segments => steps::segments(scene, &s, cmd, snap_frame(frame), node.identity, labels, scale),
+                            _ => None,
+                        })
+                    };
+                    if let Some((parts, opacity, clip)) = parts {
+                        if let Some(bounds) = clip {
+                            style.kind = 4;
+                            style.rect(bounds);
+                            style.radii = [bounds.height / 2.; 4];
+                            style.flags = 64;
+                            style.args[5] = opacity;
                         } else {
-                            placed
+                            style.kind = 5;
+                            style.rect(canvas);
+                            style.args[0] = opacity;
+                        }
+                        node.children = tree.take_children();
+                        for part in parts {
+                            let (place, id) = reserve(part.identity, part.style.kind)?;
+                            tree.add(id, part, place);
+                            node.children.push(id);
                         }
                     } else {
-                        snap_frame(frame)
-                    };
-                    if kind == loom_runtime::layout::tree::Kind::Media {
-                        let layer = loom_render::runtime::DisplayLayer {
-                            instance: cmd.instance,
-                            element: cmd.element,
-                            frame,
-                            clip: canvas,
-                            opacity: 1.,
-                            ops: 0,
+                        let frame = if kind == Kind::StepSlider {
+                            let pad = s.layout.insets(cmd.element);
+                            let style_node = s.layout.layout.tree.style(cmd.element);
+                            let titled = style_node.has(loom_runtime::layout::style::flag::TITLED);
+                            let placed = Frame {
+                                x: frame.x + pad.leading,
+                                y: if titled { frame.y - pad.bottom } else { frame.y },
+                                width: (frame.width - pad.horizontal()).max(0.),
+                                height: frame.height,
+                            };
+                            if !moves
+                                && !style_node.has(loom_runtime::layout::style::flag::FRACTIONAL)
+                            {
+                                snapped(placed, scale)
+                            } else {
+                                placed
+                            }
+                        } else {
+                            snap_frame(frame)
                         };
-                        node.name = page.media_slot(&layer).ok()??.source.into_owned();
-                        style.kind = 11;
-                        style.rect(frame);
-                        style.flags = kind as u32;
-                    } else {
-                        style.control(frame, kind as u8);
+                        if kind == loom_runtime::layout::tree::Kind::Media {
+                            let layer = loom_render::runtime::DisplayLayer {
+                                instance: cmd.instance,
+                                element: cmd.element,
+                                frame,
+                                clip: canvas,
+                                opacity: 1.,
+                                ops: 0,
+                            };
+                            node.name = page.media_slot(&layer).ok()??.source.into_owned();
+                            style.kind = 11;
+                            style.rect(frame);
+                            style.flags = kind as u32;
+                        } else {
+                            style.control(frame, kind as u8);
+                        }
+                        node.resource = s.resources;
                     }
-                    node.resource = s.resources;
                 }
-                Step::Path { frame, fill: None, stroke: Some(_), .. }
-                    if item.kind == Kind::Spinner as u8 || item.kind == Kind::InfiniteProgress as u8 =>
+                Step::Path { frame, fill: None, stroke: Some(stroke), .. }
+                    if item.kind == Kind::Spinner as u8 =>
                 {
-                    if i > 0 && scene.commands.get(i - 1).is_some_and(|prior| {
-                        prior.instance == cmd.instance
-                            && matches!(prior.step, Step::Path { fill: None, stroke: Some(_), .. })
-                    }) {
+                    use loom_motion::effects::{FIN_COUNT, STEP_ANGLE, STEP_INTERVAL, STOPPED_ALPHA, fin_alpha, spinner};
+                    if !native_controls.insert(cmd.element) {
                         continue;
                     }
-                    style.control(frame, item.kind);
-                    node.resource = s.resources;
+                    let (_, from, to, width) = spinner(loom_motion::Size { width: frame.width, height: frame.height });
+                    style.kind = FIN_CYCLE;
+                    style.flags = FIN_COUNT as u32;
+                    style.rect(frame);
+                    style.args = [from.y, to.y, width, STEP_ANGLE, STEP_INTERVAL, scale];
+                    style.color = stroke.color;
+                    style.color[3] = 1.;
+                    node.operands = tree.take_operands();
+                    node.operands.extend((0..FIN_COUNT).map(|i| fin_alpha(i, 0).max(STOPPED_ALPHA)));
                 }
                 Step::Path {
                     path,
@@ -2397,7 +2696,11 @@ impl Presenter {
                 } => {
                     let data = scene.outline(path)?;
                     node.path = mac_path_rows(data)?;
-                    style.kind = 20;
+                    if (item.kind == Kind::RadialProgress as u8 || item.kind == Kind::ColorPicker as u8) && frame.width * scale <= 2048. && frame.height * scale <= 2048. {
+                        style.kind = VECTOR_BITMAP;
+                    } else {
+                        style.kind = 20;
+                    }
                     style.rect(snap_frame(frame));
                     style.flags =
                         u32::from(fits) | u32::from(even_odd) << 1 | u32::from(fill.is_some()) << 2;
@@ -2410,6 +2713,13 @@ impl Presenter {
                         for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
+                        if let Some((line, _)) = scene.loop_at(i) {
+                            node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
+                        }
+                    }
+                    if style.kind == VECTOR_BITMAP {
+                        style.args[4] = 10.;
+                        style.args[5] = scale;
                     }
                 }
                 Step::Pattern { shell, pattern, frame } => {
@@ -2451,32 +2761,98 @@ impl Presenter {
                 }
             }
             let style = &mut node.style;
-            if !style
-                .frame
-                .iter()
-                .chain(&style.args)
-                .chain(&style.radii)
-                .chain(&style.color)
-                .chain(&node.operands)
-                .all(|v| v.is_finite())
+            if !scene.shaders.is_empty() && matches!(style.kind, 5..=8 | 26 | 27) && node.looped.is_none()
+                && let Some([x, y]) = groups.iter().rev().find_map(|&(_, at, _)| {
+                    let parent = &tree.nodes.get(at)?.1.style;
+                    (parent.kind == 41).then_some([parent.frame[0], parent.frame[1]])
+                })
             {
+                if style.kind == 6 {
+                    let [a, b, c, d, tx, ty] = style.args;
+                    let (dx, dy) = (x - style.frame[0], y - style.frame[1]);
+                    let local = |v: f64| (v * 1e6).round() / 1e6;
+                    style.args[4] = local(tx + dx * a + dy * c - dx);
+                    style.args[5] = local(ty + dx * b + dy * d - dy);
+                }
+                (style.frame[0], style.frame[1]) = (x, y);
+            }
+            let is_finite = |values: &[f64]| !values.iter().fold(false, |bad, v| bad | !v.is_finite());
+            if !(is_finite(&style.frame) && is_finite(&style.args) && is_finite(&style.radii) && is_finite(&style.color) && is_finite(&node.operands)) {
                 return None;
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 style.args[5] = scale;
-                node.look = crate::page::host::element_look(&s, cmd.instance, &mut inherited_look, &mut look_trail);
+                if style.kind == 40 && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
+                    && let Some(resources) = labels.as_deref_mut()
+                {
+                    (node.resource_instance, node.look) = resources.panel(s.session, cmd.instance)?;
+                } else {
+                    node.look = self.looks.of(&s, cmd.element, cmd.instance);
+                }
             }
-            if let Some(panel) = gradient_clip {
+            let blend = match cmd.step {
+                Step::Group { effect: Effect::Transform(_) | Effect::Project { .. }, end: stop } => scene.commands[i + 1..]
+                    .iter()
+                    .zip(i + 1..)
+                    .find(|(next, _)| {
+                        !matches!(
+                            next.step,
+                            Step::Group {
+                                effect: Effect::Transform(_) | Effect::Project { .. },
+                                ..
+                            }
+                        )
+                    })
+                    .and_then(|(next, at)| match next.step {
+                        Step::Group {
+                            effect: Effect::Mix(mode),
+                            end,
+                        } if next.instance == cmd.instance
+                            && end == stop
+                            && absorbed.insert(at) =>
+                        {
+                            Some(mode)
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            let blend = match blend {
+                Some(mode) => {
+                    let (flags, name) = mixed(
+                        mode,
+                        item.properties.slice(s.session.properties())?,
+                        s.session.values(),
+                    )?;
+                    Some((
+                        Style {
+                            kind: 27,
+                            flags,
+                            ..Style::default()
+                        },
+                        name,
+                    ))
+                }
+                None => None,
+            };
+            let mut inside = None;
+            let wraps_content = blend.is_some();
+            if let Some((outer, name)) = gradient_clip
+                .map(|panel| (panel, Default::default()))
+                .or(blend)
+            {
                 let (place, id) = reserve(node.identity, style.kind)?;
                 let mut children = tree.take_children();
                 children.push(id);
                 let wrapper = Node {
                     identity: node.identity,
                     instance: node.instance,
-                    style: panel,
+                    style: outer,
+                    name,
                     children,
                     ..Node::default()
                 };
+                inside = wraps_content.then_some(tree.nodes.len());
                 tree.add(id, node, place);
                 node = wrapper;
             }
@@ -2547,18 +2923,24 @@ impl Presenter {
                 tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
-                groups.push((end, tree.nodes.len(), plane));
+                groups.push((end, inside.unwrap_or(tree.nodes.len()), plane));
             }
             tree.add(id, node, place);
         }
+        let last = scene.commands.len();
+        if leaving.waits(last) {
+            leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts)?;
+        }
+        marks.resize(marked + 1, tree.nodes.len() as u32);
+        tree.remember(scene, &marks);
+        recycle_vec(&mut marks, 4096);
+        self.marks = marks;
+        leaving.fill(scene, known, &mut tree);
         recycle(&mut first_child);
         self.first_child = first_child;
         recycle(&mut all);
         self.by_place = all;
-        recycle(&mut inherited_look);
-        self.inherited_look = inherited_look;
-        recycle_vec(&mut look_trail, 512);
-        self.look_trail = look_trail;
         recycle_vec(&mut groups, 512);
         self.groups = groups;
         Some(tree)
@@ -2581,6 +2963,45 @@ pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option
     nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
 }
 
+fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
+    let mut frame = tree.n(element).frame;
+    let mut at = tree.n(element).parent;
+    while at != loom_runtime::layout::tree::NIL {
+        let (outer, offset) = (tree.n(at).frame, tree.offset(at));
+        frame.x += outer.x - offset.x;
+        frame.y += outer.y - offset.y;
+        at = tree.n(at).parent;
+    }
+    frame
+}
+
+pub(crate) fn last_layer(handle: u64, page: u64, scroll: u32) -> Option<u64> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let nodes = &state.previous.nodes;
+    with_page_snapshot(page, |s| {
+        let scroll = s.layout.element(scroll as usize)?;
+        let holds = |id: u64, node: &Node| {
+            let own = (!is_root(id)).then(|| s.layout.element(node.instance as usize)).flatten();
+            own.is_some_and(|e| s.layout.is_inside(e, scroll))
+        };
+        let at = nodes.iter().rposition(|(id, node)| holds(*id, node))?;
+        let mut last = nodes[at].0;
+        for (id, node) in nodes[..at].iter().rev() {
+            if node.children.contains(&last) {
+                if !holds(*id, node) {
+                    let is_own = !is_root(*id) && s.layout.element(node.instance as usize) == Some(scroll);
+                    let shown = |child: &&u64| is_own || nodes.iter().rev().any(|(id, node)| id == *child && holds(*id, node));
+                    last = *node.children.iter().rev().find(shown)?;
+                    break;
+                }
+                last = *id;
+            }
+        }
+        Some(last)
+    })?
+}
+
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
@@ -2601,7 +3022,19 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
     Some(())
 }
 
-fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option<u32> {
+pub(crate) fn hold(handle: u64, identity: u64, holds: bool) -> Option<u64> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let mut state = state.try_lock().ok()?;
+    if state.held.contains(&identity) != holds {
+        state.held.retain(|&id| id != identity);
+        state.held.extend(holds.then_some(identity));
+        state.stamp = None;
+    }
+    let mut nodes = state.previous.nodes.iter();
+    nodes.find(|(_, node)| node.style.kind == HELD && node.identity == identity).map(|(id, _)| *id)
+}
+
+pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option<u32> {
     if !scale.is_finite() || scale <= 0. {
         return None;
     }
@@ -2609,7 +3042,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     let mut state = state.try_lock().ok()?;
     state.reason.clear();
     let mut command = None;
-    let snapshot = with_page_snapshot(page, |s| {
+    let snapshot = crate::page::with_display(page, |s, labels| {
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
@@ -2618,7 +3051,8 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
         state.files.prepare(&s, &mut state.pictures, ctx, sink);
         state.panels.begin();
-        Some((stamp, Some(state.collect(s, scale, &mut command)?)))
+        labels.clear();
+        Some((stamp, Some(state.collect_frame(s, scale, &mut command, Some(labels))?)))
     });
     let Some(Some((stamp, next))) = snapshot else {
         let name = if !state.reason.is_empty() {
@@ -2661,12 +3095,13 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             match before {
                 Some(o) if o.pixels == n.pixels
                     && o.path == n.path
+                    && o.looped == n.looped
                     && o.rgba == n.rgba
                     && o.stops == n.stops
                     && o.operands == n.operands
                     && o.name == n.name
                     && o.resource == n.resource
-                    && (o.instance == n.instance || n.keeps_its_look())
+                    && (o.instance == n.instance || n.is_leaving || n.keeps_its_look())
                     && o.look == n.look
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
                     Change::Same if slid(*id) => state.moves.push(idx),
@@ -2704,7 +3139,11 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         }
         for &idx in &state.changes {
             let (id, n) = &next.nodes[idx];
-            send(sink, ctx, 2, *id, n);
+            if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
+                send_style(sink, ctx, 2, *id, &n.style);
+            } else {
+                send(sink, ctx, 2, *id, n);
+            }
         }
         for &idx in &state.slides {
             let (id, n) = &next.nodes[idx];
@@ -2785,6 +3224,24 @@ fn wallpaper_axis_preserves_the_ramp_beyond_the_clip() {
     );
     assert_eq!(wallpaper_axis([0.; 2], [1., 0.], &mut stops), None);
     assert_eq!(wallpaper_axis([10.; 2], [1., 0.], &mut []), None);
+}
+
+#[test]
+fn scrolling_a_whole_pixel_picture_across_zero_keeps_its_size() {
+    for scale in [1., 2.] {
+        for step in 1..=60 {
+            let offset = f64::from(step) / (scale * 2.);
+            let frame = Frame { x: -offset, y: -offset, width: 60., height: 21. };
+            let placed = snapped(frame, scale);
+            assert_eq!([placed.width, placed.height], [60., 21.]);
+            let avatar = snapped(Frame { width: 50., height: 50., ..frame }, scale);
+            assert_eq!(placed.y, avatar.y);
+            assert_eq!(placed.x + placed.width, ((60. - offset) * scale).round() / scale);
+            if offset < 21. {
+                assert_eq!(placed.y + placed.height, ((21. - offset) * scale).round() / scale);
+            }
+        }
+    }
 }
 
 #[test]
@@ -2998,6 +3455,135 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
 }
 
 #[test]
+fn an_outside_shimmer_has_one_square_band_and_a_separate_corner_path() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+
+    let page = hosted_document(&test_document(r##"
+        VStack {
+            Rect().gradient(type: "shimmer", colors: ["#111111", "#eeeeee"], within: [280, 80], at: [30, 20], outside: "#ff0000")
+                .cornerRadius(8).frame(width: 120, height: 40)
+            Rect().gradient(type: "shimmer", colors: ["#111111", "#eeeeee"]).cornerRadius(4).frame(width: 60, height: 40)
+        }
+    "##), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    let bands: Vec<_> = nodes().filter(|n| n.style.kind == 34).collect();
+    let [square, rounded] = bands[..] else { panic!() };
+    assert_eq!(square.style.radii, [0.; 4]);
+    assert_eq!(square.style.args[2..5], [280., 80., 30.]);
+    assert_eq!(square.operands[0], 20.);
+    assert_eq!(rounded.style.radii, [4.; 4]);
+    let corners = nodes().find(|n| n.style.kind == 20).unwrap();
+    assert_eq!(corners.style.flags & 6, 6);
+    assert_eq!(corners.style.color, [1., 0., 0., 1.]);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn animated_media_meters_draw_their_own_progress_without_a_host_control() {
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r#"
+        VStack {
+            RadialProgress("remote", progress: 0).frame(width: 40, height: 40)
+            RadialProgress("fetching", progress: 0.6, lineWidth: 4, force: true)
+                .color(.accent).frame(width: 40, height: 40)
+        }
+    "#), 1));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.path.len() > 0));
+    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4.));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn static_meters_keep_their_disc_glyph_and_partial_arc_as_paths() {
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r##"
+        VStack {
+            RadialProgress("remote", progress: 0, animated: false, twist: false)
+                .background("#00000099").color(.white).frame(width: 40, height: 40)
+            RadialProgress("impossible", progress: 0.6, lineWidth: 4, twist: false, animated: false, force: true)
+                .color(.accent).frame(width: 180, height: 180)
+        }
+    "##), 1));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.flags & 4 != 0));
+    assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.flags & 8 != 0 && n.path.len() > 0));
+    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4. && n.style.args[5] == 2.));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn loading_charts_share_a_single_gradient_across_the_legend_and_bars() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r#"
+        Chart(type: .line, series: [], x: [], loading: true, skeletonSeries: 3)
+            .fillWidth().frame(height: 338)
+    "#), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    let mask = nodes().find(|n| n.style.kind == 33).unwrap();
+    assert!(mask.children.len() >= 17);
+    assert_eq!(mask.style.color, [0.06, 0.12, 0.06, 1.]);
+    assert_eq!(mask.style.args, [-1., -0.5, 0., 1., 1.5, 2.]);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn pie_sectors_keep_their_paths_and_center_labels() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r##"
+        PieChart([["id": 1, "count": 3, "color": "#3478F6"], ["id": 2, "count": 1, "color": "#e75b5b"]], text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200)
+    "##), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.style.kind == 9 && n.name == "G"));
+    assert_eq!(nodes().filter(|n| n.style.kind == 21 && n.path.len() == 3).count(), 2);
+    assert_eq!(nodes().filter(|n| n.style.kind == 16 && n.stops.len() == 5).count(), 2);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn the_color_plane_and_brightness_slider_use_scene_gradients_and_pointer_paths() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r##"
+        ColorPicker(color: "#2481cc").frame(width: 350, height: 122)
+    "##), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.stops.len() == 7));
+    assert!(nodes().filter(|n| n.stops.len() == 2).count() >= 2);
+    assert_eq!(nodes().filter(|n| n.style.kind == VECTOR_BITMAP && n.style.flags & 12 == 12 && n.style.frame[2] == 12.).count(), 2);
+    assert!(nodes().any(|n| n.style.kind == 4 && n.style.flags & 256 != 0 && n.style.args[5] == 2.));
+    assert!(!nodes().any(|n| n.style.kind == 4 && n.style.frame[2] == 12.));
+    assert!(crate::free(page));
+}
+
+#[test]
 fn shown_letters_and_their_copies_are_texts_of_their_own() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
@@ -3122,6 +3708,15 @@ fn a_row_shown_by_another_host_returns_to_its_list() {
         assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
         assert_ne!(picture(id.id), first);
         assert_eq!(route(id.id, page, 0, None), Some(()));
+        assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
+        assert_eq!(picture(id.id), first);
+        let identity = named(page, row, (index + 1) << 12).unwrap();
+        assert_eq!(hold(id.id, identity, true), None);
+        assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
+        let (held, rest): (Vec<_>, Vec<_>) = picture(id.id).into_iter().partition(|(kind, _)| *kind == HELD);
+        assert_eq!((held.len(), &rest), (1, &first));
+        assert!(hold(id.id, identity, true).is_some());
+        hold(id.id, identity, false);
         assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
         assert_eq!(picture(id.id), first);
     }

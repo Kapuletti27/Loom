@@ -70,19 +70,35 @@ impl Memory {
         self.known.get(e as usize).is_some_and(|known| known.stirred == self.stirs)
     }
 
+    #[inline(always)]
     pub(super) fn owner(&mut self, page: &PageLayout, e: u32, host: Host) -> Option<u32> {
         let stop = host.map_or(NIL, |(host, _)| host);
-        let known = &mut self.known[e as usize];
-        if known.round != self.round || known.host != stop {
-            let owner = page.exit_owner(e, host).unwrap_or(NIL);
-            *known = Known { round: self.round, host: stop, owner, ..*known };
+        let tree = &page.layout.tree;
+        let mut at = e;
+        let owner = loop {
+            if at == NIL || at == stop {
+                break NIL;
+            }
+            let known = &self.known[at as usize];
+            if known.round == self.round && known.host == stop {
+                break known.owner;
+            }
+            if page.owns_exit(at) {
+                break at;
+            }
+            at = tree.n(at).parent;
+        };
+        let mut from = e;
+        while from != at {
+            self.known[from as usize] = Known { round: self.round, host: stop, owner, ..self.known[from as usize] };
+            from = tree.n(from).parent;
         }
-        let owner = (known.owner != NIL).then_some(known.owner);
+        let owner = (owner != NIL).then_some(owner);
         debug_assert_eq!(owner, page.exit_owner(e, host));
         owner
     }
 
-    pub(super) fn departure(&mut self, page: &PageLayout, e: u32, instance: usize, duration: f64, next: usize) -> Option<Arc<Departure>> {
+    pub(super) fn departure(&mut self, page: &PageLayout, e: u32, instance: usize, next: usize) -> Option<Arc<Departure>> {
         let source = std::mem::replace(&mut self.known[e as usize].source, next as u32);
         let old = self.former.get(source as usize).filter(|old| old.departure.stays(page, e));
         #[cfg(test)]
@@ -91,7 +107,7 @@ impl Memory {
         {
             self.reused += usize::from(old.is_some());
         }
-        old.map(|old| old.departure.clone()).or_else(|| page.departure(instance, instance, duration).map(Arc::new))
+        old.map(|old| old.departure.clone()).or_else(|| page.departure(instance, instance, 0.).map(Arc::new)).or_else(|| page.move_departure(e).map(Arc::new))
     }
 }
 

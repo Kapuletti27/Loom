@@ -7,8 +7,8 @@ mod color;
 mod date;
 mod document;
 mod expr;
-mod host;
-mod json;
+pub mod host;
+pub mod json;
 mod limits;
 mod number;
 mod ops;
@@ -17,7 +17,7 @@ mod record;
 mod standard;
 mod value;
 mod view;
-mod vm;
+pub mod vm;
 
 pub use color::ColorRef;
 pub use document::{
@@ -26,7 +26,7 @@ pub use document::{
 };
 pub use expr::{CALL_DEPTH_LIMIT, Expr, Instr, SlotField};
 pub use loom_numbers::BinaryOp;
-pub use number::{double_text, parse_double, parse_int};
+pub use number::{description as double_description, double_text, parse_double, parse_int};
 pub use ops::{Builtin, EachOp, TimerKind, UnaryOp};
 pub use record::{Record, Shape};
 pub use value::{LongList, Value};
@@ -41,15 +41,22 @@ mod lexer;
 pub mod libraries;
 mod parser;
 pub mod screen_build;
+pub mod service;
+mod skin;
+pub mod edit;
+pub mod fixture;
+pub mod source_index;
 pub mod shader;
 pub mod syntax;
 mod text;
 
-pub use codegen::{Compiled, ComponentCall, DebugSymbols, DocumentFunction, ExpressionSymbol, ModuleSource, Prelude, Resolver, SourceSite};
+pub use codegen::{
+    Compiled, ComponentCall, DebugSymbols, DocumentFunction, ExpressionSymbol, ModuleSource, Prelude, Resolver, SourceSite, builtin_module,
+};
 pub use error::{CompileError, Edit, Fix, TypeCompletion, excerpt};
-pub use lexer::{Lexer, Token, TokenKind};
+pub use lexer::{Lexer, SyntaxScan, Token, TokenKind};
 pub use parser::{Parser, parse, syntax_errors};
-pub use text::utf16_column;
+pub use text::{error_range, is_mark, utf16_column};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Trust {
@@ -132,6 +139,10 @@ pub fn compile_with_theme(
 pub type Resources<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub type BinaryAssets<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Vec<u8>, String>;
+
+pub fn check(source: &str, options: &Options, on_parsed: &mut dyn FnMut()) -> Result<Compiled, CompileError> {
+    codegen::compile(source, options, true, None, None, None, codegen::Capture::Check(on_parsed))
+}
 
 pub fn check_with_assets(
     source: &str,

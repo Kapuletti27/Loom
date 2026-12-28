@@ -10,6 +10,8 @@ use crate::values::{Error, Result};
 use std::ops::Range;
 
 const STANDARD_AHEAD: f64 = 0.5;
+const SETTLED_AHEAD: f64 = 1.5;
+const SETTLED_STEP: u32 = 6;
 const ROW_PADDING: f64 = 0.25;
 const LEAST_KEPT: f64 = 1.5;
 const KEEP_SLACK: f64 = 0.5;
@@ -21,6 +23,8 @@ const PUBLISHING_ROUNDS: usize = 4;
 pub(super) struct Margins {
     list: Option<f64>,
     grid: Option<f64>,
+    pub nearest: bool,
+    settled: bool,
     pub fractional: bool,
     pub structural: Option<f64>,
 }
@@ -40,7 +44,9 @@ impl Margins {
                 "lazyMargin" => margins.list = margin,
                 "lazyGridMargin" => margins.grid = margin,
                 "structuralAnimation" => margins.structural = margin,
-                "table" => suppress_row_motion = values.truth(values.lookup(field, "suppressRowMotion")?)?,
+                "table" if session.has_table() => {
+                    suppress_row_motion = values.truth(values.lookup(field, "suppressRowMotion")?)?
+                }
                 "pixelSnap" => margins.fractional = true,
                 _ => {}
             }
@@ -51,14 +57,13 @@ impl Margins {
         Ok(margins)
     }
 
-    pub fn keep_nearest(&mut self) {
-        self.list = Some(ROW_PADDING);
-        self.grid = None;
-    }
-
     fn ahead(self, grid: bool) -> f64 {
+        if self.nearest {
+            return ROW_PADDING;
+        }
         let asked = if grid { self.grid.or(self.list) } else { self.list };
-        asked.map_or(STANDARD_AHEAD, |a| a.max(ROW_PADDING))
+        let usual = if self.settled { SETTLED_AHEAD } else { STANDARD_AHEAD };
+        asked.map_or(usual, |a| a.max(ROW_PADDING))
     }
 }
 
@@ -191,7 +196,8 @@ fn keep_policy(tree: &Tree, rows: u32, margins: Margins, asked: Option<f64>) -> 
         None => ((ahead + 1.0).max(LEAST_KEPT), 0.0),
         Some(asked) => {
             let asked = if grid { asked.min(LEAST_KEPT) } else { asked };
-            (ahead.max(asked.max(ROW_PADDING)), KEEP_SLACK)
+            let slack = if margins.settled { 0.0 } else { KEEP_SLACK };
+            (ahead.max(asked.max(ROW_PADDING)), slack)
         }
     }
 }
@@ -230,11 +236,16 @@ fn release(
     }
     let (first, end) = release_bounds(tree, rows, seen, asked, keep);
     let elements = &tree.rows(rows).elements;
+    let may_scroll = tree.scroll_count() > usize::from(list_place(tree, rows).is_some());
+    let holds = |element| {
+        debug_assert!(may_scroll || !holds_scrolled(tree, element));
+        may_scroll && holds_scrolled(tree, element)
+    };
     built.retain(|&row| {
         let element = elements[row as usize];
         (first..end).contains(&row)
             || Some(row) == header
-            || element != NIL && (kept.contains(&element) || holds_scrolled(tree, element))
+            || element != NIL && (kept.contains(&element) || holds(element))
     });
 }
 
@@ -260,6 +271,14 @@ fn wanted(
     let first = first_row(tree, rows, seen.top - seen.length * ahead);
     let end = state.offsets.partition_point(|&o| o <= limit);
     first as u32..end.max(first) as u32
+}
+
+fn wanted_step(tree: &Tree, rows: u32, seen: &Window, now: &Range<u32>, ahead: f64) -> Range<u32> {
+    let offsets = &tree.rows(rows).offsets;
+    let first = offsets.partition_point(|&o| o < seen.top - seen.length * ahead) as u32;
+    let end = offsets.partition_point(|&o| o <= seen.top + seen.length * (1.0 + ahead)) as u32;
+    let start = first.max(now.start.saturating_sub(SETTLED_STEP));
+    start.min(now.start)..end.min(now.end + SETTLED_STEP).max(now.end)
 }
 
 pub(super) struct Asked {
@@ -404,7 +423,7 @@ impl PageLayout {
         }
     }
 
-    pub(super) fn is_left_out(&self, e: u32, hidden: bool) -> bool {
+    pub(crate) fn is_left_out(&self, e: u32, hidden: bool) -> bool {
         let tree = &self.layout.tree;
         let mut child = e;
         loop {
@@ -642,6 +661,13 @@ impl PageLayout {
         true
     }
 
+    pub fn build_settled_rows(&mut self) {
+        self.nearest_rows_only = false;
+        self.margins.nearest = false;
+        self.margins.settled = true;
+        self.rested = None;
+    }
+
     pub(super) fn ahead(&self, rows: u32) -> f64 {
         self.margins.ahead(is_grid(&self.layout.tree, rows))
     }
@@ -664,6 +690,13 @@ impl PageLayout {
             seen.map_or(0..0, |seen| self.shown_rows(rows, &seen))
         });
         range.contains(&tree.n(row).row)
+    }
+
+    pub(crate) fn note_shown_rows(&self, viewport: Size, shown: &mut Vec<(u64, Range<u32>)>) {
+        shown.extend(self.lists.iter().map(|&rows| {
+            let seen = self.window(rows, viewport);
+            (self.identity(rows).0, seen.map_or(0..0, |seen| self.shown_rows(rows, &seen)))
+        }));
     }
 
     pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
@@ -697,9 +730,13 @@ impl PageLayout {
             let margin = self.ahead(rows);
             let opening = self.openings.iter().find(|opening| opening.rows == id);
             let ahead = opening.zip(seen.as_ref()).map_or(margin, |(opening, seen)| opening.reach(margin, seen.length));
-            let next = opening
-                .and_then(|opening| opening.next.clone())
-                .unwrap_or_else(|| wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead));
+            let next = match (opening.and_then(|opening| opening.next.clone()), &seen) {
+                (Some(next), _) => next,
+                (None, Some(seen)) if self.margins.settled && !now.is_empty() => {
+                    wanted_step(tree, rows, seen, &now, ahead)
+                }
+                _ => wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead),
+            };
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -803,6 +840,20 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(super) fn show_again<H: TextHost>(
+        &mut self,
+        session: &mut Session<'_>,
+        host: &mut H,
+        viewport: Size,
+    ) -> Result<()> {
+        self.rested = None;
+        self.passes += 1;
+        self.begin_update(session);
+        self.show_rows(session, host, viewport)?;
+        self.announce_update(session);
+        Ok(())
+    }
+
     pub(super) fn show_published<H: TextHost>(
         &mut self,
         session: &mut Session<'_>,
@@ -817,6 +868,21 @@ impl PageLayout {
             self.show_rows(session, host, viewport)?;
         }
         Ok(())
+    }
+
+    fn has_rows_to_scroll(&self, session: &Session<'_>, viewport: Size) -> bool {
+        let Some((scroll, [above, below])) = self.scrolled_sides() else { return false };
+        !self.awaits_rows() && self.scratch.asked.iter().all(|asked| {
+            let Some(&rows) = self.lists.iter().find(|&&rows| self.identity(rows) == asked.id) else { return false };
+            let Some(seen) = self.window(rows, viewport).filter(|seen| seen.scroll == Some(scroll) && !seen.across) else { return false };
+            let Some((_, built)) = session.lazy_rows(asked.id) else { return false };
+            let offsets = &self.layout.tree.rows(rows).offsets;
+            let first = offsets.partition_point(|&at| at <= seen.top - above).saturating_sub(1);
+            let end = offsets.partition_point(|&at| at < seen.top + seen.length + below).min(self.layout.tree.rows(rows).count());
+            self.host_rows(rows).is_none()
+                && self.header(rows, &seen).is_none_or(|row| built.contains(&row) || session.retained_rows(asked.id).is_some_and(|kept| kept.contains(&row)))
+                && built.start as usize <= first && end <= built.end as usize
+        })
     }
 
     pub(super) fn show_rows<H: TextHost>(
@@ -852,13 +918,14 @@ impl PageLayout {
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
-        let moved = session.take_moved_rows();
+        let (moved, moved_places) = session.take_moved_rows();
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
                 self.movers.updates.restructured = false;
                 self.layout.rows_resized = false;
                 self.learn(session)?;
+                self.note_row_moves(&moved_places);
                 self.sync(session)?;
                 self.build_revealed(session)?;
                 self.layout(session, host, viewport)?;
@@ -878,12 +945,15 @@ impl PageLayout {
             }
             let mut releases = !calm;
             let mut has_asked = calm;
-            for _ in 0..SETTLING_ROUNDS {
+            for round in 0..SETTLING_ROUNDS {
                 if !has_asked {
                     self.ask_into(session, viewport, releases);
                     releases = false;
                 }
                 has_asked = false;
+                if round > 0 && self.has_rows_to_scroll(session, viewport) {
+                    self.scratch.asked.clear();
+                }
                 if self.scratch.asked.is_empty() {
                     self.finish_openings(session, viewport);
                     return Ok(());

@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class WheelGuardTests: VisibleWindowTestCase {
+final class WheelGuardTests: PagerSwipeTestCase {
     private func pagerSource(_ overlay: String) -> String {
         """
         state page = 0
@@ -16,35 +16,6 @@ final class WheelGuardTests: VisibleWindowTestCase {
             \(overlay)
         }.fillWidth().fillHeight()
         """
-    }
-
-    private func make(_ source: String) throws -> LoomView {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = try loomView(source, width: 400, height: 330)
-        view.hostedViewsFollowScroll = true
-        window.contentView = view
-        self.window = window
-        view.updateNow()
-        return view
-    }
-
-    private static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
-    private static var clock: UInt64 = 2_000_000_000_000
-
-    private func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, ms: UInt64) -> NSEvent {
-        let x = Int32(LoomView.isScrollInverted ? dx : -dx)
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
-        cg.timestamp = WheelGuardTests.clock + ms * 1_000_000
-        return NSEvent(cgEvent: cg)!
-    }
-
-    private func swipe(_ view: LoomView, at p: CGPoint) {
-        let steps: [(CGFloat, Int64, UInt64)] = [(0, WheelGuardTests.began, 0), (-60, WheelGuardTests.changed, 16), (-60, WheelGuardTests.changed, 32), (-60, WheelGuardTests.changed, 48), (0, WheelGuardTests.ended, 600)]
-        for (dx, phase, ms) in steps { view.scrollWheel(with: wheel(dx: dx, phase: phase, ms: ms), at: p) }
-        WheelGuardTests.clock += 10_000_000_000
     }
 
     private func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }

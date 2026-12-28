@@ -71,9 +71,10 @@ enum Desktop {
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
-        Screen.rustWheelRolls = options.shot == nil
+        Screen.rollsWheel = options.shot == nil
         defer {
             Shot.end()
+            Screen.rollsWheel = false
             PressFades.areInstant = false
         }
         if let shot = options.shot {
@@ -121,21 +122,13 @@ enum Desktop {
     }
 }
 
-#if os(Android)
-private var lastHostContentInsetBottom: CGFloat = -1
-#endif
-
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
     #if os(Android)
-    let bottom = CGFloat(loom_host_content_inset_bottom())
-    if bottom != lastHostContentInsetBottom {
-        lastHostContentInsetBottom = bottom
-        Desktop.stage?.window.applyKeyboardContentInset(bottom: bottom)
-    }
+    Desktop.stage?.window.coveredHeight = CGFloat(loom_host_content_inset_bottom())
     #endif
-    Desktop.size = size
+    Desktop.window.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
@@ -143,8 +136,8 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     Desktop.drawsFrames = true
     RenderWindows.followFocus()
-    Desktop.window.glide(at: now)
     Desktop.stepFrames()
+    Desktop.window.glide(at: now)
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
@@ -197,7 +190,9 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     }
     Desktop.documents?.track(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
     if kind == 1 { Desktop.documents?.leavePopovers(at: p) }
-    if Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true { return }
+    let taken = Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true
+    if button == 2 { Desktop.window.tookWheelPress = kind == 1 && (taken || Desktop.screen?.showsMenu == true) }
+    if taken { return }
     guard let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
     defer { if kind == 0 || button == 0 { Desktop.stage?.yieldTyping(to: screen, selected: selected) } }
@@ -245,9 +240,9 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         let name = Screen.keys[Int(code)], isReturn = name == "enter"
         if isReturn || modifiers & 30 == 0 && name != "escape", LoomTypingHold.keeps(isReturn: isReturn, { key(kind, code, modifiers) }) { return }
         defer { Desktop.stage?.forgetOfferedKey() }
+        if name == "enter", Desktop.dropsReturn(isRepeat: modifiers & 32 != 0) { return }
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if Desktop.stage?.menuTakesKey(name, modifiers: modifiers) == true { return }
-        if name == "enter", modifiers & 32 != 0, Desktop.documents?.top is DocumentQuestion { return }
         if name == "enter" || name == "space", Desktop.documents?.ignores(repeat: modifiers & 32 != 0) == true { return }
         if name == "menu" {
             if modifiers & 32 == 0, Desktop.stage?.openFocusedMenu() != true { Desktop.screen?.openFocusedMenu() }
@@ -256,6 +251,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
+        if name == "space", modifiers & 30 == 0, isTyping || Desktop.screen?.editing == true { return typeText(0, session: 0, text: " ") }
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if name == "escape" {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
@@ -285,6 +281,7 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
 }
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
+    if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0)) } }
     defer { RunLoopAlarm.follow() }
     if kind == 0 || kind == Screen.repeatedText, range == nil, !text.isEmpty, Desktop.stage?.mayMoveText != false, LoomTypingHold.keeps({ text.forEach { typeText(kind, session: 0, text: String($0)) } }) { return }
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
@@ -347,15 +344,19 @@ func listen() {
     loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
     loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
     loom_host_on_finger { finger($0, $1, $2) }
+    loom_host_on_wheel_press { scrolls(at: CGPoint(x: Double($0), y: Double($1))) }
 }
+
+private func document(at p: CGPoint, wheel: Bool = false) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
+    guard PointerLock.active == nil, let screen = Desktop.screen, !screen.showsMenu else { return nil }
+    return Desktop.stage?.document(at: p, wheel: wheel) ?? (screen, Desktop.stage?.drawn(p, held: false) ?? p, false)
+}
+
+func scrolls(at p: CGPoint) -> Bool { !Desktop.window.tookWheelPress && document(at: p, wheel: true).map { $0.screen.scrolls(at: $0.point, isInScroll: $0.isInScroll) } == true }
 
 private var fingerDrag = LoomFingerDrag()
 
 func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
-    func document(at p: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
-        guard PointerLock.active == nil, let screen = Desktop.screen, !screen.showsMenu else { return nil }
-        return Desktop.stage?.document(at: p) ?? (screen, Desktop.stage?.drawn(p, held: false) ?? p, false)
-    }
     func send(_ kind: UInt32, _ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
     guard let event = LoomFingerDrag.Event(rawValue: kind) else { return false }
     if event == .down { Desktop.window.stopGlide() }

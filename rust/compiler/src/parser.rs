@@ -73,10 +73,18 @@ pub fn syntax_errors(source: &str, in_prelude: bool) -> Vec<CompileError> {
     errors
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdentifierUse {
+    Other,
+    Name,
+    Value,
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     p: usize,
     records_view_spans: bool,
+    pub(crate) identifiers: Option<Vec<IdentifierUse>>,
     compact_lists: bool,
     spans: BTreeMap<u64, u64>,
     imports: BTreeSet<String>,
@@ -111,6 +119,21 @@ impl Parser {
         self
     }
 
+    pub fn knowing(mut self, imports: BTreeSet<String>, aliases: BTreeSet<String>, enums: BTreeSet<String>) -> Self {
+        (self.imports, self.module_aliases, self.enum_names) = (imports, aliases, enums);
+        self.rereads = true;
+        self
+    }
+
+    pub fn seek(&mut self, index: usize) {
+        (self.p, self.depth) = (index, 0);
+        (self.return_chain_too_long, self.found_unclosed_brace) = (false, false);
+    }
+
+    pub fn place(&self) -> usize {
+        self.p
+    }
+
     fn finished_list<T>(&self, mut list: Vec<T>) -> Vec<T> {
         if self.compact_lists {
             list.shrink_to_fit();
@@ -123,6 +146,7 @@ impl Parser {
             tokens,
             p: 0,
             records_view_spans,
+            identifiers: None,
             compact_lists: false,
             spans: BTreeMap::new(),
             imports: BTreeSet::new(),
@@ -277,6 +301,9 @@ impl Parser {
 
     fn ident(&mut self) -> Result<String> {
         let Some(s) = self.take_ident(0) else { return Err(self.error("expected identifier")) };
+        if let Some(uses) = self.identifiers.as_mut() {
+            uses[self.p] = IdentifierUse::Name;
+        }
         self.next();
         Ok(s)
     }
@@ -690,6 +717,9 @@ impl Parser {
             Err(failure) if self.return_chain_too_long => return Err(failure),
             Err(failure) => failure,
         };
+        if let Some(uses) = self.identifiers.as_mut() {
+            uses[saved_p..self.p].fill(IdentifierUse::Other);
+        }
         (self.p, self.depth) = (saved_p, saved_depth);
         self.warnings.truncate(warnings);
         let (action_body, action_failure) = match self.action_block() {
@@ -708,6 +738,9 @@ impl Parser {
                     .insert(name.clone(), ActionFunction { name, params, body: stmts, is_async: false, loc: l });
                 return Ok(());
             }
+        }
+        if let Some(uses) = self.identifiers.as_mut() {
+            uses[saved_p..self.p].fill(IdentifierUse::Other);
         }
         (self.p, self.depth) = (saved_p, saved_depth);
         self.warnings.truncate(warnings);
@@ -864,7 +897,7 @@ impl Parser {
         Ok(self.finished_list(out))
     }
 
-    fn view(&mut self) -> Result<View> {
+    pub fn view(&mut self) -> Result<View> {
         self.nested(Self::view_body)
     }
 
@@ -1145,7 +1178,7 @@ impl Parser {
         Ok(Stmt::Timer { kind, key, delay, binding, body, loc })
     }
 
-    fn statement(&mut self) -> Result<Stmt> {
+    pub fn statement(&mut self) -> Result<Stmt> {
         self.nested(Self::statement_body)
     }
 
@@ -1203,11 +1236,7 @@ impl Parser {
             return Err(self.error("expected 'catch' after try block"));
         }
         self.next();
-        let mut error = None;
-        if let Some(n) = self.current_ident().map(str::to_owned) {
-            error = Some(n);
-            self.next();
-        }
+        let error = if self.current_ident().is_some() { Some(self.ident()?) } else { None };
         let catch_body = self.action_block()?;
         Ok(Stmt::TryCatch { body, error, catch_body, loc: l })
     }
@@ -1718,6 +1747,9 @@ impl Parser {
     #[inline(never)]
     fn ident_expr(&mut self, l: Location) -> Result<Expr> {
         let name = self.ident()?;
+        if let Some(uses) = self.identifiers.as_mut() {
+            uses[self.p - 1] = IdentifierUse::Value;
+        }
         match name.as_str() {
             "true" => return Ok(Expr::Literal(Value::Bool(true))),
             "false" => return Ok(Expr::Literal(Value::Bool(false))),

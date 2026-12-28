@@ -1,5 +1,6 @@
 mod below;
 mod flat;
+mod glyphs;
 mod lens;
 pub(super) mod panel;
 mod sprite;
@@ -8,9 +9,10 @@ mod stretch;
 
 pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
-pub(super) use flat::{cut_corners, flatten};
+pub(super) use flat::{cut_corners, flatten, split_fade};
+pub use glyphs::with_glyphs;
 use still::EDGE_CELLS;
-use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
+use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, replay::Pictures, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
     blur::{self, blur, blur_last},
@@ -23,7 +25,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, UNSMOOTHED_GLYPH, point, px, rgba};
+use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -130,6 +132,12 @@ enum Part {
     Layer(Layer, Bounds<Pixels>),
 }
 
+impl Part {
+    fn is_clear(&self) -> bool {
+        matches!(self, Self::Quad(_, _, Ink::Solid(fill), border, color) if fill.a == 0. && (*border == 0. || color.a == 0.))
+    }
+}
+
 struct Held<T> {
     image: T,
     painted: bool,
@@ -216,6 +224,7 @@ pub(super) struct Layers {
     mixed: Option<usize>,
     softened: [Vec<(u64, bool)>; 2],
     scratch_key: Vec<u32>,
+    slid: Vec<below::Slid>,
 }
 
 const MAX_SCRATCH_KEY: usize = 4096;
@@ -243,6 +252,10 @@ impl Layers {
         !self.panel_crops.is_empty()
     }
 
+    pub(super) fn forget_blurs(&mut self) {
+        self.softened = Default::default();
+    }
+
     fn changes(&mut self, key: &[u32]) -> bool {
         let mut hasher = FastHash::default();
         key.hash(&mut hasher);
@@ -259,6 +272,10 @@ impl Layers {
 
     pub(super) fn mixes(&self, start: usize) -> bool {
         self.mixed.is_some_and(|item| item >= start)
+    }
+
+    pub(super) fn reads_below(&self) -> bool {
+        !self.read_areas[0].is_empty()
     }
 
     pub(super) fn asks_again(&mut self) -> bool {
@@ -313,10 +330,16 @@ impl Layers {
         self.glyphs.clear();
     }
 
+    pub(super) fn keep(&mut self, pictures: &Pictures) {
+        self.held.values_mut().for_each(|held| held.painted |= pictures.contains(&held.image.id));
+        self.slid.iter_mut().for_each(|slid| slid.painted |= slid.strips.iter().any(|(_, image)| pictures.contains(&image.id)));
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.slid.retain_mut(|slid| std::mem::take(&mut slid.painted));
         self.region_page = None;
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
@@ -370,7 +393,7 @@ fn edges(b: &Bounds<Pixels>) -> [f32; 4] {
     [b.left(), b.top(), b.right(), b.bottom()].map(f32::from)
 }
 
-fn rounded(path: &mut PathBuilder, [l, t, r, b]: [f32; 4], radii: [f32; 4]) {
+pub(super) fn rounded(path: &mut PathBuilder, [l, t, r, b]: [f32; 4], radii: [f32; 4]) {
     let most = (r - l).min(b - t) / 2.;
     let [tl, tr, br, bl] = radii.map(|v| v.clamp(0., most.max(0.)));
     let k = 1. - KAPPA;
@@ -515,16 +538,7 @@ impl Group {
                                 group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
                             }
                             Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
-                                let params = RenderGlyphParams {
-                                    font_id,
-                                    glyph_id,
-                                    font_size: size,
-                                    subpixel_variant: point(0, 0),
-                                    scale_factor: 1.,
-                                    is_emoji,
-                                    subpixel_rendering: false,
-                                    dilation: UNSMOOTHED_GLYPH,
-                                };
+                                let params = glyphs::parameters(font_id, glyph_id, size, is_emoji);
                                 let (side, [x, y]) = (f32::from(size), origin);
                                 group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
                             }
@@ -562,6 +576,41 @@ impl Group {
         self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
         self.areas.push(seen);
+    }
+
+    fn last_cover(&self, resolution: f32) -> Option<usize> {
+        let (mut depth, mut last) = (0usize, None);
+        for (index, (clip, part)) in self.parts.iter().enumerate() {
+            match part {
+                Part::Layer(Layer::Keep { .. }, _) => depth += 1,
+                Part::Layer(layer, _) => {
+                    depth = depth.checked_sub(layer.reads())?;
+                }
+                _ if depth == 0 && self.is_covered_by(clip, part, resolution) => last = Some(index),
+                _ => {}
+            }
+        }
+        last
+    }
+
+    fn leave_out_unseen(&mut self, resolution: f32) {
+        let first = self.last_cover(resolution).unwrap_or(0);
+        let parts = std::mem::take(&mut self.parts).into_iter().zip(std::mem::take(&mut self.areas));
+        (self.parts, self.areas) = parts.skip(first).filter(|((_, part), _)| !part.is_clear()).unzip();
+    }
+
+    fn is_covered_by(&self, clip: &Bounds<Pixels>, part: &Part, resolution: f32) -> bool {
+        let holds = |bounds: Bounds<Pixels>| bounds.intersect(clip).intersect(&self.bounds) == self.bounds;
+        match part {
+            Part::Quad(bounds, radii, Ink::Solid(fill), border, _) => {
+                let bounds = if self.is_sharp { as_painted(*bounds, resolution) } else { *bounds };
+                fill.a >= 1. && *border == 0. && *radii == Corners::default() && holds(bounds)
+            }
+            Part::Picture(bounds, image, radii, opacity, data) => {
+                *opacity >= 1. && *radii == Corners::default() && holds(bounds.intersect(image)) && media::is_opaque(data)
+            }
+            _ => false,
+        }
     }
 
     fn mixes(&self) -> bool {
@@ -981,7 +1030,7 @@ impl Group {
                 Part::Glyph { origin, params, color, .. } => {
                     let mut params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let is_emoji = params.is_emoji;
-                    let mut at = [origin[0] - left, origin[1] - top].map(|v| (v * resolution).round() as i32);
+                    let mut at = glyphs::panel_spot(*origin, [left, top], resolution);
                     if is_sharp {
                         let (spot, variant) = text::device_spot(*origin, params.font_size, is_emoji, resolution);
                         params.subpixel_variant.x = variant;
@@ -1111,25 +1160,12 @@ fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<
 
 fn letter(params: &RenderGlyphParams, color: Hsla) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
     if cfg!(target_os = "macos") {
-        return raster(params);
+        return text::raster(params);
     }
     let (place, mut pixels) = text::system()?.glyph_coverage(params, color).ok()?;
     let weights = weights(color);
     pixels.iter_mut().for_each(|pixel| *pixel = weights[usize::from(*pixel)]);
     Some((place, pixels))
-}
-
-fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    if params.font_size <= Pixels::ZERO {
-        return Some((Bounds::default(), Vec::new()));
-    }
-    let system = text::platform()?;
-    let place = system.glyph_raster_bounds(params).ok()?;
-    if place.is_empty() {
-        return Some((place, Vec::new()));
-    }
-    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
-    Some((Bounds::new(place.origin, size), pixels))
 }
 
 fn weights(color: Hsla) -> [u8; 256] {
@@ -1147,14 +1183,8 @@ fn weights(color: Hsla) -> [u8; 256] {
 }
 
 fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
-    let (place, mut pixels) = raster(params)?;
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-        let alpha = u16::from(pixel[3]);
-        for channel in &mut pixel[..3] {
-            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
-        }
-    }
+    let (place, mut pixels) = text::emoji(params)?;
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
     Some((place, pixels))
 }
 
@@ -1532,8 +1562,9 @@ fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Opt
     }
 }
 
+#[inline(always)]
 pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
-    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+    (value + 0.5_f32.next_down()) as u8
 }
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -2182,7 +2213,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
             item.clip = item.clip.intersect(&clip);
         }
         s.frame.items.append(&mut content);
-        if !s.layers.open.is_empty() {
+        if s.layers.is_open() || s.draws_in_software() {
             drawn.iter_mut().for_each(|drawn| drawn.item += moved);
             s.layers.drawn.append(&mut drawn);
         }
@@ -2720,15 +2751,35 @@ mod tests {
 
     #[test]
     fn channel_rounding_matches_at_every_half_boundary() {
+        let old = |value: f32| if value < 0.5 { 0 } else { (value + 0.5) as u8 };
         for channel in -1..=256 {
             let half = channel as f32 + 0.5;
-            for offset in -32..=32 {
+            for offset in -64..=64 {
                 let value = f32::from_bits(half.to_bits().wrapping_add_signed(offset));
                 assert_eq!(round_channel(value), value.round() as u8);
+                assert_eq!(round_channel(value), old(value));
             }
         }
-        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -0.] {
+        for value in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            0.,
+            -0.,
+            0.5_f32.next_down(),
+            0.5,
+            254.5_f32.next_down(),
+            254.5,
+            255.,
+        ] {
             assert_eq!(round_channel(value), value.round() as u8);
+            assert_eq!(round_channel(value), old(value));
         }
     }
 

@@ -12,7 +12,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         var events: [String] = []
         var allowsBack = true
         var kept = (left: CGFloat(0), top: CGFloat(0))
-        var usualField: String?
+        var usualField: String?, takesFocus = false
 
         override var stake: (keepLeft: CGFloat, keepTop: () -> CGFloat) { (kept.left, { [kept] in kept.top }) }
 
@@ -28,8 +28,10 @@ final class NavigationHostTests: HeldMotionTestCase {
         }
 
         override var enableBack: Bool { true }
+        override func becomeFirstResponder() -> Bool? { takesFocus }
         override func firstResponder() -> LoomFocusTarget? { usualField.flatMap(document.textInputResponder) }
         override func invokeNavigationBack() -> Bool { allowsBack }
+        override func nextKeyAction() -> KeyHandlerResult { events.append("next"); return .invoked }
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("didAppear") }
         override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); events.append("willDisappear") }
@@ -62,8 +64,12 @@ final class NavigationHostTests: HeldMotionTestCase {
     override func setUpWithError() throws {
         let bar = try LoomCompiler.compile(Self.bar)
         NavigationBarStyle.skinned = { _, _ in bar }
+        try start()
+    }
+
+    private func start(isPrimary: ((LoomScreenHost) -> Bool)? = nil) throws {
         root = try Screen("Chats", Self.list)
-        navigation = LoomNavigationHost(root, window)
+        navigation = LoomNavigationHost(root, window, isPrimary: isPrimary)
         navigation._frameRect = window.root.bounds
         window.root.addSubview(navigation.view)
         navigation.viewDidAppear(false)
@@ -337,12 +343,50 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testEscapeGoesBackOnlyInTheKeyWindow() throws {
         _ = try open("keys")
-        let event = InputEventStub()
-        (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
-        XCTAssertFalse(window.send(event))
+        XCTAssertFalse(press(53))
         window.isKeyWindow = true
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(press(53))
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    @discardableResult
+    private func press(_ code: UInt16) -> Bool {
+        defer { settle() }
+        return window.send(InputEventStub(.keyDown, in: window, key: code))
+    }
+
+    func testArrowsStayInTheFieldThatHasTheKeyboard() throws {
+        navigation.viewWillDisappear(false)
+        navigation.view.removeFromSuperview()
+        try start { _ in true }
+        let form = try Screen("Form", "state name = \"ab\"\nstate query = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") SearchField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\") }")
+        form.didSetReady = true
+        navigation.push(form)
+        settle()
+        for id in ["name", "query"] {
+            XCTAssertTrue(form.document.focusField(id: id))
+            settle()
+            press(123)
+            press(124)
+            XCTAssertTrue(navigation.controller === form && !form.events.contains("next"), id)
+        }
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 0, y: 400, width: 200, height: 40), trust: .app), editor = LoomTypesetEditor()
+        form.document.addSubview(view)
+        editor.attach(to: view)
+        XCTAssertTrue(window.makeFirstResponder(view))
+        press(124)
+        XCTAssertEqual(form.events.last, "next")
+        editor.insert("hi", replacing: NSRange(location: NSNotFound, length: 0))
+        press(123)
+        press(123)
+        editor.insert("o", replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(editor.string, "ohi")
+        press(124)
+        XCTAssertTrue(navigation.controller === form)
+        XCTAssertEqual(form.events.filter { $0 == "next" }.count, 1)
+        editor.insert("", replacing: NSRange(location: 0, length: 3))
+        press(123)
         XCTAssertTrue(navigation.controller === root)
     }
 
@@ -363,6 +407,41 @@ final class NavigationHostTests: HeldMotionTestCase {
             XCTAssertTrue(navigation.controller === form)
             XCTAssertEqual(form.document.focusedFieldId, kept)
         }
+    }
+
+    func testLettersTypedWhileAPageSlidesInWaitForItsField() throws {
+        var typed: [String] = []
+        func type(_ letters: String) {
+            for letter in letters {
+                let press = { typed.append(letter.uppercased() + " " + ((self.navigation.controller as? Screen)?.document.focusedFieldId ?? "nowhere")) }
+                if !LoomTypingHold.keeps(isReturn: letter == "\n", press) { press() }
+            }
+        }
+        func form(_ field: String) throws {
+            let page = try Screen(field, "state text = \"\"\nTextField(text: $text).frame(width: 200, height: 30).id(\"\(field)\")")
+            (page.didSetReady, page.usualField, page.takesFocus) = (true, field, true)
+            navigation.push(page)
+        }
+        try form("name")
+        type("a\nb")
+        navigation.back()
+        settle()
+        _ = try open("plain", settles: false)
+        type("c")
+        settle()
+        try form("first")
+        type("d")
+        try form("second")
+        type("e")
+        settle()
+        XCTAssertEqual(typed, ["A name", "B name", "C nowhere", "D second", "E second"])
+        let chat = LoomTypingHold()
+        try form("chat")
+        type("f\n")
+        settle()
+        XCTAssertEqual(typed.count, 5)
+        chat.end(opened: true)
+        XCTAssertEqual(typed.suffix(2), ["F chat", "\n chat"])
     }
 
     func testAResizedWindowLaysOutTheVisiblePage() throws {

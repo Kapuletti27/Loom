@@ -1,4 +1,4 @@
-use crate::check_command;
+use crate::{check_command, runner::Fonts};
 
 use std::{
     fs,
@@ -25,14 +25,22 @@ pub fn handles(args: &[String]) -> bool {
                     | "contract-test"
                     | "ast"
                     | "diff"
+                    | "shot"
+                    | "previews"
                     | "graph"
                     | "new"
                     | "drive"
+                    | "inspect"
                     | "bench"
+                    | "budget"
+                    | "run"
                     | "profile"
                     | "survey"
                     | "test"
                     | "task"
+                    | "validate"
+                    | "tree"
+                    | "query"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -44,6 +52,27 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    run_with_shot(args, crate::runner::shot::command)
+}
+
+pub fn run_with_shot(
+    args: &[String],
+    shot: impl FnOnce(&[String]) -> Result<String, String>,
+) -> ExitCode {
+    run_with_captures(
+        args,
+        |command| command(Fonts::Fixed),
+        shot,
+        |_| Err("previews needs the desktop-tools build of loom-tools for text and labels".into()),
+    )
+}
+
+pub fn run_with_captures(
+    args: &[String],
+    measured: impl FnOnce(&dyn Fn(Fonts) -> ExitCode) -> ExitCode,
+    shot: impl FnOnce(&[String]) -> Result<String, String>,
+    previews: impl FnOnce(&[String]) -> Result<String, String>,
+) -> ExitCode {
     if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
         let result = (|| {
             let options = crate::arguments::Arguments::parse(
@@ -142,28 +171,44 @@ pub fn run(args: &[String]) -> ExitCode {
             Err(e) => command_result(args, Err(e)),
         },
         [cmd, args @ ..] if cmd == "contract-test" => {
-            match crate::runner::contracts::command(args) {
-                Ok((text, passed)) => {
-                    println!("{text}");
-                    if passed {
-                        ExitCode::SUCCESS
-                    } else {
-                        ExitCode::FAILURE
-                    }
-                }
-                Err(e) => command_result(args, Err(e)),
-            }
+            verdict(args, crate::runner::contracts::command(args))
+        }
+        [cmd, args @ ..] if cmd == "budget" => {
+            measured(&|fonts| verdict(args, crate::runner::budget::command(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "ast" => command_result(args, crate::runner::ast::command(args)),
         [cmd, args @ ..] if cmd == "diff" => command_result(args, crate::elements::command(args)),
+        [cmd, args @ ..] if cmd == "shot" => command_result(args, shot(args)),
+        [cmd, args @ ..] if cmd == "previews" => command_result(args, previews(args)),
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, crate::runner::graph::command(args))
+        }
+        [cmd, args @ ..] if cmd == "run" => {
+            measured(&|fonts| command_result(args, crate::runner::run::command(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "bench" => {
             command_result(args, crate::runner::bench::command(args))
         }
         [cmd, args @ ..] if cmd == "profile" => {
             command_result(args, crate::runner::profile::command(args))
+        }
+        [cmd, args @ ..] if cmd == "inspect" => {
+            measured(&|fonts| match crate::runner::drive::inspect(args, fonts) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(2)
+                }
+            })
+        }
+        [cmd, args @ ..] if cmd == "validate" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::validate(args, fonts)))
+        }
+        [cmd, args @ ..] if cmd == "tree" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::tree(args, fonts)))
+        }
+        [cmd, args @ ..] if cmd == "query" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::query(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
@@ -187,12 +232,12 @@ pub fn run(args: &[String]) -> ExitCode {
                 runner,
             };
             let json = args.iter().any(|s| s == "--json");
-            let result = (|| {
+            let test = |fonts| {
                 let mut options = OPTIONS.to_vec();
                 options.extend(["--filter", "--scenario"]);
                 let parsed = Arguments::parse("test", args, &options, &[])?;
                 parsed.require("test", 1..=1)?;
-                let configured = parsed.runtime_environment()?;
+                let configured = parsed.runtime_environment()?.measured_with(fonts);
                 let path = crate::files::screen(configured.root.as_deref(), parsed.words[0])
                     .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
                 runner::run(
@@ -201,8 +246,8 @@ pub fn run(args: &[String]) -> ExitCode {
                     parsed.values.get("--filter").copied(),
                     parsed.values.get("--scenario").copied(),
                 )
-            })();
-            match result {
+            };
+            measured(&|fonts| match test(fonts) {
                 Ok(report) => {
                     println!(
                         "{}",
@@ -226,7 +271,7 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                     ExitCode::FAILURE
                 }
-            }
+            })
         }
         [cmd, args @ ..] if cmd == "skin-check" => {
             let Some(opts) = crate::skin::Options::parse(args) else {
@@ -264,31 +309,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
         }
         [cmd, args @ ..] if cmd == "lsp" => {
-            use crate::{
-                arguments::{Arguments, OPTIONS},
-                lsp::server::Server,
-            };
-            let configured = (|| {
-                let parsed = Arguments::parse("lsp", args, OPTIONS, &["--stdio"])?;
-                parsed.require("lsp", 0..=0)?;
-                parsed.environment()
-            })();
-            let mut server = Server::default();
-            match configured {
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
-                Ok(config) => {
-                    server.environment = config.env;
-                    if let Some((Some(path), source)) = config.prelude {
-                        server.bind_prelude(source, &path)
-                    }
-                }
-            }
-            ExitCode::from(
-                crate::lsp::stream::serve(io::stdin(), io::stdout().lock(), server).unwrap_or(1),
-            )
+            ExitCode::from(crate::lsp::launch::Launch::new(args).run())
         }
 
         [cmd, args @ ..] if cmd == "check" => check_command::run(args),
@@ -311,6 +332,20 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+fn verdict(args: &[String], result: Result<(String, bool), String>) -> ExitCode {
+    match result {
+        Ok((text, passed)) => {
+            println!("{text}");
+            if passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => command_result(args, Err(e)),
+    }
+}
+
 fn command_result(args: &[String], result: Result<String, String>) -> ExitCode {
     match result {
         Ok(message) => {
@@ -320,6 +355,8 @@ fn command_result(args: &[String], result: Result<String, String>) -> ExitCode {
         Err(e) => {
             if args.iter().any(|s| s == "--json") {
                 println!(r#"{{"error":{},"ok":false}}"#, crate::docs::quote(&e))
+            } else if e.ends_with('\n') && !e.ends_with("\r\n") {
+                eprint!("{e}")
             } else {
                 eprintln!("{e}")
             }

@@ -20,7 +20,9 @@ final class LoomInlineEmoji {
         var generation: UInt32 = 0
     }
 
+    private(set) weak var parent: LoomPlatformLayer?
     private var slots: [Slot] = []
+    var covers: [LoomDustLayer] = []
     private var bounds = CGRect.null
 
     var isEmpty: Bool { slots.isEmpty }
@@ -35,6 +37,7 @@ final class LoomInlineEmoji {
 
     func update(_ items: [(rect: CGRect, id: String, spoiler: Bool)], at origin: CGPoint, in parent: LoomPlatformLayer, revealed: Bool, tint: LoomColor,
                 images: LoomImageSource?, themed pictures: ((String) -> LoomPixelImage?)?, host: LoomHost?) -> Bool {
+        self.parent = parent
         let scale = parent.contentsScale
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
@@ -114,24 +117,23 @@ final class LoomInlineEmoji {
                 continue
             }
             let name = "emoji:" + item.id
-            var request: LoomImageRequest?
             slots[i].isKnown = images?.handles(name) == true
             if let images, slots[i].isKnown {
                 if slots[i].key?.id != item.id { target.contents = nil }
                 let generation = slots[i].generation
                 var loading = true
-                request = images.loadImage(name, size: frame.size, scale: scale) { [weak self, weak target] image, _ in
+                let request = images.loadImage(name, size: frame.size, scale: scale) { [weak self, weak target] image, _ in
                     let show: () -> Void = { self?.show(image, on: target, at: i, generation: generation) }
                     guard Thread.isMainThread else { return DispatchQueue.main.async(execute: show) }
                     guard !loading, LoomFrameCommit.queuesHostWork || LoomFrameCommit.waitsForFrame() else { return show() }
                     LoomFrameCommit.perform(show)
                 }
                 loading = false
+                slots[i].request = request
             } else {
                 target.contents = nil
             }
             slots[i].key = key
-            slots[i].request = request
         }
         return needsPlaybackCheck
     }
@@ -171,9 +173,7 @@ final class LoomInlineEmoji {
         return needsPlaybackCheck
     }
 
-    func rehost(in host: LoomHost?) {
-        for slot in slots { slot.media?.enter(host) }
-    }
+    func rehost(in host: LoomHost?) { slots.forEach { $0.media?.enter(host) } }
 
     private func remove(_ slot: Slot) {
         slot.request?.cancel()
@@ -185,8 +185,12 @@ final class LoomInlineEmoji {
         slot.layer.removeFromSuperlayer()
     }
 
+    deinit { removeAll() }
+
     func removeAll() {
         for slot in slots { remove(slot) }
+        for cover in covers { cover.removeFromSuperlayer() }
         slots = []
+        covers = []
     }
 }

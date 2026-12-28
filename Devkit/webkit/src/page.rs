@@ -8,18 +8,19 @@ use javascriptcore::ValueExt;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, DirBuilder, Permissions},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     rc::Rc,
     thread,
+    time::{Duration, Instant},
 };
 use webkit2gtk::{
-    BackForwardListItem, FileChooserRequest, FindOptions, LoadEvent, NavigationPolicyDecision, NavigationType, NetworkError, OptionMenu, PermissionRequest, PolicyDecision, PolicyDecisionType, PolicyError,
+    BackForwardListItem, FileChooserRequest, FindOptions, LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationType, NetworkError, OptionMenu, PermissionRequest, PolicyDecision, PolicyDecisionType, PolicyError,
     ResponsePolicyDecision, ScriptDialog, ScriptDialogType, URIRequest, URISchemeRequest, URISchemeResponse, UserContentInjectedFrames, UserContentManager, UserMediaPermissionRequest,
-    UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes, AuthenticationRequestExt, BackForwardListExt, HitTestResultExt, CookieManagerExt, DownloadExt, FileChooserRequestExt, FindControllerExt, NavigationPolicyDecisionExt, OptionMenuExt, PermissionRequestExt, PolicyDecisionExt, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt, UserMediaPermissionRequestExt, WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebViewExtManual,
+    UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes, ContextMenu, ContextMenuAction, HitTestResult, AuthenticationRequestExt, BackForwardListExt, ContextMenuExt, ContextMenuItemExt, HitTestResultExt, CookieManagerExt, DownloadExt, FileChooserRequestExt, FindControllerExt, NavigationPolicyDecisionExt, OptionMenuExt, PermissionRequestExt, PolicyDecisionExt, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt, UserMediaPermissionRequestExt, WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebViewExtManual,
 };
 
 const MAX_SIDE: f64 = 8192.0;
@@ -45,7 +46,13 @@ struct Page {
     failed: Cell<bool>,
     searching: Cell<Option<u64>>,
     options: RefCell<Option<OptionMenu>>,
+    commands: RefCell<Vec<Value>>,
     inner: Cell<Option<(f64, f64)>>,
+    schemes: Vec<String>,
+    wanted: RefCell<HashSet<String>>,
+    clicked: Cell<bool>,
+    touched: Cell<Option<Instant>>,
+    starting: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -56,6 +63,10 @@ struct Pages {
 
 const UNBOXED: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
 
+const WEB: [&str; 7] = ["about", "blob", "data", "file", "http", "https", "javascript"];
+
+const TOUCH: Duration = Duration::from_secs(10);
+
 const CLIPBOARD: &str = "WebKitClipboardPermissionRequest";
 
 fn on_wayland() -> bool {
@@ -64,6 +75,10 @@ fn on_wayland() -> bool {
 
 fn clipboard() -> gtk::Clipboard {
     gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
+}
+
+fn clipboard_owner() -> Option<usize> {
+    gdk::selection_owner_get(&gdk::SELECTION_CLIPBOARD).map(|owner| owner.as_ptr() as usize)
 }
 
 fn boxed() -> bool {
@@ -187,6 +202,9 @@ impl Page {
         content.add_script(&UserScript::for_world(&scripts::caret_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::for_world(&scripts::engine_side(name), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::new(&scripts::page_side(name), everywhere, UserScriptInjectionTime::Start, &[], &[]));
+        content.register_script_message_handler_in_world(scripts::ASKS, scripts::WORLD);
+        content.add_script(&UserScript::for_world(&scripts::asking_engine_side(), UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
+        content.add_script(&UserScript::new(&scripts::asking_page_side(), UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
         if on_wayland() {
             content.register_script_message_handler_in_world(scripts::COPY, scripts::WORLD);
             content.add_script(&UserScript::for_world(&scripts::copying_engine_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
@@ -226,7 +244,13 @@ impl Page {
             failed: Cell::new(false),
             searching: Cell::new(None),
             options: RefCell::default(),
+            commands: RefCell::default(),
             inner: Cell::new(None),
+            schemes: command["schemes"].as_array().into_iter().flatten().filter_map(Value::as_str).chain(WEB).map(str::to_owned).collect(),
+            wanted: RefCell::default(),
+            clicked: Cell::new(false),
+            touched: Cell::new(None),
+            starting: Cell::new(false),
         });
         page.listen(&context, &content, name, command);
         page
@@ -259,12 +283,32 @@ impl Page {
                 }
             }
         });
+        content.connect_script_message_received(Some(scripts::ASKS), {
+            let with = with.clone();
+            move |_, result| {
+                let Some(address) = result.js_value().map(|value| value.to_str()) else { return };
+                with(&|page| {
+                    if address.is_empty() {
+                        page.clicked.set(true);
+                    } else {
+                        page.wanted.borrow_mut().insert(address.to_string());
+                    }
+                });
+            }
+        });
         content.connect_script_message_received(Some(scripts::COPY), {
             let with = with.clone();
             move |_, result| {
                 let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
-                clipboard().clear();
-                with(&|page| page.tell("copied", json!({"text": text.as_str()})));
+                let text = text.to_string();
+                let with = with.clone();
+                clipboard().request_text(move |clipboard, clipboard_text| {
+                    if clipboard_text != Some(text.as_str()) {
+                        return;
+                    }
+                    clipboard.clear();
+                    with(&|page| page.tell("copied", json!({"text": text})));
+                });
             }
         });
         for scheme in command["schemes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -300,10 +344,14 @@ impl Page {
                     let kind = match event {
                         LoadEvent::Started => {
                             page.failed.set(false);
+                            page.starting.set(true);
                             "started"
                         }
                         LoadEvent::Redirected => "redirected",
                         LoadEvent::Committed => {
+                            page.starting.set(false);
+                            page.wanted.borrow_mut().clear();
+                            page.touched.set(None);
                             page.history();
                             "committed"
                         }
@@ -319,6 +367,7 @@ impl Page {
             move |_, event, _, error| {
                 with(&|page| {
                     page.failed.set(true);
+                    page.starting.set(false);
                     page.address();
                     page.tell("failed", json!({"reason": reason(error), "committed": event == LoadEvent::Committed}));
                 });
@@ -330,6 +379,7 @@ impl Page {
             move |_, _, _, _| {
                 with(&|page| {
                     page.failed.set(true);
+                    page.starting.set(false);
                     page.address();
                     page.tell("failed", json!({"reason": "other", "committed": false}));
                 });
@@ -364,7 +414,11 @@ impl Page {
             let with = with.clone();
             move |_, action| {
                 let url = action.request().and_then(|request| request.uri()).unwrap_or_default();
-                with(&|page| page.tell("window", json!({"url": url.as_str()})));
+                with(&|page| {
+                    if page.is_allowed(&url, &mut action.clone()) {
+                        page.tell("window", json!({"url": url.as_str()}));
+                    }
+                });
                 None
             }
         });
@@ -427,7 +481,13 @@ impl Page {
                 with(&|page| page.tell("cursor", json!({"shape": shape})));
             }
         });
-        view.connect_context_menu(|_, _, _, _| true);
+        view.connect_context_menu({
+            let with = with.clone();
+            move |_, menu, _, target| {
+                with(&|page| page.offer_commands(menu, target));
+                true
+            }
+        });
         view.connect_show_option_menu({
             let with = with.clone();
             move |_, menu, _, area| {
@@ -436,6 +496,13 @@ impl Page {
             }
         });
         view.connect_show_notification(|_, _| true);
+        view.connect_local("key-press-event", true, |values| {
+            let step = values[1].get::<gdk::Event>().ok()?.downcast_ref::<gdk::EventKey>().and_then(input::step);
+            if let (Some(step), Ok(view)) = (step, values[0].get::<WebView>()) {
+                view.execute_editing_command(step);
+            }
+            Some(step.is_some().to_value())
+        });
         let fills = |value: bool| {
             let with = with.clone();
             move |_: &WebView| {
@@ -497,7 +564,7 @@ impl Page {
     }
 
     fn offer(self: &Rc<Self>, menu: &OptionMenu, area: &gdk::Rectangle) {
-        self.choose(None);
+        self.choose(None, "");
         let entries: Vec<Value> = (0..menu.n_items())
             .filter_map(|at| menu.item(at))
             .map(|mut item| json!({"title": item.label().unwrap_or_default().as_str(), "enabled": item.is_enabled(), "header": item.is_group_label(), "checked": item.is_selected()}))
@@ -513,7 +580,43 @@ impl Page {
         self.tell("options", json!({"entries": entries, "x": area.x(), "y": area.y(), "width": area.width(), "height": area.height()}));
     }
 
-    fn choose(&self, index: Option<u32>) {
+    fn offer_commands(self: &Rc<Self>, menu: &ContextMenu, target: &HitTestResult) {
+        self.choose(None, "");
+        let link = target.link_uri().unwrap_or_default();
+        let commands: Vec<Value> = menu
+            .items()
+            .iter()
+            .filter_map(|item| {
+                let command = match item.stock_action() {
+                    ContextMenuAction::Cut => "cut",
+                    ContextMenuAction::Copy => "copy",
+                    ContextMenuAction::Paste => "paste",
+                    ContextMenuAction::SelectAll => "selectAll",
+                    ContextMenuAction::CopyLinkToClipboard => "copyLink",
+                    _ => return None,
+                };
+                Some(json!({"command": command, "enabled": item.gaction().is_none_or(|action| action.is_enabled()), "link": link.as_str()}))
+            })
+            .collect();
+        self.commands.replace(commands.clone());
+        self.tell("options", json!({"entries": commands}));
+    }
+
+    fn edit(self: &Rc<Self>, command: &Value, pasted: &str) {
+        match text(command, "command") {
+            command @ ("cut" | "copy") => self.perform(&json!({"do": "copy", "cuts": command == "cut"})),
+            "paste" => self.view.execute_editing_command_with_argument("InsertText", pasted),
+            "selectAll" => self.view.execute_editing_command("SelectAll"),
+            "copyLink" => self.tell("copied", json!({"text": command["link"]})),
+            _ => {}
+        }
+    }
+
+    fn choose(self: &Rc<Self>, index: Option<u32>, pasted: &str) {
+        let commands = self.commands.take();
+        if let Some(command) = index.and_then(|index| commands.get(index as usize)) {
+            self.edit(command, pasted);
+        }
         let Some(menu) = self.options.take() else { return };
         if let Some(index) = index.filter(|index| *index < menu.n_items()) {
             menu.activate_item(index);
@@ -562,9 +665,30 @@ impl Page {
         let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
         let Some(mut action) = action else { return decision.ignore() };
         let url = action.request().and_then(|request| request.uri()).unwrap_or_default();
-        let is_link = action.navigation_type() == NavigationType::LinkClicked;
+        let is_allowed = self.is_allowed(&url, &mut action);
+        if !is_allowed && !self.is_web(&url) {
+            return decision.ignore();
+        }
+        let is_link = is_allowed && action.navigation_type() == NavigationType::LinkClicked;
         let kind = json!({"url": url.as_str(), "link": is_link, "redirect": action.is_redirect(), "window": kind == PolicyDecisionType::NewWindowAction});
         self.ask("decide", kind, Question::Decision(decision.clone()));
+    }
+
+    fn is_web(&self, url: &str) -> bool {
+        let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
+        self.schemes.contains(&scheme)
+    }
+
+    fn is_allowed(&self, url: &str, action: &mut NavigationAction) -> bool {
+        self.is_wanted(url, action) || self.is_web(url) && self.touched.get().is_some_and(|time| time.elapsed() < TOUCH)
+    }
+
+    fn is_wanted(&self, url: &str, action: &mut NavigationAction) -> bool {
+        let (is_form, wanted) = (action.navigation_type() == NavigationType::FormSubmitted, self.wanted.borrow());
+        wanted.contains(url)
+            || is_form && wanted.iter().any(|address| address.split('?').next() == url.split('?').next())
+            || action.is_redirect() && self.starting.get()
+            || self.clicked.get() && action.is_user_gesture()
     }
 
     fn answer(&self, command: &Value) {
@@ -657,18 +781,21 @@ impl Page {
             }
             "insert" => view.execute_editing_command_with_argument("InsertText", text(command, "text")),
             "commit" => input::commit(view, text(command, "text")),
-            "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok())),
+            "choose" => self.choose(command["index"].as_u64().and_then(|index| u32::try_from(index).ok()), text(command, "text")),
             "copy" => {
-                let (page, cuts) = (Rc::downgrade(self), command["cuts"] == true);
-                view.evaluate_javascript(scripts::SELECTED, Some(scripts::WORLD), None, gio::Cancellable::NONE, move |result| {
-                    let (Some(page), Ok(value)) = (page.upgrade(), result) else { return };
-                    let selected = value.to_str();
-                    if !selected.is_empty() {
-                        page.tell("copied", json!({"text": selected.as_str()}));
-                        if cuts {
-                            page.view.execute_editing_command("Delete");
+                let (page, owner) = (Rc::downgrade(self), clipboard_owner());
+                view.execute_editing_command(if command["cuts"] == true { "Cut" } else { "Copy" });
+                view.evaluate_javascript("0", Some(scripts::WORLD), None, gio::Cancellable::NONE, move |_| {
+                    let Some(current) = clipboard_owner().filter(|current| Some(*current) != owner) else { return };
+                    clipboard().request_text(move |clipboard, text| {
+                        if clipboard_owner() != Some(current) {
+                            return;
                         }
-                    }
+                        clipboard.clear();
+                        if let (Some(page), Some(text)) = (page.upgrade(), text) {
+                            page.tell("copied", json!({"text": text}));
+                        }
+                    });
                 });
             }
             "background" => {
@@ -676,6 +803,9 @@ impl Page {
                 view.set_background_color(&gdk::RGBA::new(part(0), part(1), part(2), part(3)));
             }
             "size" => {
+                if let Some(is_dark) = command["dark"].as_bool() {
+                    window::dress(is_dark);
+                }
                 let side = |name| input::number(command, name).clamp(1.0, MAX_SIDE).round() as i32;
                 view.set_zoom_level(input::number(command, "scale").clamp(0.25, 8.0));
                 view.set_size_request(side("width"), side("height"));
@@ -687,16 +817,27 @@ impl Page {
                 self.pixels.shown();
                 self.pixels.send(&self.window);
             }
-            "pointer" => input::pointer(view, command),
+            "pointer" => {
+                if command["kind"] == 1 {
+                    self.clicked.set(false);
+                    self.touched.set(Some(Instant::now()));
+                }
+                input::pointer(view, command);
+            }
             "wheel" => input::wheel(view, command),
-            "key" => input::key(view, command),
+            "key" => {
+                if command["down"] == true {
+                    self.touched.set(Some(Instant::now()));
+                }
+                input::key(view, command);
+            }
             "focus" => input::focus(view, command["value"] == true),
             _ => {}
         }
     }
 
-    fn end(&self) {
-        self.choose(None);
+    fn end(self: &Rc<Self>) {
+        self.choose(None, "");
         self.view.stop_loading();
         for question in self.questions.take().into_values() {
             match question {

@@ -328,13 +328,7 @@ pub struct Scene {
 
 impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
-        self.cursor == other.cursor
-            && self.cycles_alike(other)
-            && self.parts_alike(other)
-            && match (&self.frame, &other.frame) {
-                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
-                _ => self.items_alike(other) && self.stops() == other.stops(),
-            }
+        self.cursor == other.cursor && self.looks_like(other)
     }
 }
 
@@ -494,9 +488,8 @@ pub fn reset() {
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     stage(|s| {
         let mut retired = take(&mut s.lingering);
-        s.conics.sweep(|data| retired.push(data));
-        s.drawings.sweep(|data| retired.push(data));
-        s.layers.sweep(|data| retired.push(data));
+        s.sweep_pictures(|data| retired.push(data));
+        text::sweep(|data| retired.push(data));
         for data in retired {
             if Arc::strong_count(&data) > 1 {
                 s.lingering.push(data);
@@ -509,6 +502,15 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
 }
 
 impl Scene {
+    pub fn looks_like(&self, other: &Self) -> bool {
+        self.cycles_alike(other)
+            && self.parts_alike(other)
+            && match (&self.frame, &other.frame) {
+                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
+                _ => self.items_alike(other) && self.stops() == other.stops(),
+            }
+    }
+
     fn items(&self) -> &[Item] {
         self.frame.as_deref().map_or(&[], |f| f.items.as_slice())
     }
@@ -894,8 +896,8 @@ fn on_pixels(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 fn strip_pixels(strip: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
-    let shift = px(1. / 256. / scale);
-    on_pixels(strip + point(shift, shift), scale)
+    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
+    Bounds::from_corners(strip.origin.map(whole), strip.bottom_right().map(whole))
 }
 
 impl Item {
@@ -925,7 +927,7 @@ impl Item {
         };
         match &self.shape {
             Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) => {
-                color.a >= 1. && *radii == Corners::default() && *edges == Edges::default() && spans(settled(keep_thin(*bounds, scale), scale))
+                color.a >= 1. && bounds.size.height + px(2.) >= viewport.size.height && *radii == Corners::default() && *edges == Edges::default() && spans(settled(keep_thin(*bounds, scale), scale))
             }
             Shape::Image(draw) => {
                 draw.opacity >= 1. && draw.radii == Corners::default() && media::is_opaque(&draw.data)
@@ -985,7 +987,7 @@ fn clip_run_end(items: &[Item], start: usize) -> usize {
 }
 
 impl Scene {
-    fn show_cursor(&self, window: &mut Window) {
+    pub fn show_cursor(&self, window: &mut Window) {
         window.set_window_cursor_style(pointer::style(self.cursor));
     }
 
@@ -994,25 +996,24 @@ impl Scene {
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
-        self.paint_items(all.len() - shown.len()..all.len(), window, cx);
+        self.paint_items(all.len() - shown.len()..all.len(), &mut text::Letters::default(), window, cx);
         self.mark_whole(window);
     }
 
-    fn paint_items(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+    fn paint_items(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
-            self.paint_run(start..items.start, window, cx);
-            shown.paint_run(0..shown.items().len(), window, cx);
+            self.paint_run(start..items.start, letters, window, cx);
+            shown.paint_run(0..shown.items().len(), letters, window, cx);
             start = items.end;
         }
-        self.paint_run(start..range.end, window, cx);
+        self.paint_run(start..range.end, letters, window, cx);
     }
 
-    fn paint_run(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+    fn paint_run(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let (items, stops) = (&self.items()[..range.end], self.stops());
         let mut turning = self.cycles_in(&range).iter().peekable();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
-        let mut letters = text::Letters::default();
         let mut i = match items {
             [background, next, ..] if range.start == 0 && next.covers(background) => 1,
             _ => range.start,
@@ -1028,8 +1029,8 @@ impl Scene {
                     let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(&Fill::Solid(color), stops, window),
-                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, &mut letters),
-                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, &mut letters)),
+                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, letters)),
                     };
                     match items.get(at + 1).and_then(|next| item.hidden_by(next, window.scale_factor())) {
                         Some(hidden) => hidden::around(clip, hidden).for_each(|bounds| window.with_content_mask(Some(ContentMask { bounds }), &mut paint)),
@@ -1093,7 +1094,7 @@ impl Shape {
                     *last_text = text::block(*id).map(|block| (*id, block));
                 }
                 if let Some((_, block)) = last_text.as_ref() {
-                    block.paint_with(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
+                    block.paint_with(*id, *line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),
@@ -1140,9 +1141,7 @@ pub fn snapped(edge: Pixels, scale: f32) -> f32 {
 }
 
 fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
-    let bounds = keep_thin(bounds, scale);
-    let whole = |edge: Pixels| px(snapped(edge, scale) / scale);
-    Bounds::from_corners(bounds.origin.map(whole), bounds.bottom_right().map(whole))
+    strip_pixels(keep_thin(bounds, scale), scale)
 }
 
 fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -1164,6 +1163,10 @@ fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
 
 pub fn forget_glyphs() {
     stage(|s| s.layers.forget_glyphs());
+}
+
+pub fn pixel_scale() -> Option<f32> {
+    stage(|s| (!s.layers.is_open() && !s.layers.is_in_panel()).then_some(s.scale))
 }
 
 pub fn image(draw: media::Draw) {
@@ -1278,8 +1281,12 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
             s.clips.pop();
         }
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
+        let is_split = is_done && !s.keeps_groups() && matches!(group, Group::Mask) && soft::split_fade(s, start);
+        if is_done && !is_split {
+            s.parts.lose(start);
+        }
         let is_flat = match group {
-            _ if !is_done || s.keeps_groups() => true,
+            _ if is_split || !is_done || s.keeps_groups() => true,
             Group::Erase | Group::Outside => !s.groups.is_empty(),
             _ => soft::flatten(s, start, None, &[], 1.),
         };
@@ -1327,8 +1334,14 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
         let fill = s.fill(color);
         let edges = Edges::all(px(finite(border).max(0.)));
         let radii = corners(a, b, c, d);
+        s.filled_quad(bounds, radii, fill, edges, rgba(border_color).into(), clip, curve, blend);
+    });
+}
+
+impl Stage {
+    fn filled_quad(&mut self, bounds: Bounds<Pixels>, radii: Corners<Pixels>, fill: Fill, edges: Edges<Pixels>, border: Hsla, clip: Bounds<Pixels>, curve: CornerCurve, blend: Option<Blend>) {
         let fill = match blend {
-            Some(blend) if s.blend(blend, bounds, radii, fill, clip, curve) => {
+            Some(blend) if self.blend(blend, bounds, radii, fill, clip, curve) => {
                 if edges == Edges::default() {
                     return;
                 }
@@ -1336,9 +1349,12 @@ pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32,
             }
             _ => fill,
         };
-        let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
-        s.frame.items.push(Item { clip, shape, curve });
-    });
+        if matches!(fill, Fill::Solid(color) if color.a <= 0.) && (edges == Edges::default() || border.a <= 0.) {
+            return;
+        }
+        let shape = Shape::Quad(bounds, radii, fill, edges, border);
+        self.frame.items.push(Item { clip, shape, curve });
+    }
 }
 
 #[ffi_export]
@@ -1646,6 +1662,32 @@ fn outline(s: &mut Stage, style: PathStyleKey) -> Option<Outline> {
         s.long_paths.insert(key, CachedPath::new(&outline));
     }
     Some(outline)
+}
+
+impl Stage {
+    fn outline_at(&mut self, old: &Outline, by: Point<Pixels>) -> Option<Outline> {
+        let Contours { style, steps, dash, .. } = &*old.contours;
+        let (x, y) = (f32::from(by.x), f32::from(by.y));
+        self.steps.clear();
+        self.steps.extend(steps.iter().map(|step| match *step {
+            Step::Move(a, b) => Step::Move(a + x, b + y),
+            Step::Line(a, b) => Step::Line(a + x, b + y),
+            Step::Cubic([a, b, c, d, e, f]) => Step::Cubic([a + x, b + y, c + x, d + y, e + x, f + y]),
+            Step::Close => Step::Close,
+        }));
+        self.dash.clone_from(dash);
+        outline(self, *style)
+    }
+
+    fn placed_path(&mut self, old: &Outline, fill: &Fill, by: Point<Pixels>, stops: &[Stop]) -> Option<Shape> {
+        let path = if by == Point::default() { old.clone() } else { self.outline_at(old, by)? };
+        self.layers.record(self.keeps_steps(&path.area), self.frame.items.len(), &path.contours);
+        replay::moved(&Shape::Path(path, *fill), Point::default(), |start, len| {
+            let at = self.frame.stops.len() as u32;
+            self.frame.stops.extend_from_slice(&stops[start as usize..start as usize + len as usize]);
+            at
+        })
+    }
 }
 
 #[ffi_export]
@@ -2190,6 +2232,28 @@ mod tests {
             let strips = layers(Some((rect(0., y, 590., 90.), Corners::default())), 180., &fade);
             let strips: Vec<_> = strips.into_iter().map(|strip| strip_pixels(strip.0.unwrap(), scale)).collect();
             assert!(strips.windows(2).all(|pair| (pair[0].bottom() - pair[1].top()).abs() < px(1e-3)), "{scale} {y}");
+        }
+    }
+
+    #[test]
+    fn a_gradient_leaves_no_gap_beside_the_fills_around_it() {
+        let stops: Vec<Stop> = (0..=32).map(|i| (i as f32 / 32., rgba(0xefeff400 + 7 * (32 - i)).into())).collect();
+        for scale in SCALES {
+            for step in 0..800 {
+                let (start, end) = (step as f32 * 0.25, step as f32 * 0.25 + 40.);
+                for (angle, bounds) in [(180., rect(0., start, 8., 40.)), (90., rect(start, 0., 40., 8.))] {
+                    let strips = layers(Some((bounds, Corners::default())), angle, &stops);
+                    let strips: Vec<_> = strips.into_iter().map(|strip| strip_pixels(strip.0.unwrap(), scale)).collect();
+                    let sides = |strip: &Bounds<Pixels>| {
+                        let sides = if angle == 180. { [strip.top(), strip.bottom()] } else { [strip.left(), strip.right()] };
+                        sides.map(|side| (f32::from(side) * scale * 64.).round() / 64.)
+                    };
+                    let place = format!("angle {angle}, {start} to {end}, scale {scale}");
+                    assert_eq!(sides(&strips[0])[0], snapped(px(start), scale), "{place}");
+                    assert_eq!(sides(&strips[31])[1], snapped(px(end), scale), "{place}");
+                    assert!(strips.windows(2).all(|pair| sides(&pair[0])[1] == sides(&pair[1])[0]), "{place}");
+                }
+            }
         }
     }
 

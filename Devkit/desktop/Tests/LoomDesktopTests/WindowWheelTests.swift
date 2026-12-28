@@ -26,8 +26,8 @@ final class WindowWheelTests: XCTestCase {
         let source = try String(contentsOf: folder.appendingPathComponent("page.loom"), encoding: .utf8)
         let events = try String(contentsOf: folder.appendingPathComponent("events.txt"), encoding: .utf8)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        let rolls = Screen.rustWheelRolls
-        defer { Screen.rustWheelRolls = rolls }
+        let rolls = Screen.rollsWheel
+        defer { Screen.rollsWheel = rolls }
         var time = 0.0
         screen.clock.uptime = { time }
         screen.frame(size, scale: 1, time: time)
@@ -42,5 +42,46 @@ final class WindowWheelTests: XCTestCase {
             XCTAssertEqual("\(consumed ? 1 : 0) \(visible.sorted().joined(separator: " "))", parts[1], "event \(line): \(parts[0])")
         }
     }
+
+    #if os(Linux) || os(Windows)
+    func testTheWheelTellsARustPageTheTimeOfItsPictures() throws {
+        let screen = try Screen(document: LoomCompiler.compile("Rect()"), title: "", size: size, state: [:])
+        let draws = Screen.rustDrawing
+        Screen.rustDrawing = true
+        defer { Screen.rustDrawing = draws }
+        var times: [Double] = []
+        _ = try film(screen, size, 1, steps: 3) { _ in
+            XCTAssertTrue(screen.drawsRustPage)
+            times.append(screen.rustPageNow * 60)
+        }
+        XCTAssertEqual(times.map { $0.rounded() }, [1, 2, 3])
+    }
+
+    func testACancelledOrLiftedWheelCanTakeAnotherDirectionOnARustPageAsInSwift() throws {
+        hold(Screen.rustDrawing, false) { Screen.rustDrawing = $0 }
+        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
+        let source = """
+        ScrollView { VStack(spacing: 0) {
+            ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 0) { for j in range(12) key j { Rect().fill(j % 2 == 0 ? "#3a86ff" : "#ff006e").frame(width: 60, height: 60) } } }.frame(width: 300, height: 60)
+            for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#8338ec" : "#ffbe0b").frame(width: 300, height: 40) }
+        } }.frame(width: 300, height: 400)
+        """
+        let p = CGPoint(x: 150, y: 30), ends: [(Screen) -> Void] = [{ _ in }, { _ = $0.lift() }, { $0.cancelScroll() }]
+        func picture(rust: Bool, _ end: @escaping (Screen) -> Void) throws -> Data {
+            Screen.rustDrawing = rust
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+            return try film(screen, size, 1, steps: 5) { step in
+                XCTAssertEqual(screen.drawsRustPage, rust)
+                if step == 1 { screen.scroll(p, dx: -47, dy: 0, precise: true) }
+                if step == 2 { end(screen) }
+                if step == 3 { screen.scroll(p, dx: 0, dy: -33, precise: true) }
+            }
+        }
+        let swift = try ends.map { try picture(rust: false, $0) }, rust = try ends.map { try picture(rust: true, $0) }
+        XCTAssertTrue(rust == swift)
+        XCTAssertNotEqual(swift[0], swift[1])
+        XCTAssertEqual(swift[1], swift[2])
+    }
+    #endif
 }
 #endif

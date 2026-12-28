@@ -10,20 +10,20 @@ final class Tooltips {
 
     private let clock: Clock
     private weak var target: AnyObject?
+    private(set) var pointer: CGPoint?
     private var point: CGPoint?
-    private var place: CGRect?
     private var cancel: (() -> Void)?
     private(set) var shown = false
+    private var isOver = true
     var isAimed: Bool { target != nil }
 
     init(_ clock: Clock) { self.clock = clock }
 
     func aim(at target: AnyObject?, _ p: CGPoint?) {
-        guard target !== self.target || p != point else { return }
-        let same = target != nil && target === self.target
-        if same, shown, !hasMoved { return }
+        let rests = p == pointer
+        pointer = p
+        if target != nil, target === self.target, rests || shown || cancel == nil { return }
         point = p
-        if same, cancel == nil { return }
         let ready = shown
         dismiss()
         self.target = target
@@ -32,24 +32,24 @@ final class Tooltips {
         cancel = clock.schedule(Self.delay) { [weak self] in self?.show() }
     }
 
+    func follow(_ local: (CGPoint, Element) -> CGPoint?) {
+        guard shown, let pointer, let element = target as? Element else { return }
+        isOver = local(pointer, element).map(CGRect(origin: .zero, size: element.frame.size).contains) == true
+    }
+
     func dismiss() {
         cancel?()
         cancel = nil
         shown = false
     }
 
-    private var frame: CGRect? { (target as? Element).map(LoomFocusTraversal.absoluteFrame) }
-
-    private var hasMoved: Bool { frame != place }
-
     private func show() {
-        place = frame
-        shown = true
+        (shown, isOver) = (true, true)
         cancel = clock.schedule(Self.duration) { [weak self] in self?.dismiss() }
     }
 
     func current(in root: Element) -> (text: String, at: CGPoint)? {
-        guard shown, !hasMoved, let point else { return nil }
+        guard shown, isOver, let point else { return nil }
         #if LOOM_PORTABLE
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif
@@ -66,13 +66,13 @@ extension Painter {
         return CGRect(origin: CGPoint(x: max(4, min(p.x, size.width - box.width - 4)), y: y), size: box)
     }
 
-    func paint(tooltip text: String, at p: CGPoint, in size: CGSize, on canvas: Canvas) {
+    func paint(tooltip text: String, at p: CGPoint, in size: CGSize, _ colors: Palette, on canvas: Canvas) {
         var face = palette.face(.init())
         face.size = 11
-        let block = type.block(Typesetter.Key(spans: [Span(text: text, face: face, ink: palette.ink(.token("tooltipText"), "text"))], width: max(40, min(300, Double(size.width) - 24)), limit: 20))
+        let block = type.block(Typesetter.Key(spans: [Span(text: text, face: face, ink: colors.ink(.token("tooltipText"), "text"))], width: max(40, min(300, Double(size.width) - 24)), limit: 20))
         let frame = Self.tooltipFrame(block.size, at: p, in: size), radii = Radii(5)
         canvas.shadow(frame, radius: 5, dx: 0, dy: 2, blur: 8, Ink(0, 0, 0, 0.2))
-        canvas.fill(frame, radii, palette.ink(.token("tooltip"), "background").opaque(1), border: 0.5, borderInk: palette.ink(.token("tooltipBorder"), "separator"))
+        canvas.fill(frame, radii, colors.ink(.token("tooltip"), "background").opaque(1), border: 0.5, borderInk: colors.ink(.token("tooltipBorder"), "separator"))
         canvas.text(block, x: Double(frame.minX) + 8, y: Double(frame.minY) + 4, width: Double(block.size.width), align: LoomTextDirection.startsRightToLeft(text) ? .end : .start)
     }
 }

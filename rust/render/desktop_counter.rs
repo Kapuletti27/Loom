@@ -8,6 +8,7 @@ use loom_render::{
     list::TextLine,
     motion::{CounterLine, CounterRoll, segments},
     page_text::{TextOutput, TextRequest},
+    runtime::DisplayLayer,
     text::Value,
 };
 use std::collections::HashMap;
@@ -24,7 +25,11 @@ pub(super) struct Counters {
 struct Counter {
     text: String,
     block: ShapedText,
-    look: (u32, u32, u32, u32, String),
+    font: u64,
+    color: u32,
+    background: Option<u32>,
+    place: f64,
+    carried: f64,
     line: Option<CounterLine>,
     roll: Option<CounterRoll>,
     glyphs: HashMap<String, ShapedText>,
@@ -76,8 +81,8 @@ impl Counters {
         self.previous.clear();
     }
 
-    pub(super) fn tracked(request: &TextRequest<'_>) -> Result<bool, Error> {
-        Ok(request.text.len() <= 4800 && request.spans == Value::Null && is_on(request)?)
+    pub(super) fn tracked(layer: &DisplayLayer, request: &TextRequest<'_>, spans: &[Span<'_>]) -> Result<bool, Error> {
+        Ok(layer.opacity > 0. && request.text.len() <= 4800 && spans.len() <= 1 && is_on(request)?)
     }
 
     fn line(
@@ -85,7 +90,7 @@ impl Counters {
         request: &TextRequest<'_>,
         face: Face<'_>,
         lines: &[TextLine],
-        origin: f64,
+        left: f64,
     ) -> Result<Option<CounterLine>, Error> {
         let [line] = lines else { return Ok(None) };
         if text::loom_text_right_to_left(line.block, line.line) {
@@ -118,7 +123,7 @@ impl Counters {
             at += segment.text.len();
             edges.push(f64::from(text::loom_text_x(line.block, line.line, at as u32)));
         }
-        Ok(CounterLine::new(found, edges, origin))
+        Ok(CounterLine::new(found, edges, f64::from(line.x) - left))
     }
 
     pub(super) fn prepare(
@@ -126,44 +131,49 @@ impl Counters {
         cache: &mut Paragraphs,
         request: &TextRequest<'_>,
         frame: Frame,
-        local: Frame,
+        place: f64,
         time: Option<f64>,
+        moves: bool,
         block: ShapedText,
+        spans: &[Span<'_>],
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
-        let face = super::face(request)?;
+        let (face, kern) = match spans.first() {
+            Some(span) => (span.face, span.kern),
+            None => (super::face(request)?, 0.),
+        };
+        let has_marks = !output.written_spoilers().is_empty() || !output.written_pictures().is_empty() || !output.written_quotes().is_empty();
+        let background = output.written_backgrounds().first().map(|background| background.color);
         let lines = output.take_lines();
-        let look = (
-            face.size.to_bits(),
-            face.weight.to_bits(),
-            face.flags,
-            face.color,
-            face.family.to_owned(),
-        );
-        let origin = lines
-            .first()
-            .map_or(0., |line| f64::from(line.x) - frame.x + local.x);
+        let font = super::desktop_morph::font(face, 0., kern);
         let key = request.identity.0;
-        let next = if block.truncated {
+        let next = if block.truncated || has_marks {
             None
         } else {
-            Self::line(cache, request, face, &lines, origin)?
+            Self::line(cache, request, face, &lines, frame.x)?
         };
-        let (mut roll, mut glyphs) = (None, HashMap::new());
+        let (mut roll, mut glyphs, mut carried) = (None, HashMap::new(), 0.);
         if let (Some(old), Some(now)) = (self.previous.remove(&key), time)
-            && old.look == look
+            && old.font == font
+            && old.background == background
+            && (old.color == face.color || old.text == request.text)
         {
             roll = old.roll.filter(|roll| roll.is_running(now));
-            glyphs = old.glyphs;
+            if old.color == face.color {
+                glyphs = old.glyphs;
+            }
+            if roll.is_some() {
+                carried = old.carried + if moves { place - old.place } else { 0. };
+            }
             if old.text != request.text {
                 roll = match (old.line, &next) {
                     (Some(from), Some(to)) => {
-                        let mut roll = roll.unwrap_or_else(|| CounterRoll::new(from));
+                        let mut roll = roll.unwrap_or_else(|| CounterRoll::new(from.moved(if moves { place } else { old.place })));
                         let reversed = request
                             .values
                             .truth(property(request, 134))
                             .map_err(|_| Error::Index)?;
-                        roll.change(to.clone(), reversed, now);
+                        roll.change(to.clone().moved(place - carried), reversed, now);
                         Some(roll)
                     }
                     _ => None,
@@ -171,15 +181,12 @@ impl Counters {
             }
         }
         if let (Some(roll), Some(now), [line]) = (&roll, time, lines.as_slice()) {
-            let kern = request
-                .values
-                .double(property(request, 271))
-                .filter(|kern| kern.is_finite())
-                .unwrap_or(0.)
-                .clamp(-100., 100.) as f32;
-            let id = block.handle();
-            let height =
-                f64::from(text::loom_text_ascent(id)) + f64::from(text::loom_text_descent(id));
+            let metrics = Face {
+                flags: face.flags & !1,
+                ..face
+            }
+            .metrics()?;
+            let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
             let mut used = HashMap::new();
             for glyph in roll.glyphs(now) {
                 let shaped = match glyphs.remove(glyph.text) {
@@ -225,7 +232,11 @@ impl Counters {
             Counter {
                 text: request.text.clone(),
                 block,
-                look,
+                font,
+                color: face.color,
+                background,
+                place,
+                carried,
                 line: next,
                 roll,
                 glyphs,
@@ -254,7 +265,8 @@ mod tests {
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut measure).unwrap();
         let mut counters = Counters::default();
         let mut cache = Paragraphs::default();
-        for (now, turn, latin) in [(1., false, false), (2., true, true), (9., false, false)] {
+        let mut travels = 0;
+        for (now, turn, latin) in [(1., false, false), (2., true, true), (2.1, false, true), (9., false, false)] {
             let events = [PageEvent::Handler("go", &[])];
             page.step(&events[..usize::from(turn)], &[], surface(now), &mut measure).unwrap();
             let snapshot = page.snapshot().unwrap();
@@ -263,17 +275,30 @@ mod tests {
             PageText::default()
                 .prepare_layers(&snapshot, |layer, field, request, output| {
                     let mut theme = snapshot.layout.theme.clone();
-                    let (block, _) = super::super::desktop_rows::shape(
+                    let (block, spans) = super::super::desktop_rows::shape(
                         &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
                     )?;
                     let whole = block.handle();
-                    counters.prepare(&mut cache, &request, layer.frame, layer.frame, snapshot.layout.counter_time(), block, output)?;
+                    counters.prepare(&mut cache, &request, layer.frame, layer.frame.x, snapshot.layout.counter_time(), false, block, &spans, output)?;
                     rolls.push(output.written_lines().iter().all(|line| line.block != whole));
+                    if let (false, Some(roll)) = (cfg!(target_os = "macos"), &counters.current[&request.identity.0].roll) {
+                        let face = super::super::face(&request)?;
+                        let size = f64::from(face.size);
+                        let still = output.written_lines().iter().find(|line| line.scale == 1.).unwrap().baseline;
+                        let up = size * CAP_HEIGHT / 2.;
+                        let shown = roll.glyphs(now).filter(|glyph| glyph.pose.opacity > 0.);
+                        for (glyph, line) in shown.zip(output.written_lines()).filter(|(glyph, _)| glyph.pose.offset != 0.) {
+                            let moved = f64::from(line.baseline - still) + up - up * glyph.pose.scale;
+                            assert!((moved / glyph.pose.offset - size * 2444. / 2048.).abs() < 0.01, "{moved} {}", glyph.pose.offset);
+                            travels += 1;
+                        }
+                    }
                     Ok(())
                 })
                 .unwrap();
             counters.finish();
             assert_eq!(rolls, [latin, false, false, false, false, false], "{now}");
         }
+        assert!(cfg!(target_os = "macos") || travels > 1);
     }
 }

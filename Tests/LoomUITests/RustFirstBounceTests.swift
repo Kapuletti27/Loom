@@ -1,88 +1,74 @@
 #if DEBUG && os(macOS)
 import AppKit
-@testable import LoomCompiler
 import LoomCore
-@testable import LoomUI
+@_spi(LoomBench) @testable import LoomUI
 import XCTest
 
 final class RustFirstBounceTests: XCTestCase {
-    private func withList(rows: Int, opensAtEnd: Bool = false, rust: Bool = true, _ body: (LoomView, Element, () -> CGFloat?) throws -> Void) throws {
-        let wasOn = LoomRustPage.isOn, old = getenv("TG_RUST_UI").map { String(cString: $0) }
-        setenv("TG_RUST_UI", rust ? "1" : "0", 1)
-        LoomRustPage.isOn = rust
-        defer {
-            LoomRustPage.isOn = wasOn
-            if let old { setenv("TG_RUST_UI", old, 1) } else { unsetenv("TG_RUST_UI") }
+    private func withList(rows: Int, opensAtEnd: Bool = false, _ body: (EventStage, Element, () -> CGFloat?) throws -> Void) throws {
+        try EventStage.open(.list((0 ..< rows).map { 30 + $0 % 7 * 5 }, opensAtEnd: opensAtEnd), in: .rust) { stage in
+            try body(stage, stage.element(.scroll)) { stage.view.rustPage?.firstVisibleRow()?.place }
         }
-        let list = Value.list((0 ..< rows).map { .record(["id": .int($0), "height": .int(30 + $0 % 7 * 5)]) })
-        let source = "state rows = []\nScrollView\(opensAtEnd ? "(anchor: .bottom)" : "") { List(spacing: 0) { for item in rows key item.id { Rect().fill(.accent).frame(height: item.height).fillWidth() } } }"
-        let size = CGSize(width: 300, height: 400)
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: ["rows": list], frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        window.orderFrontRegardless()
-        defer { window.close() }
-        view.updateNow()
-        flush(view)
-        func first(_ e: Element) -> Element? { e.kind == .scroll ? e : e.children.lazy.compactMap(first).first }
-        let scroll = try XCTUnwrap(first(view.runtime.root))
-        XCTAssertEqual(view.rustPage?.isLive == true, rust)
-        try body(view, scroll) { view.rustPage?.firstVisibleRow()?.place }
     }
 
-    private func flush(_ view: LoomView) {
-        view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }
-        CATransaction.flush()
-    }
-
-    private func pull(_ view: LoomView, _ scroll: Element, by distance: CGFloat, atEnd: Bool = false) {
+    private func pull(_ stage: EventStage, _ scroll: Element, by distance: CGFloat, atEnd: Bool = false) {
         let edge = atEnd ? scroll.maxScrollOffset : 0
-        view.layerScrollMotion.place(scroll, edge + distance)
-        flush(view)
+        stage.view.layerScrollMotion.place(scroll, edge + distance)
+        stage.show()
         XCTAssertEqual(scroll.overscroll, distance)
     }
 
-    func testAFreshListFollowsAPullAtItsTop() throws {
-        try withList(rows: 300) { view, scroll, place in
+    private func checkPulls(_ distances: [CGFloat], rows: Int = 300, opensAtEnd: Bool = false) throws {
+        try withList(rows: rows, opensAtEnd: opensAtEnd) { stage, scroll, place in
+            XCTAssertEqual(scroll.scrollOffset.y, opensAtEnd ? scroll.maxScrollOffset : 0)
+            XCTAssertTrue(rows > 3 ? scroll.maxScrollOffset > 1000 : scroll.maxScrollOffset == 0)
             let rest = try XCTUnwrap(place())
-            for distance in [-2, -40, -182, -15, 0] as [CGFloat] {
-                pull(view, scroll, by: distance)
+            for distance in distances {
+                pull(stage, scroll, by: distance, atEnd: opensAtEnd)
                 XCTAssertEqual(try XCTUnwrap(place()), rest - distance, "\(distance)")
             }
         }
     }
 
-    func testAListOpenedAtItsEndFollowsAPullThere() throws {
-        try withList(rows: 300, opensAtEnd: true) { view, scroll, place in
-            XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset)
-            XCTAssertGreaterThan(scroll.scrollOffset.y, 1000)
-            let rest = try XCTUnwrap(place())
-            for distance in [2, 40, 182, 15, 0] as [CGFloat] {
-                pull(view, scroll, by: distance, atEnd: true)
-                XCTAssertEqual(try XCTUnwrap(place()), rest - distance, "\(distance)")
-            }
-        }
-    }
+    func testAFreshListFollowsAPullAtItsTop() throws { try checkPulls([-2, -40, -182, -15, 0]) }
+    func testAListOpenedAtItsEndFollowsAPullThere() throws { try checkPulls([2, 40, 182, 15, 0], opensAtEnd: true) }
+    func testAListShorterThanItsWindowFollowsAPullBothWays() throws { try checkPulls([-40, 40, -7, 0], rows: 3) }
 
-    func testAListShorterThanItsWindowFollowsAPullBothWays() throws {
-        try withList(rows: 3) { view, scroll, place in
-            XCTAssertEqual(scroll.maxScrollOffset, 0)
-            let rest = try XCTUnwrap(place())
-            for distance in [-40, 40, -7, 0] as [CGFloat] {
-                pull(view, scroll, by: distance)
-                XCTAssertEqual(try XCTUnwrap(place()), rest - distance, "\(distance)")
+    func testAListAtItsEndStaysThereWhenItsHeightChanges() throws {
+        let up = Array(stride(from: 388, through: 500, by: 8)) as [CGFloat], all = [390, 420, 500, 440, 380] + up + up.reversed(), rest = Array(repeating: 500, count: 40) as [CGFloat]
+        for (start, heights, name, sizes) in [("(anchor: .bottom)", [30, 35, 160, 40, 45], "window", all), ("(anchor: .bottom)", [30, 35, 160, 40, 45], "dragged", all), ("(anchor: .bottom)", [30, 35, 160, 40, 45], "inside", all), ("(anchor: .bottom)", [30, 35, 160, 40, 45], "pulled", all),
+                                              ("", [40], "window", up), ("", [40], "dragged", up), ("", [40], "inside", up), ("", [40], "pulled", up + rest)] {
+            let list = "ScrollView\(start) { List(spacing: 0) { for item in rows key item.id { Rect().fill(item.color).frame(height: item.height).fillWidth() } } }.fillHeight()", inside = name == "inside"
+            let page = EventRecording.Page(loom: ["state rows = []", "state bar = \(inside ? 120 : 0)", "VStack(spacing: 0) { \(list); Rect().fill(\"#336699\").fillWidth().frame(height: bar) }"], width: 300, height: 500, rows: 300, heights: heights)
+            let shown = try [EventEngine.swift, .rust].map { engine in
+                try EventStage.open(page, in: engine) { stage in
+                    let scroll = try stage.element(.scroll), view = stage.view
+                    if !inside { view.window?.setContentSize(CGSize(width: 300, height: 380)) }
+                    for _ in 0 ..< 4 { view.scroll(scroll, toOffset: scroll.maxScrollOffset, animated: false); stage.show() }
+                    if name == "dragged" { view.viewWillStartLiveResize() }
+                    if name == "pulled" { for (by, phase) in [(-4, 1), (-60, 2), (-60, 2), (0, 4)] as [(Int32, Int64)] { stage.clock += EventStage.frame; view.scrollWheel(with: wheel(dy: by, phase: phase, at: stage.clock), at: CGPoint(x: 150, y: 200)); stage.show() } }
+                    return try sizes.map { height in
+                        if inside { set(view, "bar", .int(500 - Int(height))) } else { view.window?.setContentSize(CGSize(width: 300, height: height)) }
+                        stage.clock += EventStage.frame
+                        view.stepGlideReplay(EventStage.frame)
+                        stage.show()
+                        return try ShownRows(stage)
+                    }
+                }
             }
+            let differing = sizes.indices.filter { shown[1][$0].difference(from: shown[0][$0]) != nil }, gaps = zip(sizes, shown[1]).map { $0 - ($1.rows[299]?.upperBound ?? 0) }
+            if start.isEmpty, name == "pulled" { XCTAssertTrue(gaps[0] > 20 && gaps.allSatisfy { $0 < 40 } && gaps.last == 0, "\(gaps)") } else { XCTAssertEqual(differing, [], "\(start) \(name)") }
+            if name != "pulled" { XCTAssertEqual(gaps, sizes.map { _ in 0 }, "\(start) \(name)") }
         }
     }
 
     func testAPullThatGoesOverIntoAScrollEndsWhereTheScrollEnds() throws {
-        try withList(rows: 300) { view, scroll, place in
-            pull(view, scroll, by: -40)
+        try withList(rows: 300) { stage, scroll, place in
+            pull(stage, scroll, by: -40)
             for offset in [10, 300, 25] as [CGFloat] {
-                view.layerScrollMotion.place(scroll, offset)
-                flush(view)
-                let row = try XCTUnwrap(view.rustPage?.firstVisibleRow())
+                stage.view.layerScrollMotion.place(scroll, offset)
+                stage.show()
+                let row = try XCTUnwrap(stage.view.rustPage?.firstVisibleRow())
                 let above = (0 ..< row.index).reduce(CGFloat(0)) { $0 + CGFloat(30 + $1 % 7 * 5) }
                 XCTAssertEqual(row.place, above - offset, accuracy: 0.01, "\(offset)")
             }

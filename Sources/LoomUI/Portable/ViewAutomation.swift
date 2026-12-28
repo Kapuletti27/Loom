@@ -10,18 +10,26 @@ extension LoomView {
         AutomationInspectionPolicy.findTappable(in: runtime.root, query: query, isInteractive: isInteractive)
     }
 
-    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] { LoomViewInspection(self).inspectionOfEverything() }
+    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] { inspection(nil) }
+
+    private func inspection(_ query: ElementInspectionQuery?) -> [[String: Any]] {
+        let host = LoomViewInspection(self)
+        #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, let page = rustPage, page.isLive { return host.projectedTree(query ?? .everything, visit: page.inspect) }
+        #endif
+        return query.map(host.inspectionTree) ?? host.inspectionOfEverything()
+    }
 
     @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
         LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
-        LoomViewInspection(self).inspectionTree(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
+        inspection(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
     }
 
     private func reach(_ element: Element) -> LoomElementReach {
-        LoomElementReach(element, in: bounds) { self.drawnFrameInRoot($0) }
+        LoomElementReach(element, in: bounds) { $0.frame.isEmpty ? self.rect(of: $0) : self.drawnFrameInRoot($0) }
     }
 
     private static let reachAdvice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",

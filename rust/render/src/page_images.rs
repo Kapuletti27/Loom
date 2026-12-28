@@ -7,7 +7,10 @@ use crate::{
     placement::ImageDrawing,
     runtime::{DisplayLayer, Op, Size, layer_pose, transform},
 };
-use loom_runtime::page::Snapshot;
+use loom_runtime::{
+    display::{KeptCommands, KeptRange},
+    page::Snapshot,
+};
 
 pub struct ImageAsset {
     pub handle: u32,
@@ -18,9 +21,49 @@ pub struct ImageAsset {
     pub viewport: Option<Affine>,
 }
 
+pub const THEME_WALLPAPER: &str = "\u{1f}wallpaper";
+
+fn named<'a>(snapshot: &Snapshot<'_, '_>, name: &'a str) -> ImageRequest<'a> {
+    let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
+    ImageRequest {
+        identity: Default::default(),
+        name: name.into(),
+        shape: Default::default(),
+        placement: crate::placement::Placement::Fit,
+        sampling: Default::default(),
+        mode: "fit".into(),
+        tint_rgba: None,
+        current_rgba: color("text"),
+        accent_rgba: color("accent"),
+        tint: loom_runtime::model::Value::Null,
+        symbol: loom_runtime::model::Value::Null,
+        grayscale: false,
+        inline_emoji: false,
+        original_colors: false,
+        asked: None,
+        optional: false,
+        bitmap: false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PlainPicture {
+    command: u32,
+    hold: u32,
+    offset: [f64; 2],
+    picture: Picture,
+    placement: crate::placement::Placement,
+    sampling: crate::sampling::Sampling,
+    size: Size,
+}
+
 #[derive(Default)]
 pub struct PageImages {
     revision: Option<(Revision, Affine)>,
+    plain: Vec<PlainPicture>,
+    fresh: Vec<u32>,
+    keeps: bool,
+    last_plain: Vec<PlainPicture>,
     session: Option<u64>,
     has_segments: bool,
     instances: Vec<(u32, Option<usize>)>,
@@ -29,10 +72,20 @@ pub struct PageImages {
     assets: Vec<Option<ImageAsset>>,
     pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) arts: Vec<Option<ImageAsset>>,
+    pub(crate) patterns: Vec<Option<ImageAsset>>,
+    pub(crate) row_icons: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize), ImageAsset>,
 }
 
 impl PageImages {
+    pub fn forget(&mut self) {
+        self.revision = None;
+    }
+
+    pub(crate) fn keeps(&self, commands: &std::ops::Range<u32>) -> bool {
+        self.keeps && self.fresh.get(self.fresh.partition_point(|&at| at < commands.start)).is_none_or(|&at| at >= commands.end)
+    }
+
     pub fn resolve_inline(
         requests: Vec<ImageRequest<'static>>,
         prepare: impl FnOnce(&mut Self) -> Result<(), Error>,
@@ -77,13 +130,34 @@ impl PageImages {
         parent: Affine,
         mut resolve: impl FnMut(&mut ImageRequest<'_>, Option<u32>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        if self.answer_inline(|request| resolve(request, None))? {
+        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, request, instance| {
+            Ok(resolve(request, instance)?.map(|asset| (asset, None)))
+        })
+    }
+
+    pub fn prepare_kept<C>(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        parent: Affine,
+        kept: &[KeptRange],
+        source: &mut C,
+        mut keep: impl FnMut(&mut C, u32) -> Option<u32>,
+        mut resolve: impl FnMut(&mut C, &mut ImageRequest<'_>, Option<u32>) -> Result<Option<(ImageAsset, Option<u32>)>, Error>,
+    ) -> Result<bool, Error> {
+        self.keeps = false;
+        if self.answer_inline(|request| Ok(resolve(source, request, None)?.map(|(asset, _)| asset)))? {
             return Ok(true);
         }
         let stamp = (Revision::from(snapshot), parent);
         if self.revision == Some(stamp) {
             return Ok(false);
         }
+        let kept = if self.revision.is_some_and(|(_, last)| last == parent) { kept } else { &[] };
+        self.keeps = !kept.is_empty();
+        self.fresh.clear();
+        let mut kept = KeptCommands::new(kept);
+        std::mem::swap(&mut self.plain, &mut self.last_plain);
+        self.plain.clear();
         self.revision = None;
         if !parent.is_finite() {
             return Err(Error::Geometry);
@@ -95,6 +169,8 @@ impl PageImages {
         self.segment_icons.clear();
         self.masks.clear();
         self.arts.clear();
+        self.patterns.clear();
+        self.row_icons.clear();
         if self.session != Some(snapshot.session_id) {
             self.session = Some(snapshot.session_id);
             self.has_segments = snapshot
@@ -103,7 +179,9 @@ impl PageImages {
                 .tree
                 .nodes
                 .iter()
-                .any(|node| node.kind == crate::Kind::Segments as u8);
+                .any(|node| {
+                    node.kind == crate::Kind::Segments as u8 || node.kind == crate::Kind::StepSlider as u8
+                });
         }
         if let Some(scene) = snapshot.display.drawing() {
             total += scene.arts.len();
@@ -111,26 +189,54 @@ impl PageImages {
                 return Err(Error::Limit);
             }
             for name in &scene.arts {
-                let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
-                let mut request = ImageRequest {
-                    identity: Default::default(),
-                    name: name.as_ref().into(),
-                    shape: Default::default(),
-                    placement: crate::placement::Placement::Fit,
-                    sampling: Default::default(),
-                    mode: "fit".into(),
-                    tint_rgba: None,
-                    current_rgba: color("text"),
-                    accent_rgba: color("accent"),
-                    tint: loom_runtime::model::Value::Null,
-                    symbol: loom_runtime::model::Value::Null,
-                    grayscale: false,
-                    inline_emoji: false,
-                    original_colors: false,
-                    asked: None,
-                    optional: false,
-                };
-                self.arts.push(resolve(&mut request, None)?);
+                self.arts.push(resolve(source, &mut named(snapshot, name), None)?.map(|(asset, _)| asset));
+            }
+            if !scene.patterns.is_empty() {
+                self.patterns.resize_with(scene.patterns.len(), || None);
+                for command in &scene.commands {
+                    let loom_runtime::display::Step::Pattern { pattern: index, frame, .. } = command.step else {
+                        continue;
+                    };
+                    total += 1;
+                    if total > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let pattern = scene.patterns.get(index as usize).ok_or(Error::Index)?;
+                    let mut request = ImageRequest {
+                        mode: "fill".into(),
+                        current_rgba: 0x000000ff,
+                        original_colors: true,
+                        asked: Some(pattern.size.unwrap_or([frame.width, frame.height])),
+                        optional: true,
+                        bitmap: pattern.blends,
+                        ..named(snapshot, pattern.name.as_deref().unwrap_or(THEME_WALLPAPER))
+                    };
+                    self.patterns[index as usize] = resolve(source, &mut request, None)?.map(|(asset, _)| asset);
+                }
+            }
+            total += scene.row_labels.len();
+            if total > MAX_COMMANDS {
+                return Err(Error::Limit);
+            }
+            if !scene.row_labels.is_empty() {
+                for command in &scene.commands {
+                    let loom_runtime::display::Step::RowLabel { label, frame } = command.step else {
+                        continue;
+                    };
+                    let row = scene.row_labels.get(label as usize).ok_or(Error::Index)?;
+                    if row.size.is_some() || row.text.is_empty() {
+                        continue;
+                    }
+                    let mut request = ImageRequest {
+                        shape: crate::list::BoxShape { frame, ..Default::default() },
+                        current_rgba: crate::runtime::packed(row.color, 1.),
+                        original_colors: true,
+                        ..named(snapshot, &row.text)
+                    };
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
+                        self.row_icons.insert(label, asset);
+                    }
+                }
             }
             if !scene.masks.is_empty() || self.has_segments {
                 for command in &scene.commands {
@@ -161,9 +267,26 @@ impl PageImages {
                         original_colors: true,
                         asked: None,
                         optional: false,
+                        bitmap: false,
                     };
-                    if let Some(asset) = resolve(&mut request, None)? {
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.masks.insert(operand, asset);
+                    }
+                    continue;
+                }
+                if let Step::Control { kind: crate::Kind::StepSlider, frame } = command.step {
+                    let (element, instance) = (command.element, command.instance);
+                    let layer = DisplayLayer { element, instance, frame, clip: frame, opacity: 1., ops: 0 };
+                    for (index, name) in crate::step_fills::StepFills::pictures(snapshot, instance)? {
+                        total += 1;
+                        if total > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let Some(mut request) = scrubber::icon(snapshot, &layer, &name) else { continue };
+                        request.optional = true;
+                        if let Some((asset, _)) = resolve(source, &mut request, Some(instance))? {
+                            self.segment_icons.insert((element, index), asset);
+                        }
                     }
                     continue;
                 }
@@ -210,17 +333,45 @@ impl PageImages {
                         original_colors: false,
                         asked: None,
                         optional: false,
+                        bitmap: false,
                     };
-                    if let Some(asset) = resolve(&mut request, None)? {
+                    if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.segment_icons.insert((command.element, index), asset);
                     }
                 }
                 }
             }
         }
-        visible_ops(snapshot.display, |layer, op| {
+        visible_ops(snapshot.display, |command, layer, op| {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
+            }
+            let before = kept.before(command);
+            if let Some(before) = before
+                && let Ok(at) = self.last_plain.binary_search_by_key(&before, |plain| plain.command)
+                && snapshot.layout.image_fade(layer.element).is_none()
+                && let Some(hold) = keep(source, self.last_plain[at].hold)
+            {
+                let mut plain = PlainPicture { command, hold, ..self.last_plain[at] };
+                (plain.picture.shape.frame.x, plain.picture.shape.frame.y) = (layer.frame.x + plain.offset[0], layer.frame.y + plain.offset[1]);
+                plain.picture.image = plain.picture.shape.frame;
+                if used == self.drawings.len() {
+                    self.drawings.push(ImageDrawing::default());
+                }
+                let drawing = &mut self.drawings[used];
+                drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
+                drawing.sample(plain.sampling, plain.placement);
+                total += drawing.list().commands.len();
+                if total > MAX_COMMANDS {
+                    return Err(Error::Limit);
+                }
+                self.plain.push(plain);
+                self.instances.push((layer.instance, Some(used)));
+                used += 1;
+                return Ok(());
+            }
+            if before.is_some() {
+                self.fresh.push(command);
             }
             let icons = snapshot.display.drawing().map_or(&[][..], |scene| scene.control_icons(layer.element));
             if !icons.is_empty() {
@@ -232,7 +383,7 @@ impl PageImages {
                 drawing.clear();
                 for icon in icons {
                     let Some(mut request) = scrubber::icon(snapshot, layer, &icon.name) else { continue };
-                    let Some(asset) = resolve(&mut request, Some(layer.instance))? else { continue };
+                    let Some((asset, _)) = resolve(source, &mut request, Some(layer.instance))? else { continue };
                     request.shape.frame = icon.frame(asset.size);
                     drawing.append(
                         Picture {
@@ -267,7 +418,7 @@ impl PageImages {
                 self.instances.push((layer.instance, None));
                 return Ok(());
             }
-            if let Some((old, progress)) = snapshot.layout.image_fade(layer.element) {
+            if let Some((old, tint, progress)) = snapshot.layout.image_fade(layer.element) {
                 let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 if used == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
@@ -277,8 +428,9 @@ impl PageImages {
                     let mut face = page.image(snapshot.layout, layer, op)?;
                     if leaving {
                         face.name = old.into();
+                        face.tint_rgba = tint.map(|ink| crate::runtime::packed(ink, 1.));
                     }
-                    if let Some(asset) = resolve(&mut face, Some(layer.instance))? {
+                    if let Some((asset, _)) = resolve(source, &mut face, Some(layer.instance))? {
                         drawing.append(
                             Picture {
                                 handle: asset.handle,
@@ -295,6 +447,7 @@ impl PageImages {
                             snapshot.layout.layout.scale,
                             asset.viewport,
                         )?;
+                        drawing.sample(face.sampling, face.placement);
                     }
                     Ok(())
                 })?;
@@ -306,13 +459,14 @@ impl PageImages {
                 used += 1;
                 return Ok(());
             }
-            if let Some(asset) = resolve(&mut request, Some(layer.instance))? {
+            if let Some((asset, hold)) = resolve(source, &mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
-                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) {
+                let scrubbed = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size));
+                if let Some(rect) = scrubbed {
                     request.shape.frame = rect;
                 }
                 if request.shape.frame.width <= 0. || request.shape.frame.height <= 0. {
@@ -326,22 +480,30 @@ impl PageImages {
                 if let Some((_, _, clipped)) = mark {
                     drawing.center_checkmark(&mut request, &asset, clipped);
                 }
+                let picture = Picture {
+                    handle: asset.handle,
+                    time: asset.time,
+                    shape: request.shape,
+                    image: request.shape.frame,
+                    tint: asset.tint,
+                    opacity: 1.,
+                    grows: asset.grows,
+                };
+                if let Some(hold) = hold
+                    && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && place == parent && command != u32::MAX
+                {
+                    let offset = [picture.shape.frame.x - layer.frame.x, picture.shape.frame.y - layer.frame.y];
+                    self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, sampling: request.sampling, size: asset.size });
+                }
                 drawing.prepare(
-                    Picture {
-                        handle: asset.handle,
-                        time: asset.time,
-                        shape: request.shape,
-                        image: request.shape.frame,
-                        tint: asset.tint,
-                        opacity: 1.,
-                        grows: asset.grows,
-                    },
+                    picture,
                     request.placement,
                     asset.size,
                     place,
                     snapshot.layout.layout.scale,
                     asset.viewport,
                 )?;
+                drawing.sample(request.sampling, request.placement);
                 if let Some((name, selected, _)) = mark
                     && let [opacity, scale] = snapshot.display.drawing()
                         .and_then(|scene| scene.checkmark_pose(request.identity))
@@ -350,7 +512,7 @@ impl PageImages {
                 {
                     request.name = name.into();
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };
-                    if let Some(overlay) = resolve(&mut request, Some(layer.instance))? {
+                    if let Some((overlay, _)) = resolve(source, &mut request, Some(layer.instance))? {
                         drawing.push_checkmark(request, overlay, opacity, scale)?;
                     }
                 }
@@ -372,6 +534,17 @@ impl PageImages {
         self.revision = Some(stamp);
         Ok(true)
     }
+
+    pub fn placed_pictures(&self) -> impl Iterator<Item = &[Picture]> {
+        self.drawings.iter().map(|drawing| drawing.list().pictures)
+    }
+
+    pub fn set_picture_time(&mut self, slot: usize, handle: u32, time: f64) -> bool {
+        self.drawings
+            .get_mut(slot)
+            .is_some_and(|drawing| drawing.set_time(handle, time))
+    }
+
     pub fn drawing(
         &self,
         layer: &DisplayLayer,

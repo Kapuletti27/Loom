@@ -2,10 +2,13 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+public protocol LoomPagePressPlugin: LoomViewPlugin {}
+
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)
     func didPlace(_ element: Element)
     func transform(for element: Element) -> LoomPluginTransform?
+    func wantsPress(_ view: LoomView, at point: CGPoint) -> Bool
     func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool
     func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool
     func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool
@@ -28,6 +31,7 @@ public protocol LoomViewPlugin: AnyObject {
 extension LoomViewPlugin {
     public func didPlace(_ element: Element) {}
     public func transform(for element: Element) -> LoomPluginTransform? { nil }
+    public func wantsPress(_ view: LoomView, at point: CGPoint) -> Bool { true }
     public func mouseDown(_ view: LoomView, at point: CGPoint, event: LoomInputEvent) -> Bool { false }
     public func mouseDragged(_ view: LoomView, at point: CGPoint) -> Bool { false }
     public func mouseUp(_ view: LoomView, at point: CGPoint) -> Bool { false }

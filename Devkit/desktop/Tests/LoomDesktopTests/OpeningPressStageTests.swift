@@ -14,15 +14,11 @@ final class OpeningPressStageTests: OpenStageTestCase {
             .onPress { emit("press", pressed, x, y) }.onLongPress { emit("hold") }.id("opener")
     }.fillWidth().fillHeight()
     """
-    private static let rows = """
-    state items = []
-    VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
-    """
     private let size = CGSize(width: 400, height: 400), beside = CGPoint(x: 380, y: 380), over = CGPoint(x: 320, y: 200)
     private var view: LoomView!
     private var menu: LoomMenuPresenter!
     private var opensMenu = true, isActive = true
-    private var events: [String] = [], picked: [[Int]] = [], titles = ["Reply", "Copy", "Delete"]
+    private var events: [String] = [], picked: [[Int]] = [], titles = ["Reply", "Copy", "Delete"], submenus: [String: [LoomMenuEntry]] = [:]
 
     override func setUp() {
         super.setUp()
@@ -42,11 +38,10 @@ final class OpeningPressStageTests: OpenStageTestCase {
     private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func open(_ source: String = OpeningPressStageTests.page) throws {
-        let rows = try LoomCompiler.compile(Self.rows)
         view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 20, y: 30, width: 300, height: 300), trust: .app)
         view.onEmit = { [unowned self] name, arguments in
             events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            if opensMenu, name == "open" { showMenu(rows, view.pressTapEvent ?? view.activationEvent) }
+            if opensMenu, name == "open" { showMenu(view.pressTapEvent ?? view.activationEvent) }
         }
         window = LoomViewWindow(size: size)
         window.setFrameOrigin(CGPoint(x: 700, y: 500))
@@ -66,11 +61,9 @@ final class OpeningPressStageTests: OpenStageTestCase {
         return pane
     }
 
-    private func showMenu(_ rows: Document, _ event: LoomInputEvent?) {
-        guard let event, let context = view?.context else { return XCTFail("The tap runs inside a press") }
-        menu = LoomMenuPresenter(entries: titles.map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
-            LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
-        }
+    private func showMenu(_ event: LoomInputEvent?) {
+        guard let event, let context = view?.context, let made = try? makeMenu(titles.map { LoomMenuEntry(title: $0, submenu: submenus[$0] ?? []) }, context: context) else { return XCTFail("The tap runs inside a press") }
+        menu = made
         menu.onPick = { [unowned self] in picked.append($0) }
         menu.show(event: event, from: view)
     }
@@ -101,9 +94,8 @@ final class OpeningPressStageTests: OpenStageTestCase {
 
     func testNothingUnderAnOpenMenuShowsAHint() throws {
         try open(#"Rect().fillWidth().fillHeight().tooltip("Tip")"#)
-        let rows = try LoomCompiler.compile(Self.rows)
         view.onHostSecondaryPointer = { [unowned self] event, _ in
-            showMenu(rows, event)
+            showMenu(event)
             return true
         }
         func rest(at p: CGPoint) -> String? {
@@ -205,6 +197,22 @@ final class OpeningPressStageTests: OpenStageTestCase {
         }
     }
 
+    func testAHeldReturnKeyChoosesNothingInTheSubmenuItOpensAndReachesNothingBehindTheMenu() throws {
+        submenus = ["Reply": [LoomMenuEntry(title: "Now"), LoomMenuEntry(title: "Later")]]
+        let (field, _) = try openMenuAboveAField(throughWindow: false)
+        var sent = 0
+        window.router.setKey(36, with: field, priority: .low) { _ in sent += 1; return .invoked }
+        try press("down")
+        for modifiers: UInt32 in [0, 32, 32] { try press("enter", modifiers) }
+        XCTAssertEqual(menu.levels.map(\.selected), [0, 0])
+        XCTAssertEqual(picked, [])
+        for modifiers: UInt32 in [0, 32, 32] { try press("enter", modifiers) }
+        XCTAssertEqual(picked, [[0, 0]])
+        XCTAssertEqual(sent, 0)
+        for modifiers: UInt32 in [0, 32, 32] { try press("enter", modifiers) }
+        XCTAssertEqual(sent, 3)
+    }
+
     func testAnInputMethodIsOfferedTheFieldOfThePageWhenItsMenuCloses() throws {
         let (field, _) = try openMenuAboveAField(throughWindow: false)
         window.router.setResponder(with: self, priority: .low) { field }
@@ -294,6 +302,11 @@ final class OpeningPressStageTests: OpenStageTestCase {
         XCTAssertEqual(picked, [])
     }
 
+    private func expectNoPress() throws {
+        XCTAssertNil(view.pressTapEvent)
+        XCTAssertNil(try painter().presses.target)
+    }
+
     func testAPressThatEndsOverAWebPageEndsForTheButton() throws {
         for opens in [false, true] {
             (opensMenu, events) = (opens, [])
@@ -302,11 +315,16 @@ final class OpeningPressStageTests: OpenStageTestCase {
             hold(over)
             XCTAssertNotNil(try painter().presses.target)
             up(over)
-            XCTAssertNil(try painter().presses.target)
-            XCTAssertNil(view.pressTapEvent)
+            try expectNoPress()
             XCTAssertEqual(events.last, "press false 300 170")
             XCTAssertEqual(pane.heard, [])
-            if opens { XCTAssertFalse(menu.isClosed) }
+            if opens {
+                XCTAssertFalse(menu.isClosed)
+                hold(over)
+                click(over)
+                XCTAssertTrue(menu.isClosed)
+                XCTAssertEqual(pane.heard, [])
+            }
             hold(over)
             XCTAssertEqual(pane.heard, [0], "the page under the pointer hears the next moves")
         }
@@ -316,10 +334,12 @@ final class OpeningPressStageTests: OpenStageTestCase {
         let pane = try openBesideAWebPage()
         _ = try pressOpener()
         hold(over)
-        down(over, button: 1)
-        up(over, button: 1)
-        XCTAssertEqual(pane.heard, [1, 2])
-        XCTAssertTrue(menu.isClosed)
+        for expected in [[], [1, 2]] as [[UInt32]] {
+            down(over, button: 1)
+            up(over, button: 1)
+            XCTAssertEqual(pane.heard, expected)
+            XCTAssertTrue(menu.isClosed)
+        }
         XCTAssertNotNil(try painter().presses.target)
         up(over)
         XCTAssertNil(try painter().presses.target)
@@ -352,7 +372,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         let start = try pressOpener()
         hold(CGPoint(x: start.x + 10, y: start.y))
         XCTAssertEqual(events, ["open", "drag 10 false"], "the page keeps the press until something opens")
-        showMenu(try LoomCompiler.compile(Self.rows), view.pressTapEvent)
+        showMenu(view.pressTapEvent)
         settle()
         let item = try row(1)
         hold(item)
@@ -371,8 +391,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         let item = try row(1)
         hold(item)
         mouse(4, 0, 0, 0, 0, 0)
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
         XCTAssertEqual(events, ["press true 30 20", "open", "press false 30 20"])
         up(item)
         XCTAssertEqual(picked, [])
@@ -385,8 +404,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         isActive = false
         draw()
         XCTAssertTrue(menu.isClosed, "the window lost the focus")
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
         isActive = true
         draw()
         up(item)
@@ -468,7 +486,6 @@ final class OpeningPressStageTests: OpenStageTestCase {
         settle()
         up(CGPoint(x: start.x + 5, y: start.y))
         XCTAssertEqual(events, ["press true 30 20", "open", "hold", "press false 35 20"])
-        XCTAssertNil(view.pressTapEvent)
-        XCTAssertNil(try painter().presses.target)
+        try expectNoPress()
     }
 }

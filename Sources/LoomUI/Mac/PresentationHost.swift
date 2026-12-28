@@ -44,7 +44,7 @@ final class LoomHostedPresentation: LoomPresentationRoute {
     var originalOffset: CGPoint = .zero
 
     func originalFrame(in root: CALayer) -> CGRect? {
-        guard let element, let originalLayer, Renderer.reaches(originalLayer, root) else { return nil }
+        guard let element, let originalLayer, LoomLayerOrder.reaches(originalLayer, root) else { return nil }
         return originalLayer.convert(LoomPresentationHostPlan.originalFrame(elementFrame: element.frame, offset: originalOffset), to: root)
     }
 }
@@ -674,6 +674,7 @@ public final class LoomModalOverlayPresentation: ModalOverlayHost {
 }
 
 extension LoomHostWindow {
+    public var canStayOnTop: Bool { true }
     var isComposing: Bool { (self as? NSWindow)?.isComposingText == true }
 }
 

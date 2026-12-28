@@ -45,10 +45,15 @@ class LoomUITestCase: XCTestCase {
 }
 
 func makeWindow(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) -> NSWindow {
-    let window = NSWindow(contentRect: frame ?? view?.frame ?? .zero, styleMask: style, backing: .buffered, defer: deferred)
-    window.isReleasedWhenClosed = false
-    if let view { window.contentView = view }
-    return window
+    NSWindow(view, frame: frame, style: style, deferred: deferred)
+}
+
+extension NSWindow {
+    convenience init(_ view: NSView? = nil, frame: NSRect? = nil, style: NSWindow.StyleMask = .borderless, deferred: Bool = false) {
+        self.init(contentRect: frame ?? view?.frame ?? .zero, styleMask: style, backing: .buffered, defer: deferred)
+        isReleasedWhenClosed = false
+        if let view { contentView = view }
+    }
 }
 
 extension LoomUITestCase {
@@ -112,21 +117,48 @@ class VisibleWindowTestCase: OneWindowTestCase {
     }
 }
 
+class PagerSwipeTestCase: VisibleWindowTestCase {
+    func make(_ source: String) throws -> LoomView {
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
+        view.hostedViewsFollowScroll = true
+        window.contentView = view
+        self.window = window
+        view.updateNow()
+        return view
+    }
+
+    static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
+    static var clock: UInt64 = 3_000_000_000_000
+
+    func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, ms: UInt64) -> NSEvent {
+        fingerWheel(dx, dy: dy, phase: phase, at: Self.clock + ms * 1_000_000)
+    }
+
+    func swipe(_ view: LoomView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
+        var steps: [(CGFloat, Int64, UInt64)] = [(0, Self.began, 0), (dx, Self.changed, 16), (dx, Self.changed, 32), (dx, Self.changed, 48)]
+        if finish { steps.append((0, Self.ended, 600)) }
+        for (delta, phase, ms) in steps { view.scrollWheel(with: wheel(dx: delta, phase: phase, ms: ms), at: p) }
+        Self.clock += 10_000_000_000
+    }
+}
+
 func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.runtime.set(name, value)
     view.updateNow()
 }
 
-@MainActor func pixels(_ view: LoomView) throws -> Data {
-    let scale: CGFloat = 2
-    let size = view.bounds.size
-    let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+func picture(of layer: CALayer, _ frame: CGRect, scale: CGFloat = 2) throws -> Data {
+    let context = try XCTUnwrap(CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.translateBy(x: 0, y: size.height * scale)
+    context.translateBy(x: -frame.minX * scale, y: frame.maxY * scale)
     context.scaleBy(x: scale, y: -scale)
-    view.renderer.root.render(in: context)
-    let image = try XCTUnwrap(context.makeImage())
-    return try XCTUnwrap(image.dataProvider?.data as Data?)
+    layer.render(in: context)
+    return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
+}
+
+func pixels(_ view: LoomView) throws -> Data {
+    try picture(of: view.renderer.root, view.bounds)
 }
 
 func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
@@ -150,8 +182,18 @@ func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
     return NSBitmapImageRep(cgImage: try XCTUnwrap(CIContext().createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)))
 }
 
-func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-    NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+func event(_ view: NSView, _ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = [], pressure: Float = 1, at time: Double? = nil) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: flags, timestamp: time ?? ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: pressure)!
+}
+
+func send(_ type: NSEvent.EventType, to view: LoomView, _ p: CGPoint, clicks: Int = 1, at time: Double) {
+    let mouse = event(view, type, p, clicks: type == .mouseMoved ? 0 : clicks, pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0, at: time)
+    switch type {
+    case .leftMouseDown: view.mouseDown(with: mouse)
+    case .leftMouseUp: view.mouseUp(with: mouse)
+    case .leftMouseDragged: view.mouseDragged(with: mouse)
+    default: view.mouseMoved(with: mouse)
+    }
 }
 
 func fling(_ view: LoomView, step: CGFloat) throws {
@@ -215,9 +257,16 @@ class FlippedContainer: NSView {
     override var isFlipped: Bool { true }
 }
 
-func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-    try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+extension LoomView {
+    func mountedLayer(_ id: String) -> LoomLayer? {
+        guard let page = rustPage, page.isLive else { return element(id: id)?.renderObject as? LoomLayer }
+        return page.layers(id: id).lazy.compactMap { layer in
+            sequence(first: layer) { $0.sublayers?.first }.first { $0 is LoomLayer } as? LoomLayer
+        }.first
+    }
 }
+
+func layer(_ view: LoomView, _ id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
 
 func slot(_ view: LoomView, _ name: String) -> Value {
     view.runtime.value(of: name) ?? .null
@@ -249,12 +298,30 @@ struct Seeded: RandomNumberGenerator {
     mutating func chance(_ share: Double) -> Bool { Double.random(in: 0..<1, using: &self) < share }
 }
 
-func continuousWheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
-    let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: y, wheel2: 0, wheel3: 0))
-    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0, scrollCount: Int64 = 0, lines: Bool = false, at time: Double? = nil) -> NSEvent {
+    let cg = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
     cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
     cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-    return try XCTUnwrap(NSEvent(cgEvent: cg))
+    cg.setIntegerValueField(.scrollWheelEventScrollCount, value: scrollCount)
+    if let time {
+        cg.timestamp = CGEventTimestamp(time * 1e9)
+        if abs(NSEvent(cgEvent: cg)!.timestamp - time) > 0.001 {
+            var info = mach_timebase_info()
+            mach_timebase_info(&info)
+            cg.timestamp = CGEventTimestamp(time * 1e9 * Double(info.denom) / Double(info.numer))
+        }
+    }
+    return NSEvent(cgEvent: cg)!
+}
+
+func fingerWheel(_ finger: CGFloat, dy: Int32 = 0, phase: Int64, momentum: Int64 = 0, at nanoseconds: UInt64) -> NSEvent {
+    wheel(dy: dy, dx: Int32(LoomView.isScrollInverted ? finger : -finger), phase: phase, momentum: momentum, at: (Double(nanoseconds) + 0.5) / 1e9)
+}
+
+func gesture(_ dy: Int32, phase: Int64 = 2, momentum: Int64 = 0) throws -> NSEvent { wheel(dy: dy, phase: phase, momentum: momentum) }
+
+func continuousWheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
+    wheel(dy: y, phase: phase, momentum: momentum)
 }
 
 class ClosureLink: NSObject {
@@ -281,20 +348,12 @@ func natives(_ view: LoomView) -> [NSView] {
     return found
 }
 
-func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
-    let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-    cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-    cg.timestamp = CGEventTimestamp(time * 1e9)
-    return try XCTUnwrap(NSEvent(cgEvent: cg))
+func event(_ dy: CGFloat, dx: CGFloat = 0, phase: Int64, momentum: Int64 = 0, scrollCount: Int64 = 0, continuous: Bool = true, at time: Double) throws -> NSEvent {
+    wheel(dy: Int32(dy.rounded()), dx: Int32(dx.rounded()), phase: phase, momentum: momentum, scrollCount: scrollCount, lines: !continuous, at: time)
 }
 
 func swipe(_ sections: LoomSections, _ phase: Int64, finger: Int32) throws -> Bool {
-    let dx = LoomView.isScrollInverted ? finger : -finger
-    let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
-    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-    return sections.handleScrollEvent(try XCTUnwrap(NSEvent(cgEvent: event)))
+    sections.handleScrollEvent(wheel(dx: LoomView.isScrollInverted ? finger : -finger, phase: phase))
 }
 
 class FramedBox: LoomHostFramedControl {
@@ -308,20 +367,16 @@ func hit(_ container: NSView, _ p: CGPoint) -> NSView? {
     container.hitTest(container.convert(p, to: container.superview))
 }
 
-func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0) -> NSEvent {
-    let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-    cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-    cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-    return NSEvent(cgEvent: cg)!
-}
-
 func settle() {
     for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
 func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
 
-func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer) }
+func layer(_ view: LoomView, id: String) throws -> LoomLayer {
+    if view.rustPage?.isLive == true { return try layer(view, id) }
+    return try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer)
+}
 
 func text(_ view: LoomView) -> Element? {
     var out: Element?

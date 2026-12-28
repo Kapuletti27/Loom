@@ -3,7 +3,7 @@ use crate::{
     controls::{
         Point,
         actions::Tap,
-        batch::{Input, TimedInput},
+        batch::{Change, Input, TimedInput},
         wheel::Phase,
     },
     layout::{
@@ -12,7 +12,7 @@ use crate::{
         page::{TextHost, TextItem},
         tree::Kind,
     },
-    model::Trust,
+    model::{SlotId, Trust},
     page::{AccessAction, Page, Surface},
     session::{Event, Input as Argument},
 };
@@ -50,6 +50,10 @@ struct Test {
 impl Test {
     fn new(right_to_left: bool) -> Self {
         let text = include_str!("../../tests/fixtures/choices.txt").trim();
+        Self::open(text, right_to_left)
+    }
+
+    fn open(text: &str, right_to_left: bool) -> Self {
         let bytes: Vec<_> = (0..text.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
@@ -89,7 +93,14 @@ impl Test {
             .unwrap();
     }
 
-    fn send(&mut self, event: Input<'_>) {
+    fn set(&mut self, slot: usize, on: bool) {
+        let event = Event::Set(SlotId(slot as u32), Argument::Bool(on));
+        self.page
+            .step(&[event], &[], self.surface, &mut Host)
+            .unwrap();
+    }
+
+    fn send(&mut self, event: Input<'_>) -> bool {
         let input = TimedInput {
             time: self.surface.now,
             event,
@@ -100,9 +111,8 @@ impl Test {
             window: zero,
             modifiers: 0,
         };
-        self.page
-            .step_inputs(&[], &[input], self.surface, &mut Host, tap)
-            .unwrap();
+        let (_, changes) = self.page.step_inputs(&[], &[input], self.surface, &mut Host, tap).unwrap();
+        changes.contains(&Change::Consumed)
     }
 
     fn point(&self, x: f64, y: f64) -> Point {
@@ -140,6 +150,74 @@ impl Test {
         self.release(x, y, false);
     }
 
+    fn swipe(&mut self, dx: f64, dy: f64, phase: Phase) {
+        let dx = if self.surface.right_to_left { -dx } else { dx };
+        self.send(Input::Wheel {
+            point: Point { x: 90., y: 45. },
+            dx,
+            dy,
+            phase,
+            momentum: Phase::None,
+            precise: phase != Phase::None,
+            modifiers: 0,
+            inverted: false,
+        });
+    }
+
+    fn turn(&mut self, dx: f64, dy: f64, precise: bool, modifiers: u32) -> f64 {
+        let dx = if self.surface.right_to_left { -dx } else { dx };
+        self.surface.now += 0.01;
+        self.send(Input::Wheel {
+            point: Point { x: 90., y: 15. },
+            dx,
+            dy,
+            phase: Phase::None,
+            momentum: Phase::None,
+            precise,
+            modifiers,
+            inverted: false,
+        });
+        self.list_offset()
+    }
+
+    fn wheel_at(&mut self, y: f64, dx: f64, dy: f64, phase: Phase) {
+        self.wheel_with(y, dx, dy, phase, Phase::None, true);
+    }
+
+    fn wheel_with(&mut self, y: f64, dx: f64, dy: f64, phase: Phase, momentum: Phase, precise: bool) -> bool {
+        let dx = if self.surface.right_to_left { -dx } else { dx };
+        self.send(Input::Wheel {
+            point: Point { x: 90., y },
+            dx,
+            dy,
+            phase,
+            momentum,
+            precise,
+            modifiers: 0,
+            inverted: true,
+        })
+    }
+
+    fn lift(&mut self) -> f64 {
+        self.surface.now += 0.01;
+        self.wheel_at(15., 0., 0., Phase::Ended);
+        self.list_offset()
+    }
+
+    fn titles_offset(&self) -> f64 {
+        let s = self.page.snapshot().unwrap();
+        let titles = (0..s.session.instances().len())
+            .filter_map(|i| s.layout.element(i))
+            .find(|e| s.layout.layout.tree.n(*e).kind == Kind::Segments);
+        s.display.drawing().unwrap().segment_offset(s.layout, titles.unwrap())
+    }
+
+    fn list_offset(&self) -> f64 {
+        let tree = &self.page.snapshot().unwrap().layout.layout.tree;
+        let list = tree.nodes.iter().position(|n| n.kind == Kind::Scroll).unwrap();
+        tree.offset(list as u32).y
+    }
+
     fn wheel(&mut self, y: f64, dy: f64, precise: bool) {
         self.send(Input::Wheel {
             point: Point { x: 90., y },
@@ -161,6 +239,8 @@ const HELD: usize = 4;
 const STEP: usize = 5;
 const MARK: usize = 6;
 const LEVEL: usize = 7;
+const OFF: usize = 8;
+const GONE: usize = 9;
 
 #[test]
 fn segments_choose_by_press_and_drag() {
@@ -203,6 +283,217 @@ fn wide_titles_scroll_under_the_finger_and_choose_what_is_shown() {
         test.click(170., 45.);
         assert_eq!(test.state()[WIDE], "3");
     }
+}
+
+#[test]
+fn a_page_tells_that_it_shows_choices() {
+    let test = Test::new(false);
+    assert!(test.page.snapshot().unwrap().has_tabs_or_steps());
+}
+
+#[test]
+fn a_sideways_wheel_scrolls_wide_titles() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.swipe(-1., 0., Phase::Began);
+        test.swipe(-149., 2., Phase::Changed);
+        test.swipe(0., 0., Phase::Ended);
+        assert_eq!(test.state()[WIDE], "0");
+        test.click(170., 45.);
+        assert_eq!(test.state()[WIDE], "2");
+        test.swipe(-20., 0., Phase::None);
+        test.click(170., 45.);
+        assert_eq!(test.state()[WIDE], "3");
+        let mut test = Test::new(right_to_left);
+        test.swipe(-1., 9., Phase::Began);
+        test.swipe(-150., 160., Phase::Changed);
+        test.swipe(0., 0., Phase::Ended);
+        test.swipe(-3., 5., Phase::None);
+        test.click(170., 45.);
+        assert_eq!(test.state()[WIDE], "1");
+    }
+}
+
+#[test]
+fn a_wheel_without_phases_keeps_its_first_direction() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        assert_eq!(test.turn(-20., 0., true, 0), 0.);
+        for _ in 0..50 {
+            assert_eq!(test.turn(-3., -4., true, 0), 0.);
+        }
+        assert_eq!(test.turn(-10., 0., true, 0), 0.);
+        test.click(100., 15.);
+        assert_eq!(test.state()[0], "2");
+        test.wait(0.3);
+        assert_eq!(test.turn(-1., -2., true, 0), 0.);
+        assert_eq!(test.turn(0., -3., true, 0), 5.);
+        assert_eq!(test.turn(-20., -1., true, 0), 6.);
+    }
+}
+
+#[test]
+fn a_lift_ends_the_direction_of_a_wheel_without_phases() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        assert_eq!(test.turn(-20., 0., true, 0), 0.);
+        assert_eq!(test.lift(), 0.);
+        assert_eq!(test.turn(0., -6., true, 0), 6.);
+        assert_eq!(test.lift(), 6.);
+        assert_eq!(test.turn(-160., 0., true, 0), 6.);
+        test.lift();
+        test.click(100., 9.);
+        assert_eq!(test.state()[0], "2");
+        assert_eq!(test.turn(0., -3., true, 0), 6.);
+        assert_eq!(test.lift(), 9.);
+        assert_eq!(test.lift(), 9.);
+        test.wheel_at(15., 0., -5., Phase::Ended);
+        assert_eq!(test.list_offset(), 14.);
+    }
+}
+
+#[test]
+fn a_cancelled_wheel_forgets_the_titles_and_lets_a_pulled_list_go() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        assert_eq!(test.turn(-20., 0., true, 0), 0.);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        assert_eq!(test.turn(0., -6., true, 0), 6.);
+        test.turn(0., -3., true, 0);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        assert_eq!(test.lift(), 9.);
+        test.turn(0., 90., true, 0);
+        assert!(test.list_offset() < 0.);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        test.wait(2.);
+        assert_eq!(test.list_offset(), 0.);
+    }
+}
+
+#[test]
+fn a_lifted_wheel_over_titles_moves_as_in_swift() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for line in include_str!("../../tests/fixtures/title-lift.txt").lines() {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (step, expected) in steps.split(';').zip(expected.split(';')) {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            match words[0] {
+                "wait" => _ = test.wait(n(1)),
+                "lift" => test.wheel_at(15., 0., 0., Phase::Ended),
+                _ => test.wheel_at(n(1), n(2), n(3), Phase::None),
+            }
+            let expected: Vec<f64> = expected.split(' ').map(|n| n.parse().unwrap()).collect();
+            let shown = [test.list_offset(), test.titles_offset()];
+            assert!(
+                shown.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 1e-6),
+                "rtl {right_to_left}, {steps}, {step}: {shown:?}, not {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_lift_ends_swipes_of_rows_and_views_as_in_swift() {
+    let mut lines = include_str!("../../tests/fixtures/swipe-lift.txt").lines();
+    let text = lines.next().unwrap();
+    for line in lines {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (step, expected) in steps.split(';').zip(expected.split(';')) {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            match words[0] {
+                "lift" => test.wheel_at(0., 0., 0., Phase::Ended),
+                "cancel" => test.wheel_at(0., 0., 0., Phase::Cancelled),
+                _ => test.wheel_at(n(1), n(2), n(3), Phase::None),
+            }
+            let shown = format!("{:?} {}", test.titles_offset(), test.state()[0]);
+            assert_eq!(shown, expected, "rtl {right_to_left}, {steps}, {step}");
+        }
+    }
+}
+
+#[test]
+fn a_glide_moves_what_the_wheel_moved_as_in_swift() {
+    let mut lines = include_str!("../../tests/fixtures/wheel-glide.txt").lines();
+    let text = lines.next().unwrap();
+    let mut wrong = Vec::new();
+    for line in lines {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (at, (step, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            let mut goes_on = expected.ends_with('+');
+            match words[0] {
+                "wait" => _ = test.wait(n(1)),
+                "calm" => test.surface.reduces_motion = true,
+                "lift" => test.wheel_at(0., 0., 0., Phase::Ended),
+                "cancel" => test.wheel_at(0., 0., 0., Phase::Cancelled),
+                "notch" => _ = test.wheel_with(n(1), 0., n(2), Phase::None, Phase::None, false),
+                "turn" => test.wheel_at(n(1), n(2), n(3), Phase::None),
+                "glide" => goes_on = test.wheel_with(n(1), n(2), n(3), Phase::None, Phase::Changed, true),
+                name => _ = test.page.step(&[Event::Handler(name, &[])], &[], test.surface, &mut Host).unwrap(),
+            }
+            test.wait(0.);
+            let page = test.page.snapshot().unwrap();
+            let tree = &page.layout.layout.tree;
+            let offset = |e: u32| match tree.n(e).kind {
+                Kind::Scroll => Some(tree.offset(e).y),
+                Kind::HScroll => Some(tree.offset(e).x),
+                _ => None,
+            };
+            let mut shown: Vec<_> = (0..page.session.instances().len())
+                .filter_map(|i| page.layout.element(i))
+                .filter_map(offset)
+                .collect();
+            shown.push(test.titles_offset());
+            let wanted: Vec<f64> = expected.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if shown.len() != wanted.len() || shown.iter().zip(&wanted).any(|(a, b)| (a - b).abs() > 1e-6) || goes_on != expected.ends_with('+') {
+                wrong.push(format!("rtl {right_to_left} {steps}\n  {at} {step}: {shown:?}, Swift {wanted:?}"));
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn wide_titles_keep_a_sideways_wheel_from_a_row_that_follows_it() {
+    let text = include_str!("../../tests/fixtures/title-rows.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        for (y, row) in [(135., 0), (165., 1)] {
+            assert!(test.page.swipe_target(Point { x: 90., y }, true, None).unwrap().is_some());
+            for (dx, phase) in [(-1., Phase::Began), (-149., Phase::Changed), (0., Phase::Ended)] {
+                test.wheel_at(y, dx, 0., phase);
+            }
+            test.click(170., y);
+            assert_eq!(test.state()[row], ["2", "0"][row]);
+        }
+        assert_eq!(test.state()[2], "r");
+    }
+}
+
+#[test]
+fn shift_leaves_a_vertical_wheel_to_the_list() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    let mut test = Test::open(text, false);
+    assert!(test.turn(0., -1., false, crate::controls::keyboard::SHIFT) > 0.);
 }
 
 #[test]
@@ -268,9 +559,46 @@ fn an_arrow_key_goes_on_from_the_step_that_waits() {
             test.send(Input::Key("right"));
         }
     }
+    assert_eq!(test.state()[TAB], "1");
     assert_eq!(test.state()[STEP], "3");
     assert!(!test.wait(0.5));
+    assert_eq!(test.state()[LOG], "cts");
+}
+
+#[test]
+fn a_step_that_waits_is_reported_once_when_the_page_leaves() {
+    let mut test = Test::new(false);
+    test.click(160., 124.);
+    assert_eq!(test.state()[STEP], "0");
+    test.send(Input::Leave);
+    assert_eq!(test.state()[STEP], "3");
+    test.send(Input::Leave);
+    assert!(!test.wait(1.));
     assert_eq!(test.state()[LOG], "s");
+}
+
+#[test]
+fn a_step_that_waits_is_dropped_when_its_slider_is_disabled_or_goes_away() {
+    for slot in [OFF, GONE] {
+        for leaves in [false, true] {
+            let mut test = Test::new(false);
+            test.click(90., 164.);
+            test.wait(0.1);
+            test.set(slot, true);
+            if leaves {
+                test.send(Input::Leave);
+            }
+            test.wait(0.5);
+            assert_eq!(test.state()[MARK], "0");
+            test.set(slot, false);
+            test.send(Input::Leave);
+            test.wait(0.5);
+            assert_eq!(test.state()[MARK], "0");
+            test.click(90., 164.);
+            test.send(Input::Leave);
+            assert_eq!(test.state()[MARK], "2");
+        }
+    }
 }
 
 #[test]
@@ -390,4 +718,46 @@ fn nothing_slides_when_the_system_reduces_motion() {
     test.drag(105., 124.);
     test.release(105., 124., false);
     assert_eq!(test.thumb(), Some(2.));
+}
+
+#[test]
+fn tab_then_arrows_choose_the_neighbouring_segment() {
+    for rtl in [false, true] {
+        let mut test = Test::new(rtl);
+        test.send(Input::Traverse { forward: true });
+        let (next, back) = if rtl {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
+        for (key, expected) in [
+            (back, "0"),
+            (next, "1"),
+            (next, "2"),
+            (next, "2"),
+            (back, "1"),
+        ] {
+            test.send(Input::Key(key));
+            assert_eq!(test.state()[TAB], expected);
+        }
+        assert_eq!(test.state()[LOG], "ctctct");
+
+        test.send(Input::Traverse { forward: true });
+        for _ in 0..3 {
+            test.send(Input::Key(next));
+        }
+        assert_eq!(test.state()[WIDE], "3");
+        let s = test.page.snapshot().unwrap();
+        let wide = (0..s.session.instances().len())
+            .filter_map(|i| s.layout.element(i))
+            .filter(|e| s.layout.layout.tree.n(*e).kind == Kind::Segments)
+            .nth(1)
+            .unwrap();
+        assert!(s.display.drawing().unwrap().segment_offset(s.layout, wide) > 0.);
+
+        test.send(Input::Traverse { forward: true });
+        test.busy(true);
+        test.send(Input::Key(next));
+        assert_eq!(test.state()[HELD], "0");
+    }
 }

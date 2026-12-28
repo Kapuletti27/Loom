@@ -1,15 +1,16 @@
 use super::super::super::swap;
-use crate::desktop::shader_fill;
+use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
-use super::{Error, NativePage, Prepared, resources::DecodedPicture};
+use super::{Error, NativePage, Prepared, resources::{DecodedPicture, NamedPictures}};
 use loom_render::{
     Kind,
     bindings::SceneEffect,
     drawing::Step,
     runtime::{Display, Grid},
-    scene_pictures::{AtlasCell, ElementTexture, FillPicture, GlyphAtlas, PanelTexture, ShaderGlyphAtlas, ShownTexture},
+    scene_pictures::{AtlasCell, FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
+use std::sync::Arc;
 
 const MOST_EFFECT_WORK: f32 = 2e7;
 const MOST_TEXTURE_BYTES: usize = 32 << 20;
@@ -37,6 +38,14 @@ struct HeldTexture {
     changed: Option<u64>,
 }
 
+struct HeldAsset {
+    name: String,
+    is_reduced: bool,
+    image: (u32, u32),
+    picture: Option<FillPicture>,
+    turn: u64,
+}
+
 #[derive(Default)]
 struct ElementTextures {
     held: Vec<HeldTexture>,
@@ -47,10 +56,12 @@ struct ElementTextures {
 #[derive(Default)]
 pub(super) struct DesktopScenes {
     elements: ElementTextures,
+    assets: Vec<HeldAsset>,
     programs: Vec<Program>,
     frames: ScenePictures,
-    textures: Vec<DecodedPicture>,
+    textures: Vec<(DecodedPicture, Arc<[u8]>)>,
     uploaded: bool,
+    refined: bool,
     generation: u64,
 }
 
@@ -74,21 +85,27 @@ impl DesktopScenes {
         self.frames.refining()
     }
 
+    pub fn awaits(&self) -> bool {
+        self.frames.awaits()
+    }
+
     pub fn prepare(
         &mut self,
         capture: bool,
         snapshot: &Snapshot<'_, '_>,
-        pictures: &mut super::resources::NamedPictures,
+        pictures: &mut NamedPictures,
         handles: &mut Vec<(u32, u32)>,
         effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
-        let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
+        let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
         let missing = std::cell::RefCell::new(missing);
-        let elements = &mut self.elements;
+        let (elements, assets) = (&mut self.elements, &mut self.assets);
         elements.turn += 1;
+        let turn = elements.turn;
+        let pictures = std::cell::RefCell::new(pictures);
         let updated =
             self.frames
                 .prepare_with_sprites(
@@ -100,15 +117,22 @@ impl DesktopScenes {
                     },
                     |name| {
                         pictures
+                            .borrow_mut()
                             .sprite(name)
                             .and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
                     },
-                    |asked| match elements.texture(snapshot, asked, scale, capture) {
-                        Err((name, error)) if capture => {
-                            **missing.borrow_mut() = Some(name);
-                            Err(error)
+                    |asked| {
+                        if let Some(size) = asked.asset {
+                            let image = pictures.borrow_mut().texture(asked.id, size, scale);
+                            return Ok(Some(app_picture(assets, asked, image, turn)));
                         }
-                        found => Ok(found.unwrap_or_default()),
+                        match elements.texture(snapshot, asked, scale, capture) {
+                            Err((name, error)) if capture => {
+                                **missing.borrow_mut() = Some(name);
+                                Err(error)
+                            }
+                            found => Ok(found.unwrap_or_default()),
+                        }
                     },
                 )?;
         if !updated {
@@ -118,10 +142,13 @@ impl DesktopScenes {
             }
         }
         elements.close();
+        assets.retain(|held| held.turn == elements.turn);
         self.uploaded = false;
         effects.clear();
+        let mut programs_changed = false;
         for (index, effect) in self.frames.effects().iter().enumerate() {
-            if self.programs.get(index).is_none_or(|program| program.words != effect.words) {
+            let changed = self.programs.get(index).is_none_or(|program| program.words != effect.words);
+            if changed {
                 self.programs.truncate(index);
                 self.programs.push(Program {
                     id: shader_fill::loom_program_open(effect.words.as_slice().into()),
@@ -130,25 +157,38 @@ impl DesktopScenes {
             }
             let program = self.programs[index].id;
             if program > 0 && shader_fill::loom_program_cost(program) <= MOST_EFFECT_WORK {
+                programs_changed |= changed;
                 effects.push(SceneEffect { name: effect.name.clone(), program, reaches: effect.reaches });
             }
         }
         self.programs.truncate(self.frames.effects().len());
         handles.clear();
+        let refines = self.frames.refining();
+        let in_strips = std::mem::replace(&mut self.refined, refines) || refines;
         let images = self.frames.images();
         for (index, image) in images.iter().enumerate() {
             let [w, h] = [image.width as u32, image.height as u32];
-            if let Some(texture) = self.textures.get(index) {
-                texture.replace(w, h, &image.pixels)?;
+            let show = |texture: &DecodedPicture| match in_strips {
+                true => texture.replace_in_strips(w, h, &image.pixels),
+                false => texture.replace(w, h, &image.pixels),
+            };
+            if let Some((texture, shown)) = self.textures.get_mut(index) {
+                if !Arc::ptr_eq(shown, &image.pixels) {
+                    show(texture)?;
+                    *shown = image.pixels.clone();
+                }
             } else {
-                self.textures
-                    .push(DecodedPicture::rgba(w, h, &image.pixels)?);
+                let texture = DecodedPicture::create();
+                show(&texture)?;
+                self.textures.push((texture, image.pixels.clone()));
             }
-            handles.push((image.instance, self.textures[index].handle()?));
+            handles.push((image.instance, self.textures[index].0.handle()?));
         }
         self.textures.truncate(images.len());
         self.uploaded = true;
-        self.generation = self.generation.wrapping_add(1);
+        if !handles.is_empty() || programs_changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
         Ok(())
     }
 }
@@ -190,7 +230,7 @@ impl HeldTexture {
         let prepared = self.page.resources.scene(&inner, Prepared::default());
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
         swap(&mut stage.0);
-        panel::loom_panel_begin((width / scale) as f32, (height / scale) as f32);
+        self.panel.begin((width / scale) as f32, (height / scale) as f32);
         let mut batch = Batch::new(DisplayList::default(), false);
         runtime_batch::submit(prepared.frame(), &mut batch, None).map_err(failed)?;
         Ok(self.panel.finish(scale as f32))
@@ -201,7 +241,7 @@ impl ElementTextures {
     fn texture(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
-        asked: ElementTexture<'_>,
+        asked: NamedTexture<'_>,
         scale: f64,
         capture: bool,
     ) -> Result<Option<ShownTexture>, (String, Error)> {
@@ -248,12 +288,40 @@ impl ElementTextures {
                 }
             }
         }
-        Ok(self.held[at].picture.clone().map(|picture| ShownTexture { picture, is_moving }))
+        Ok(self.held[at].picture.clone().map(|picture| ShownTexture { picture: Some(picture), is_moving, is_awaited: false }))
     }
 
     fn close(&mut self) {
         self.held.retain(|held| held.turn == self.turn);
     }
+}
+
+fn app_picture(assets: &mut Vec<HeldAsset>, asked: NamedTexture<'_>, image: Option<(u32, u32)>, turn: u64) -> ShownTexture {
+    let Some(image) = image else { return ShownTexture { is_awaited: true, ..ShownTexture::default() } };
+    let is_same = |held: &HeldAsset| held.name == asked.id && held.is_reduced == asked.is_reduced;
+    let mut at = assets.iter().position(|held| is_same(held) && held.image == image);
+    let mut is_awaited = false;
+    if at.is_none() {
+        let size @ [width, height] = dimensions(image.0);
+        let fits = FillPicture::fits(width, height);
+        let pixels = if fits { copy(image.0, size) } else { None };
+        is_awaited = pixels.is_none() && (fits || width == 0 || height == 0);
+        if is_awaited {
+            at = assets.iter().rposition(is_same);
+        } else {
+            let picture = pixels.and_then(|mut pixels| {
+                pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+                FillPicture::new(width, height, &pixels, asked.is_reduced)
+            });
+            at = Some(assets.len());
+            assets.push(HeldAsset { name: asked.id.to_owned(), is_reduced: asked.is_reduced, image, picture, turn });
+        }
+    }
+    let picture = at.and_then(|at| {
+        assets[at].turn = turn;
+        assets[at].picture.clone()
+    });
+    ShownTexture { picture, is_moving: false, is_awaited }
 }
 
 fn holds_scene(display: &Display) -> bool {
@@ -698,11 +766,62 @@ fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::{media::tests::exclusive, stage::runtime_render::DesktopMeasurer};
+    use crate::desktop::{
+        media::{loom_image_stamp, reset, tests::{Photo, exclusive, wait_until}},
+        stage::runtime_render::DesktopMeasurer,
+    };
     use loom_render::{
         list::Trust,
         runtime::{Page, PageSurface, Size},
     };
+
+    #[test]
+    fn a_picture_of_the_app_is_read_once_until_it_changes() {
+        let _guard = exclusive();
+        let shown = |color| DecodedPicture::rgba(1, 1, color).unwrap();
+        let (red, blue) = (shown(&[255, 0, 0, 255]), shown(&[0, 0, 255, 255]));
+        let mut assets = Vec::new();
+        let asked = NamedTexture { consumer: 0, id: "gift", is_reduced: false, asset: Some([1.; 2]) };
+        let mut read = |asked, picture: &DecodedPicture, stamp| {
+            app_picture(&mut assets, asked, Some((picture.handle().unwrap(), stamp)), 1).picture.unwrap()
+        };
+        let first = read(asked, &red, 1);
+        assert_eq!(first, read(asked, &red, 1));
+        assert_ne!(first, read(asked, &red, 2));
+        assert_ne!(first, read(asked, &blue, 1));
+        assert_ne!(first, read(NamedTexture { is_reduced: true, ..asked }, &red, 1));
+        assert_eq!(assets.len(), 4);
+    }
+
+    #[test]
+    fn a_picture_that_is_not_there_yet_is_asked_for_again_and_the_last_one_stays() {
+        let _guard = exclusive();
+        reset();
+        let photo = Photo::new("texture", 80, 60);
+        let mut assets = Vec::new();
+        let asked = NamedTexture { consumer: 0, id: "gift", is_reduced: false, asset: Some([1.; 2]) };
+        let mut turn = 0;
+        let mut shown = |id: Option<u32>| {
+            turn += 1;
+            let found = app_picture(&mut assets, asked, id.map(|id| (id, loom_image_stamp(id))), turn);
+            (found.picture, found.is_awaited)
+        };
+        assert_eq!(shown(None), (None, true));
+        let file = photo.open();
+        assert_eq!(shown(Some(file)), (None, true));
+        wait_until(|| !shown(Some(file)).1);
+        let first = shown(Some(file));
+        assert!(first.0.is_some() && !first.1);
+        let next = DecodedPicture::create();
+        assert_eq!(shown(next.handle().ok()), (first.0.clone(), true));
+        next.replace(1, 1, &[0, 0, 255, 255]).unwrap();
+        let second = shown(next.handle().ok());
+        assert!(second.0.is_some() && second != first && !second.1);
+        let large = DecodedPicture::rgba(2048, 513, &vec![0; 2048 * 513 * 4]).unwrap();
+        assert_eq!(shown(large.handle().ok()), (None, false));
+        drop((next, large));
+        reset();
+    }
 
     #[test]
     fn panel_texture_uses_page_scale_for_radial_gradients() {

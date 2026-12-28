@@ -124,28 +124,15 @@ final class RenderBugTests: XCTestCase {
             calls.append((element.style.id, transform != nil, motion))
             return true
         }
-        func send(_ type: NSEvent.EventType, x: CGFloat = 20) {
-            let p = view.convert(NSPoint(x: x, y: view.isFlipped ? 20 : 180), to: nil)
-            let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            switch type {
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseDragged: view.mouseDragged(with: event)
-            default: view.mouseUp(with: event)
-            }
+        defer { window.close() }
+        for (type, x, motion) in [(NSEvent.EventType.leftMouseDown, 20.0, LoomGlassPressMotion.liftOn), (.leftMouseDragged, 32, .immediate), (.leftMouseUp, 20, .liftOff)] {
+            let count = calls.count
+            send(type, to: view, CGPoint(x: x, y: view.isFlipped ? 20 : 180), at: ProcessInfo.processInfo.systemUptime)
+            XCTAssertEqual(calls.count, count + 1)
+            XCTAssertEqual(calls.last?.0, "button")
+            XCTAssertEqual(calls.last?.1, motion != .liftOff)
+            XCTAssertEqual(calls.last?.2, motion)
         }
-        send(.leftMouseDown)
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertEqual(calls.first?.0, "button")
-        XCTAssertEqual(calls.first?.1, true)
-        XCTAssertEqual(calls.first?.2, .liftOn)
-        send(.leftMouseDragged, x: 32)
-        XCTAssertEqual(calls.count, 2)
-        XCTAssertEqual(calls.last?.1, true)
-        XCTAssertEqual(calls.last?.2, .immediate)
-        send(.leftMouseUp)
-        XCTAssertEqual(calls.count, 3)
-        XCTAssertEqual(calls.last?.1, false)
-        XCTAssertEqual(calls.last?.2, .liftOff)
     }
 
     func testAccordionRowsMoveWhenAnEarlierRowCloses() throws {
@@ -327,15 +314,7 @@ final class RenderBugTests: XCTestCase {
     }
 
     func white(in layer: CALayer) -> Int {
-        let scale = 2
-        let w = Int(layer.bounds.width) * scale, h = Int(layer.bounds.height) * scale
-        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
-        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-        layer.render(in: ctx)
-        guard let data = ctx.data else { return 0 }
-        let p = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
-        var n = 0
-        for i in 0..<(w * h) where p[i * 4] > 230 && p[i * 4 + 1] > 230 && p[i * 4 + 2] > 230 && p[i * 4 + 3] > 230 { n += 1 }
-        return n
+        let p = [UInt8]((try? picture(of: layer, layer.bounds)) ?? Data())
+        return stride(from: 0, to: p.count, by: 4).filter { i in (0 ..< 4).allSatisfy { p[i + $0] > 230 } }.count
     }
 }

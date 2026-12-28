@@ -47,6 +47,11 @@ public extension LoomHostWindow {
     }
 
     var hasTextResponder: Bool { focusedField != nil || hasEditableTextResponder }
+
+    var fieldTakesArrows: Bool {
+        let editor = (focusTarget as? LoomView)?.documentTextInput as? LoomTextEditor
+        return focusTarget is LoomViewInput || editor.map { $0.isEditable && !$0.string.isEmpty } == true
+    }
 }
 
 extension LoomViewWindow {
@@ -65,7 +70,7 @@ extension LoomViewWindow {
     func takesTextPress(_ event: LoomInputEvent) -> Bool? {
         guard event.eventKind == .primaryDragged || event.eventKind == .primaryUp, isPressingText else { return nil }
         let view = LoomPortableInput.shared.pressedText
-        if event.eventKind == .primaryUp { LoomPortableInput.shared.pressedText = nil }
+        if event.eventKind == .primaryUp { LoomPortableInput.shared.pressedText = nil; view?.opensKeyboard? = true }
         return view?.takesOffered(event) == true
     }
 }

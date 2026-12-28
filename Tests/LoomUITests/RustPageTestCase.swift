@@ -5,6 +5,13 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
+#if LOOM_NO_SWIFT_ENGINE
+let pageDisplays = [true]
+#else
+let pageDisplays = [false, true]
+#endif
+let hasSwiftDisplay = pageDisplays.contains(false)
+
 class RustPageTestCase: VisibleWindowTestCase {
     final class Hand {
         let view: LoomView
@@ -17,16 +24,8 @@ class RustPageTestCase: VisibleWindowTestCase {
         func frame(_ id: String) throws -> CGRect { view.absoluteFrame(try XCTUnwrap(view.element(id: id))) }
 
         func send(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, at time: Double = ProcessInfo.processInfo.systemUptime) throws {
-            let window = try XCTUnwrap(view.window)
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
-                                                         context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0))
             isDown = type == .leftMouseDown || isDown && type != .leftMouseUp
-            switch type {
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseUp: view.mouseUp(with: event)
-            case .leftMouseDragged: view.mouseDragged(with: event)
-            default: view.mouseMoved(with: event)
-            }
+            LoomUITests.send(type, to: view, CGPoint(x: x, y: y), at: time)
             CATransaction.flush()
         }
 
@@ -58,9 +57,7 @@ class RustPageTestCase: VisibleWindowTestCase {
             if let old { setenv("TG_RUST_UI", old, 1) } else { unsetenv("TG_RUST_UI") }
         }
         let view = try loomView(source, width: size.width, height: size.height, state: state, trust: .app, encoded: true)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         window.orderFrontRegardless()
         defer {
             window.contentView = nil
@@ -78,11 +75,13 @@ class RustPageTestCase: VisibleWindowTestCase {
 
     @discardableResult
     func playInBothEngines(_ source: String, size: CGSize, state: [String: Value] = [:], at points: [CGPoint], tolerance: Int = 6, spare: Int = 0, _ play: (Hand) throws -> Void) throws -> [String: [[Int]]] {
-        let hands = try [false, true].map { try playInEngine(isRust: $0, source, size: size, state: state, at: points, play) }
+        let hands = try pageDisplays.map { try playInEngine(isRust: $0, source, size: size, state: state, at: points, play) }
+        #if !LOOM_NO_SWIFT_ENGINE
         for (swift, rust) in zip(hands[0].seen, hands[1].seen) {
             let differing = points.indices.filter { at in zip(swift.colors[at], rust.colors[at]).contains { abs($0 - $1) > tolerance } }
             XCTAssertLessThanOrEqual(differing.count, spare, "\(swift.step): \(differing.prefix(6).map { "(\(Int(points[$0].x)), \(Int(points[$0].y))) Swift \(swift.colors[$0]) Rust \(rust.colors[$0])" })")
         }
+        #endif
         return Dictionary(hands[0].seen.map { ($0.step, $0.colors) }, uniquingKeysWith: { $1 })
     }
 }

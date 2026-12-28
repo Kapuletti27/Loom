@@ -1,4 +1,4 @@
-use crate::{cost::Cost, docs::quote, fixture};
+use crate::{cost::Cost, docs::quote, fixture, runner::Fonts};
 use loom_compiler::{CompileError, Options, Prelude, Trust, libraries::Libraries};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -6,8 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod localization;
-mod sites;
+pub(crate) mod localization;
 use crate::repair::{Change, Findings, Fix, repair};
 
 #[derive(Clone, Debug)]
@@ -362,6 +361,7 @@ pub struct Environment {
     pub libraries: Libraries,
     pub prelude: Option<Prelude>,
     pub trust: Trust,
+    pub fonts: Fonts,
 }
 
 impl Default for Environment {
@@ -372,6 +372,7 @@ impl Default for Environment {
             modules: BTreeMap::new(),
             strings: Default::default(),
             trust: Trust::App,
+            fonts: Fonts::Fixed,
         }
     }
 }
@@ -677,18 +678,4 @@ impl Findings for Report {
     fn fixes(&self) -> Vec<&Fix> {
         self.issues.iter().filter_map(|i| i.fix.as_ref()).collect()
     }
-}
-
-pub(crate) fn locations(
-    file: &Path,
-    source: &str,
-    doc: &loom_compiler::Document,
-    resolve: loom_compiler::Resolver<'_>,
-) -> Vec<Option<crate::Value>> {
-    sites::collect_paths(file, source, doc, resolve, true)
-        .into_iter()
-        .map(|site| {
-            site.map(|s| crate::Value::string(&format!("{}:{}:{}", s.file, s.line, s.column)))
-        })
-        .collect()
 }

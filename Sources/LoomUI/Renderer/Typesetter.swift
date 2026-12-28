@@ -240,6 +240,7 @@ public final class TextBlock {
     var caretPlaces: [[Int]: LoomCaretPlaces] = [:]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
+    var isAnswer = false
     private var secretPieces: [Range<Int>: (piece: LoomTextPiece, stamp: Int)] = [:]
 
     var lines: Int { bounds.count }
@@ -253,6 +254,7 @@ public final class TextBlock {
     var runsRightToLeft: Bool { layout.runsRightToLeft }
     var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
+    var isOutdated: Bool { loom_text_is_outdated(id) || quotes.contains { $0.title?.isOutdated == true } }
     private var insets: [Double] { layout.insets }
     private var middles: [Double] { layout.middles }
     private var bounds: [Range<Int>] { layout.bounds }
@@ -373,10 +375,10 @@ public final class TextBlock {
 
     enum Region { case text, link, spoiler }
 
-    func rects(_ from: Int, _ to: Int, for region: Region = .text, trailing: Bool = false, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
+    func rects(_ from: Int, _ to: Int, for region: Region = .text, lineBreak: (Int) -> Double? = { _ in nil }, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
         rows(from, to).flatMap { line -> [CGRect] in
             let at = origin(line), (above, below) = reach(line, region), y = at.y + CGFloat(baselines[line]) - above
-            return extents(line, from, to, trailing: trailing).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
+            return extents(line, from, to, trailing: lineBreak(line) != nil, lineBreak: lineBreak(line)).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: y, width: CGFloat($0.upperBound - $0.lowerBound), height: above + below) }
         }
     }
 
@@ -389,7 +391,7 @@ public final class TextBlock {
     }
 
     private func rows(_ from: Int, _ to: Int) -> Range<Int> {
-        bounds[line(of: from)...].prefix { $0.lowerBound < to }.indices
+        bounds[line(of: from - 1)...].prefix { $0.lowerBound < to }.indices
     }
 
     private func reach(_ line: Int, _ region: Region) -> (above: CGFloat, below: CGFloat) {
@@ -400,22 +402,22 @@ public final class TextBlock {
         }
     }
 
-    func extents(_ line: Int, _ from: Int, _ to: Int, trailing: Bool = false) -> [ClosedRange<Double>] {
+    func extents(_ line: Int, _ from: Int, _ to: Int, trailing: Bool = false, lineBreak: Double? = nil) -> [ClosedRange<Double>] {
         let last = end(line)
         let a = max(from, start(line)), b = min(to, last)
-        guard a < b else { return [] }
+        guard a < b else {
+            guard let lineBreak, from <= last, to > last, start(line + 1) > last else { return [] }
+            let edge = x(line, last)
+            return [min(edge, edge + lineBreak)...max(edge, edge + lineBreak)]
+        }
         return trailing || mirrored[line] ? extents(line, a..<b) : [extent(line, a..<b, lineEnd: last)]
     }
 
     func selectionRects(_ range: Range<Int>, lineHeight: CGFloat, origin: (Int) -> CGPoint) -> [CGRect] {
         (0..<lines).flatMap { line -> [CGRect] in
-            let at = origin(line), last = end(line)
+            let at = origin(line)
             let band = LoomSelectionShapeModel.band(baseline: at.y + CGFloat(baselines[line]), lineHeight: lineHeight, metrics: lineMetrics[line])
-            var parts = extents(line, range.lowerBound, range.upperBound)
-            if parts.isEmpty, range.lowerBound <= last, range.upperBound > last, start(line + 1) > last {
-                parts = [x(line, last)...x(line, last)]
-            }
-            return parts.map { CGRect(x: at.x + CGFloat($0.lowerBound), y: band.y, width: CGFloat($0.upperBound - $0.lowerBound), height: band.height) }
+            return extents(line, range.lowerBound, range.upperBound, lineBreak: 0).map { CGRect(x: at.x + CGFloat($0.lowerBound), y: band.y, width: CGFloat($0.upperBound - $0.lowerBound), height: band.height) }
         }
     }
 
@@ -569,7 +571,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private(set) var generation = 0, surface = 0
     var looks: Int { generation - surface }
     let images: Images
-    let shaper = HostTextShaper()
+    private(set) var shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
     let spoilers = Spoilers()
     public var textFieldInset: CGFloat = 8
@@ -648,6 +650,30 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
         for (key, block) in blocks where block.stamp + (block.lines > 24 ? 8 : 128) <= frame { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
+    }
+
+    public func isOutdated(_ element: Element) -> Bool {
+        switch element.kind {
+        case .text: return ElementText.measured(element)?.isOutdated != false
+        case .image, .divider: return false
+        case .media: return element.style.width == nil || element.style.height == nil
+        default: return Look.draws(element.kind)
+        }
+    }
+
+    public func forgetShapes() -> Bool {
+        let outdated = blocks.filter { $0.value.isOutdated }
+        for key in outdated.keys { blocks[key] = nil }
+        shaper = HostTextShaper()
+        layouts = [:]
+        splits = [:]
+        olderSplits = [:]
+        splitLength = 0
+        starts = [:]
+        olderStarts = [:]
+        streamLayouts = [:]
+        olderStreamLayouts = [:]
+        return outdated.values.contains(where: \.isAnswer)
     }
 
     func setSecret(_ text: String?, for name: String) -> Bool {
@@ -871,6 +897,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         guard !spans.isEmpty else { return nil }
         let made = block(Key(spans: spans, quotes: quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: Truncation(s.truncation), base: base, natural: s.naturalTextAlignment))
+        made.isAnswer = true
         return LaidText(block: made, spans: spans, base: base) { Double(self.split(spans).breaker.drawnWidth) }
     }
 
@@ -893,15 +920,6 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return (CGSize(width: min(width, Double(maxWidth)), height: block.size.height), block.lines)
     }
 
-    func richPlaced(_ spans: Value, style: FontSpec = .init(), ink: Ink, width: Double, lines: Int) -> Placed {
-        let rich = LoomSpans.parse(spans), face = palette.face(style)
-        let content = rich.runs.isEmpty
-            ? Content(spans: [Span(text: rich.string.isEmpty ? "\u{200b}" : rich.string, face: face, ink: ink)], marks: [])
-            : content(rich, style, ink, 0, kern: 0, link: nil, shown: 1)
-        let block = block(Key(spans: content.spans, width: width, limit: lines, base: face))
-        return Placed(content: content, block: block, align: .start, width: Double(block.size.width), origin: .zero)
-    }
-
     func badge(_ value: Value) -> Placed? {
         let rich = LoomSpans.parse(value.asString == nil ? value : .list([.record(["text": value])]))
         guard !rich.string.isEmpty else { return nil }
@@ -910,7 +928,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return Placed(content: content, block: block, align: .start, width: Double(block.size.width), origin: .zero)
     }
 
-    private func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double, for element: Element? = nil) -> Content {
+    func content(_ rich: LoomRichText, _ spec: FontSpec, _ base: Ink, _ flags: UInt32, kern: Double, link: ColorRef?, shown: Double, for element: Element? = nil) -> Content {
         let units = rich.string.utf16, length = units.count
         var spans: [Span] = [], marks: [Mark] = [], backgrounds: [LoomSpanBackground<Ink>] = [], pictures: [(name: String, size: CGSize?)] = []
         var offset = 0

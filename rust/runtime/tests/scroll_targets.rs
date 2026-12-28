@@ -233,6 +233,21 @@ fn far_row(name: &str, id: &str, rows: &[(&str, &[&str])]) -> Option<u32> {
 }
 
 #[test]
+fn an_absent_id_is_conclusive_only_when_the_rows_can_be_checked() {
+    let bytes = page("dest");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("cell", false).unwrap());
+    assert!(!session.may_have_element("missing", false).unwrap());
+    assert!(session.may_have_element("cell", true).unwrap());
+    assert!(!session.may_have_element("missing", true).unwrap());
+
+    let bytes = page("choice");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("row-39", false).unwrap());
+    assert!(!session.has_built_element("row-39").unwrap());
+}
+
+#[test]
 fn a_row_at_the_end_of_a_long_choice_is_found() {
     for row in [39, 35, 1] {
         assert_eq!(far_row("choice", &format!("row-{row}"), &[]), Some(row));
@@ -303,4 +318,69 @@ fn rows_follow_a_spacing_that_changes_while_the_list_is_open() {
     assert_eq!(placed(&mut session, 50.0), (50.0, 1077.0));
     gap(&mut session, 0);
     assert_eq!(placed(&mut session, 0.0), (47.0, 960.0));
+}
+
+#[test]
+fn direct_wheel_hit_agrees_with_synced_controls_across_nested_scrolls() {
+    use loom_runtime::{
+        access::AccessHost,
+        controls::Point as ControlPoint,
+        page::{Page, Scroll, Surface},
+    };
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let bytes = page("dest");
+    let surface = Surface { viewport: VIEWPORT, ..Surface::default() };
+    let open = || {
+        let session =
+            Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        Page::open(session, surface, &mut Host).unwrap()
+    };
+    let mut direct = open();
+    let mut synced = open();
+    let points = [
+        None,
+        Some(ControlPoint { x: 10.0, y: 10.0 }),
+        Some(ControlPoint { x: 100.0, y: 100.0 }),
+        Some(ControlPoint { x: 100.0, y: 180.0 }),
+        Some(ControlPoint { x: 250.0, y: 100.0 }),
+    ];
+    for scroll_y in [0.0, 120.0, 260.0] {
+        if scroll_y > 0.0 {
+            let list = direct.named_instance("list").unwrap();
+            let list_s = synced.named_instance("list").unwrap();
+            direct
+                .step(&[], &[Scroll { instance: list, distance: scroll_y }], surface, &mut Host)
+                .unwrap();
+            synced
+                .step(&[], &[Scroll { instance: list_s, distance: scroll_y }], surface, &mut Host)
+                .unwrap();
+        }
+        let _ = synced.takes_click(ControlPoint { x: 10.0, y: 10.0 }, false).unwrap();
+        for p in points {
+            for horizontal in [false, true] {
+                for bounce in [false, true] {
+                    assert_eq!(
+                        direct.wheel_hit(p, horizontal, bounce, None).unwrap(),
+                        synced.wheel_hit(p, horizontal, bounce, None).unwrap(),
+                        "y={scroll_y} p={p:?} h={horizontal} b={bounce}"
+                    );
+                }
+            }
+        }
+        let probe = ControlPoint { x: 100.0, y: 100.0 };
+        assert_eq!(direct.swipe_target(probe, true, None).unwrap(), synced.swipe_target(probe, true, None).unwrap());
+        assert_eq!(direct.swipe_target(probe, false, None).unwrap(), synced.swipe_target(probe, false, None).unwrap());
+        assert_eq!(direct.wheel_handler(probe, None).unwrap(), synced.wheel_handler(probe, None).unwrap());
+        assert_eq!(direct.wheel_blocked(probe, false, None).unwrap(), synced.wheel_blocked(probe, false, None).unwrap());
+        assert_eq!(direct.segment_wheel_at(probe, None).unwrap(), synced.segment_wheel_at(probe, None).unwrap());
+    }
 }

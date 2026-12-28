@@ -27,16 +27,18 @@ impl ProjectivePose {
     }
 
     pub(super) fn bounds(self, frame: Frame) -> Frame {
-        let Point { x, y } = self.center;
-        crate::display::Affine {
-            a: self.xx,
-            b: self.xy,
-            c: self.yx,
-            d: self.yy,
-            tx: x - self.xx * x - self.yx * y + self.tx,
-            ty: y - self.xy * x - self.yy * y + self.ty,
+        self.flat().bounds(frame)
+    }
+
+    pub(super) fn flat(self) -> crate::display::Affine {
+        if self.is_translation() {
+            return crate::display::Affine::moved(self.tx, self.ty);
         }
-        .bounds(frame)
+        let Point { x, y } = self.center;
+        let [a, b, c, d] = [self.xx, self.xy, self.yx, self.yy].map(|n| if n.abs() < 1e-15 { 0. } else { n });
+        let tx = -x * a - y * c + self.tx + x;
+        let ty = -x * b - y * d + self.ty + y;
+        crate::display::Affine { a, b, c, d, tx, ty }
     }
 
     fn unpose(self, p: Point, plugin: bool) -> Option<Point> {
@@ -212,7 +214,7 @@ impl LazyHitRows {
     }
 }
 
-fn in_frame(f: Frame, p: Point) -> (bool, Point) {
+pub(super) fn in_frame(f: Frame, p: Point) -> (bool, Point) {
     let (left, right) = if f.width < 0. {
         (f.x + f.width, f.x)
     } else {
@@ -538,20 +540,68 @@ impl HitWalk {
         tree: &HitTree<'_>,
         root: u32,
         instance: u32,
+        p: Point,
+    ) -> Option<Point> {
+        self.convert_point(tree, root, instance, p, true, None, |_| false)
+    }
+
+    pub(super) fn press_point(
+        &mut self,
+        scene: &super::batch::Scene<'_>,
+        instance: u32,
+        p: Point,
+        hit: Option<Point>,
+    ) -> Point {
+        if let Some(local) = hit
+            && scene.tree.poses.is_empty()
+        {
+            return local;
+        }
+        self.convert_point(&scene.tree, scene.root, instance, p, true, hit, |id| {
+            scene.targets[id as usize].control.mirrored
+        })
+        .or(hit)
+        .unwrap_or_default()
+    }
+
+    pub fn point_inside(
+        &mut self,
+        tree: &HitTree<'_>,
+        root: u32,
+        instance: u32,
+        p: Point,
+    ) -> Option<Point> {
+        self.convert_point(tree, root, instance, p, false, None, |_| false)
+    }
+
+    fn convert_point(
+        &mut self,
+        tree: &HitTree<'_>,
+        root: u32,
+        instance: u32,
         mut p: Point,
+        visible_only: bool,
+        mut hit: Option<Point>,
+        flips: impl Fn(u32) -> bool,
     ) -> Option<Point> {
         self.ancestors.clear();
         let mut id = instance;
         loop {
             let node = tree.nodes.get(id as usize)?;
-            if node.hidden {
+            if visible_only && node.hidden {
                 return None;
+            }
+            if hit.is_some() && node.pose.is_some() && flips(id) {
+                hit = None;
             }
             self.ancestors.push(id);
             if id == root {
                 break;
             }
             id = node.parent.filter(|parent| *parent < id)?;
+        }
+        if hit.is_some() {
+            return hit;
         }
         for &i in self.ancestors.iter().rev() {
             let node = tree.nodes.get(i as usize)?;
@@ -567,10 +617,15 @@ impl HitWalk {
                     p.y -= shift;
                 }
             }
-            if let Some(i) = node.pose
+            if let Some(slot) = node.pose
                 && (node.plugin_pose || !node.transparent)
             {
-                p = tree.poses.get(i as usize)?.unpose(p, node.plugin_pose)?;
+                let mut pose = *tree.poses.get(slot as usize)?;
+                if flips(i) {
+                    pose.xx = -pose.xx;
+                    pose.yx = -pose.yx;
+                }
+                p = pose.unpose(p, node.plugin_pose)?;
             }
             if !node.transparent {
                 let f = node.frame;

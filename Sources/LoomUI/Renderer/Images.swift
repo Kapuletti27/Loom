@@ -68,6 +68,18 @@ public final class Images {
         let mirror: Bool?
         let zoom: Double?
 
+        func parts(_ size: CGSize, in picture: CGRect) -> (plate: (CGRect, Radii, ColorRef)?, picture: CGRect, turn: Affine?) {
+            var picture = picture, plate: (CGRect, Radii, ColorRef)?
+            if let base {
+                let k = picture.width / CGFloat(base.side), rect = picture.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
+                plate = (rect, Radii(base.shape == "circle" ? Double(rect.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0), base.color)
+                picture = CGRect(x: picture.midX - size.width * k / 2, y: picture.midY - size.height * k / 2, width: size.width * k, height: size.height * k)
+            }
+            guard flip == true || mirror == true else { return (plate, picture, nil) }
+            let x = Double(picture.midX), y = Double(picture.midY)
+            return (plate, picture, Affine.translation(-x, -y).then(.scale(mirror == true ? -1 : 1, flip == true ? -1 : 1)).then(.translation(x, y)))
+        }
+
         init(file: String, tint: String? = nil) {
             (self.file, self.tint) = (file, tint.flatMap { ColorRef(string: $0) })
             (base, flip, mirror, zoom) = (nil, nil, nil, nil)
@@ -121,9 +133,9 @@ public final class Images {
     private var session = loom_image_session()
 
     public init(icons: URL?, media: URL?) throws {
-        #if DEBUG && (os(Linux) || os(Windows))
+        #if os(Linux) || os(Windows)
         loom_host_page_image_source { name, mode, width, height, scale, current in
-            guard let screen = RenderWindows.current.screen else { return LoomPageImage() }
+            guard let screen = Screen.placingRustPage ?? RenderWindows.current.screen else { return LoomPageImage() }
             return screen.images.pageImage(String(cString: name), mode: String(cString: mode),
                                            size: CGSize(width: width, height: height), scale: scale,
                                            current: Ink(rgba: current), painter: screen.painter)
@@ -418,13 +430,19 @@ public final class Images {
     @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)?
     public var host: ((String, CGSize) -> HostPicture?)?
     private(set) var hostMode = "fill"
-    var hostHandles: (String) -> Bool = { _ in false }
-    var hostIdentity: (String) -> String? = { _ in nil }
+    var asksHost: (String) -> Bool = { _ in false }
+    private var asked: (name: String, handles: Bool, frame: Int)?
+    var sameContent: (_ one: String, _ other: String) -> Bool? = { _, _ in nil }
     var hostLoads: (_ name: String, _ size: CGSize, _ mode: String) -> Bool = { _, _, _ in false }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
     var hostSize: ((String) -> CGSize?)?
+
+    func hostHandles(_ name: String) -> Bool {
+        if !isPainting || asked?.frame != frame || asked?.name != name { asked = (name, asksHost(name), frame) }
+        return asked?.handles == true
+    }
 
     static func hostMode(_ mode: String) -> String { mode.isEmpty ? "fill" : mode }
 
@@ -445,22 +463,22 @@ public final class Images {
             guard size.width > 0, size.height > 0 else { return LoomPageImage() }
             return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, fallback_tint: 0)
         }
-        if let picture = hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
+        if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
+        if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false) }
         switch art(name) {
         case let .bitmap(id, scale)?:
             return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
             guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return LoomPageImage() }
-            let factor = min(max(size.width / natural.width, size.height / natural.height) * scale,
+            let factor = min((size == .zero ? 1 : max(size.width / natural.width, size.height / natural.height)) * scale,
                              PictureFrame.side / max(natural.width, natural.height),
                              sqrt(PictureFrame.pixels / (natural.width * natural.height)))
             guard factor.isFinite, factor > 0 else { return LoomPageImage() }
             let width = max(1, Int((natural.width * factor).rounded())), height = max(1, Int((natural.height * factor).rounded()))
-            guard let pixels = vector.pixels(width: width, height: height, current: current) else { return LoomPageImage() }
-            guard icon.base == nil, icon.mirror != true, icon.flip != true else { return LoomPageImage() }
-            let tint = icon.tint.map { painter.palette.ink($0, "text").packed }
+            let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
+            guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return LoomPageImage() }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil, fallback_tint: tint ?? 0)
+            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, fallback_tint: hasPlate ? 0 : tint ?? 0)
         case nil: return LoomPageImage()
         }
     }
@@ -496,13 +514,7 @@ public final class Images {
 
     func loading(_ name: String) -> Bool {
         if held?(name) == true { return true }
-        guard case let .bitmap(id, _)? = art(name) else { return false }
-        return probe(id).state == 0
-    }
-
-    func sameContent(_ one: String, _ other: String) -> Bool? {
-        guard let one = hostIdentity(one), let other = hostIdentity(other) else { return nil }
-        return one == other
+        return bitmap(name).map { probe($0).state == 0 } == true
     }
 
     static func compilePath(_ data: String) -> LoomVector? {

@@ -57,6 +57,12 @@ final class ParagraphTests: XCTestCase {
 
     private let shaper = FixedShaper()
 
+    #if canImport(CoreGraphics)
+    private let ink = LoomColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    #else
+    private let ink = LoomColor.black
+    #endif
+
     #if canImport(AppKit) && canImport(CoreText)
     private let font = LoomFont.systemFont(ofSize: 13)
     private let small = LoomFont.systemFont(ofSize: 9)
@@ -197,11 +203,6 @@ final class ParagraphTests: XCTestCase {
     func testTruncationKeepsTheAskedEnd() {
         let content = content("abcdefgh")
         let line = content.breaker().rest(at: 0)
-        #if canImport(CoreGraphics)
-        let ink = LoomColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-        #else
-        let ink = LoomColor.black
-        #endif
         func shown(_ truncation: LoomTextTruncation, width: CGFloat, reserve: CGFloat = 0) -> [Int] {
             let result = line.truncated(maxWidth: width, reserve: reserve, truncation: truncation) { content.mark("…", font: font, color: ink) }
             XCTAssertEqual(result.line.characterRange, NSRange(location: 0, length: 8))
@@ -222,11 +223,6 @@ final class ParagraphTests: XCTestCase {
     func testMeasuringGivesTheSameLinesAsDrawing() {
         let texts = ["", "plain words, 12 apples", "caf\u{E9} \u{2014} 3\u{A0}000 \u{20AC}", "\u{65E5}\u{672C}\u{8A9E} text", "trailing   ", "one\ntwo\n\nthree",
                      "\u{05D0}\u{05D1} \u{05D2}", "abc \u{05D0}\u{05D1} 12 \u{05D2} xyz", "\u{05D0}\u{05D1} 12 abc", "\u{1F468}\u{200D}\u{1F469} e\u{301}"]
-        #if canImport(CoreGraphics)
-        let ink = LoomColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-        #else
-        let ink = LoomColor.black
-        #endif
         for text in texts {
             let runs = [LoomClusterText.Run(text, style: LoomClusterStyle(font: font, kern: 1)), .init(" end", style: LoomClusterStyle(font: small))]
             for content in [content(text), LoomClusterText(runs, shaper: shaper)] {
@@ -409,11 +405,6 @@ final class ParagraphTests: XCTestCase {
     }
 
     func testAnEllipsisKeepsItsOwnStyle() {
-        #if canImport(CoreGraphics)
-        let ink = LoomColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
-        #else
-        let ink = LoomColor.black
-        #endif
         let text = LoomClusterText([.init("one ", style: LoomClusterStyle(font: font)), .init("two three", style: LoomClusterStyle(font: small))], shaper: shaper)
         let mark = text.mark("\u{2026}", font: font, color: ink)
         for truncation in [.end, .middle, .start] as [LoomTextTruncation] {
@@ -532,6 +523,25 @@ final class ParagraphTests: XCTestCase {
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))
+    func testACoverLiesOnTheHiddenGlyphsAndOnNoOther() {
+        let rows: [(text: String, hidden: String, flush: CGFloat, quoted: Bool)] = [
+            ("הקוד הוא 48213 תודה", "48213", 0, false), ("رمز هو 48213 شكرا", "48213", 0, false), ("رمز sunflower است", "sunflower", 0, false), ("טלפון +972-50 שלי", "+972-50", 0, false),
+            ("I met דניאל today", "דניאל", 0, false), ("48213 הוא הקוד", "48213", 0, false), ("הקוד לדלת הזאת הוא 48213 תודה", "הוא 48213", 0, false), ("הקוד הוא סוד גדול", "סוד", 0, true),
+            ("סוד גדול\nשורה ארוכה יותר", "סוד", 1, false), ("The secret\nand a longer line", "secret", 0.5, false), ("cafe\u{301}", "e", 0, false), ("See you\nThe door code is 48213, come in", "The door code is 48213, come in", 0.5, false)]
+        for (text, hidden, flush, quoted) in rows {
+            let content = content(text), hidden = (text as NSString).range(of: hidden, options: .literal)
+            var options = LoomParagraphOptions()
+            (options.penFlush, options.lineLimit) = (flush, 2)
+            let shape = LoomParagraph(content, shaped: content, blocks: quoted ? [block(0, content.length)] : []).shape(width: 200, options: options)
+            for (line, origin) in zip(shape.lines, shape.glyphOrigins()) {
+                for glyph in line.line.glyphs where !glyph.isToken {
+                    let middle = CGPoint(x: origin.x + glyph.x + glyph.advance / 2, y: line.frame.minY - 4)
+                    XCTAssertEqual(shape.coverRects(for: hidden).contains { $0.rect.contains(middle) }, NSLocationInRange(glyph.range.location, hidden), "\(text) \(glyph.range)")
+                }
+            }
+        }
+    }
+
     func testPortableParagraphMatchesReferenceFontCapCentres() {
         let text = content("one two three")
         let paragraph = LoomParagraph(text, shaped: text)
@@ -563,6 +573,10 @@ final class ParagraphTests: XCTestCase {
         let limited = paragraph.shape(width: 75, options: options)
         XCTAssertTrue(limited.truncated)
         XCTAssertEqual(limited.lines[0].line.glyphs.last?.isToken, true)
+        options.lineLimit = 2
+        let broken = LoomParagraph(content("one\ntwo\nsix"), shaped: content("one\ntwo\nsix")).shape(width: 300, options: options)
+        XCTAssertTrue(broken.truncated)
+        XCTAssertEqual(broken.lines[1].line.glyphs.map(\.isToken), [false, false, false, true])
     }
 
     func testRulesCoverRightToLeftTextOnTheLastAllowedLine() {

@@ -11,11 +11,13 @@ mod json;
 mod keys;
 mod locale;
 pub(crate) mod locale_integer;
+mod motion;
 pub(crate) mod numeric;
 #[path = "../spans/mod.rs"]
 pub(crate) mod spans;
 pub(crate) mod standard;
 pub(crate) mod text;
+pub(crate) mod text_rows;
 mod wire;
 
 use crate::binary::Constants;

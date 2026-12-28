@@ -46,6 +46,16 @@ pub fn symbol(values: Values<'_>, value: Value) -> Option<(f64, Option<f32>)> {
     Some((size, weight))
 }
 
+pub fn symbol_fallback<'a>(values: Values<'a>, value: Value) -> Option<&'a str> {
+    let Value::Record(id) = value else { return None };
+    let (keys, fields) = values.record(id).ok()?;
+    let named = keys.iter().zip(fields).find(|(key, _)| values.string(**key) == Ok("fallback"));
+    match named {
+        Some((_, &Value::String(name))) => values.string(name).ok(),
+        _ => Some(""),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum LineHeight {
     Multiple(f64),
@@ -74,7 +84,7 @@ pub struct PageFont<'a> {
 }
 
 impl<'a> PageFont<'a> {
-    fn local(props: &[EvaluatedProperty], values: Values<'a>) -> Result<Self, Error> {
+    pub fn local(props: &[EvaluatedProperty], values: Values<'a>) -> Result<Self, Error> {
         let mut font = Self::default();
         for p in props.iter().filter(|p| p.action.is_none()) {
             let string = || match p.value {

@@ -55,6 +55,42 @@ test "query" { expect(!element("absent").exists) }
 }
 
 #[test]
+fn computed_translation_keys_use_scenario_strings_before_the_catalog() {
+    let dir = std::env::temp_dir().join(format!("loom-test-strings-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("sidebar.loom");
+    fs::write(
+        &path,
+        r#"state item = "New"
+Text(l10n("Sidebar." + item)).id("title")"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"custom":{"strings":{"Sidebar.New":"Start"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "override" {
+    scenario("custom")
+    expect(element("title").text == "Start")
+    set(item: "More")
+    expect(element("title").text == "Show more")
+}
+test "original" { expect(element("title").text == "New chat") }"#,
+    )
+    .unwrap();
+    let mut env = Environment::default();
+    env.strings.insert("Sidebar.New".into(), "New chat".into());
+    env.strings
+        .insert("Sidebar.More".into(), "Show more".into());
+    let report = runner::run(&dir, &env, None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "2 passed, 0 failed");
+}
+
+#[test]
 fn fixture_only_calls_keep_local_and_imported_functions_without_exposing_handlers() {
     let dir = std::env::temp_dir().join(format!("loom-test-functions-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -91,6 +127,46 @@ Text(amount)"#,
     assert!(report.starts_with("1 passed, 2 failed"), "{report}");
     assert!(report.contains("tally takes 2 arguments, the test passes 1"));
     assert!(report.contains("clear is an action function"));
+}
+
+#[test]
+fn built_in_functions_of_an_expression_check_the_number_of_their_arguments() {
+    let dir = std::env::temp_dir().join(format!("loom-counts-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        "func size() = imageSize(\"symbol:bolt:15\")\nText(\"page\")",
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "right" {
+    expect(imageSize("symbol:bolt:15") == size())
+    expect((imageSize("symbol:bolt:15") ?? [16])[0] == 16)
+    expect(upper("a") == "A" && join([1, 2]) == "1, 2" && join([1, 2], "-") == "1-2")
+    expect(slice([1, 2, 3], 1) == [2, 3] && clamp(5, 0, 3) == 3)
+}
+test "none" { expect(upper() == nil) }
+test "too many" { expect(imageSize("a", "b") == nil) }
+test "too few" { expect(clamp(5, 0) == nil) }
+test "words" { expect(oklch(0.7, 0.1, 200) == nil) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(report.starts_with("1 passed, 4 failed"), "{report}");
+    for message in [
+        "7:22: upper takes one argument",
+        "imageSize takes one image name",
+        "9:25: clamp takes three arguments",
+        "10:23: oklch takes an sRGB colour [r, g, b]",
+    ] {
+        assert!(report.contains(message), "{message}: {report}");
+    }
 }
 
 #[test]
@@ -133,6 +209,50 @@ Scroll {
 }
 
 #[test]
+fn manual_scroll_stops_an_animated_scroll_request() {
+    let dir = std::env::temp_dir().join(format!("loom-interrupt-scroll-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import scroll
+meta width = 300
+meta height = 200
+on fly() { scroll.toOffset("rows", 100, true) }
+Scroll { Rect().width(80).height(800) }.id("rows")"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "manual scroll interrupts a moving flight" {
+    handle("fly")
+    advance(30)
+    expect(element("rows").scrollOffset > 0)
+    expect(element("rows").scrollOffset < 100)
+    scroll(id: "rows", to: 40)
+    advance(1000)
+    expect(element("rows").scrollOffset == 40)
+}
+test "scrolling to the current position stops the flight" {
+    handle("fly")
+    expect(element("rows").scrollOffset == 0)
+    scroll(id: "rows", to: 0)
+    advance(1000)
+    expect(element("rows").scrollOffset == 0)
+}
+test "an uninterrupted flight reaches its target" {
+    handle("fly")
+    advance(1000)
+    expect(element("rows").scrollOffset == 100)
+}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
 fn keyboard_traverses_and_activates_buttons_before_page_handlers() {
     let dir = std::env::temp_dir().join(format!("loom-controls-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -165,6 +285,66 @@ test "escape" { focus("one") key("escape") key("space") expect(chosen == "") }
 }
 
 #[test]
+fn focus_callbacks_are_limited_to_supported_fields() {
+    let dir = std::env::temp_dir().join(format!("loom-focus-tests-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("focus.loom");
+    fs::write(
+        &path,
+        r#"state name = ""
+state focus_events = 0
+state activated = 0
+VStack {
+    Button("Activate") { activated = activated + 1 }.id("button").onFocus { focus_events = focus_events + 100 }
+    TextField("Name", text: $name).id("field").onFocus { if focused { focus_events = focus_events + 1 } else { focus_events = focus_events + 10 } }
+}
+
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "direct button focus is not a field callback" { focus("button") expect(focus_events == 0) }
+test "tab to a button skips the callback without losing activation" { key("tab") expect(focus_events == 0) key("return") expect(activated == 1) }
+test "tab focus reaches field" { focus("button") key("tab") expect(focus_events == 1) }
+test "field focus loss retains its callback payload" { focus("field") focus("button") expect(focus_events == 11) }
+test "button remains activatable" { focus("button") key("space") expect(activated == 1) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "5 passed, 0 failed");
+}
+
+#[test]
+fn theme_components_source_has_the_standard_light_colour() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-components-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("theme.loom");
+    fs::write(
+        &path,
+        r#"import theme
+state accent = [] from theme.components(.accent)
+Text(accent.count).id("accent")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "theme source" { expect(element("accent").text == "4") }"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "1 passed, 0 failed");
+}
+
+#[test]
 fn unmocked_media_clock_is_monotonic_and_a_scenario_can_replace_it() {
     let dir = std::env::temp_dir().join(format!("loom-media-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -194,6 +374,118 @@ test "mock" { scenario("fixed") advance(1000) handle("read") expect(instant == 7
     let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn motion_curves_have_values_and_a_scenario_can_replace_them() {
+    let dir = std::env::temp_dir().join(format!("loom-motion-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let window = dir.join("window.loom");
+    fs::write(
+        &window,
+        include_str!("../../../Tests/Fixtures/window-transition.loom"),
+    )
+    .unwrap();
+    fs::write(
+        window.with_extension("test.loom"),
+        r#"test "opening" {
+    expect("\(samples(source, frame).count) \(fixed(samples(source, frame).duration, 6))" == "72 0.583333")
+    expect(fixed(samples(source, frame).rows[10].cx, 6) == "121.409627")
+    expect(fixed(samples(source, frame).rows[10].w, 6) == "273.639149")
+    expect(fixed(samples(source, frame).rows[10].h, 6) == "338.066621")
+    expect(fixed(samples(source, frame).rows[10].o, 6) == "0.514587")
+    expect(fixed(reveal(samples(source, frame).rows, 0.5).scale[40], 6) == "1.027242")
+}
+test "closing" {
+    set(opening: false)
+    expect("\(samples(frame, source).count) \(fixed(samples(frame, source).duration, 6))" == "55 0.441667")
+    expect(fixed(samples(frame, source).rows[10].w, 6) == "191.112108")
+    expect(fixed(reveal(samples(frame, source).rows, 0.5).scale[60], 6) == "1.024586")
+}
+"#,
+    )
+    .unwrap();
+    let ease = dir.join("ease.loom");
+    fs::write(
+        &ease,
+        "import motion\nText(fixed(motion.ease(0.25, \"easeInOut\"), 6)).id(\"ease\")",
+    )
+    .unwrap();
+    fs::write(
+        ease.with_extension("test.loom"),
+        r#"test "own" { expect(element("ease").text == "0.129162") }
+test "mock" { scenario("half") expect(element("ease").text == "0.500000") }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        ease.with_extension("mock.json"),
+        r#"{"scenarios":{"half":{"libraries":{"motion.ease":0.5}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn a_page_gets_the_colors_of_its_theme_unless_a_scenario_gives_others() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-colors-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("inks.loom");
+    fs::write(
+        &path,
+        r##"import theme
+state chosen = "#219949"
+state one = nil from theme.components(chosen)
+state many = nil from theme.components([.text, .background, "#0088ff|#30a1f5", "accent@0.5", "clear", "no such color", 5])
+state none = 1 from theme.components([])
+state crowd = 1 from theme.components(map(range(0, 65), i => "#000000"))
+Text("page")
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r##"test "light" {
+    expect(state("one") == [33 / 255, 153 / 255, 73 / 255, 1.0])
+    expect(state("many")[0] == [0.0, 0.0, 0.0, 1.0])
+    expect(state("many")[1] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [0.0, 136 / 255, 1.0, 1.0])
+    expect(state("many")[3] == [36 / 255, 129 / 255, 204 / 255, 0.5])
+    expect(state("many")[4] == [0.0, 0.0, 0.0, 0.0])
+    expect(state("many")[5] == nil)
+    expect(state("many")[6] == nil)
+    expect(count(state("many")) == 7)
+    expect(state("none") == [])
+    expect(state("crowd") == nil)
+    set(chosen: "#ffffff")
+    expect(state("one") == [1.0, 1.0, 1.0, 1.0])
+}
+test "dark" {
+    scenario("dark")
+    expect(state("many")[0] == [1.0, 1.0, 1.0, 1.0])
+    expect(state("many")[2] == [48 / 255, 161 / 255, 245 / 255, 1.0])
+}
+test "scripted" {
+    scenario("scripted")
+    expect(state("one") == [0, 1, 0, 1])
+}
+test "silent" {
+    scenario("silent")
+    expect(state("one") == nil)
+}
+"##,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"dark":{"theme":"dark"},"scripted":{"libraries":{"theme.components":{"value":[0,1,0,1]}}},"silent":{"libraries":{"theme.components":{"byArgument":{}}}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -262,4 +554,885 @@ VStack {
     let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn a_repeated_timer_fires_on_the_millisecond_it_is_due() {
+    let dir = std::env::temp_dir().join(format!("loom-repeated-timer-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ticks.loom");
+    let page = "state ticks = 0\non start() { every(0.01) { ticks += 1 } }\nText(ticks)\n";
+    fs::write(&path, page).unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "at once" { handle("start") advance(60) expect(ticks == 6) }
+test "in steps" { handle("start") advance(50) expect(ticks == 5) advance(9.5) expect(ticks == 5) advance(0.5) expect(ticks == 6) }
+test "long" { handle("start") advance(40000) expect(ticks == 4000) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_function_that_cannot_run_in_an_expression_says_why() {
+    let dir = std::env::temp_dir().join(format!("loom-function-error-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cells.loom");
+    fs::write(
+        &path,
+        "func cells(n) = map(range(0, n), y => map(range(0, n), x => x * y))\nText(\"page\")\n",
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"cells\" { expect(cells(3000) == nil) }\n",
+    )
+    .unwrap();
+    let summary = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(summary.starts_with("0 passed, 1 failed"), "{summary}");
+    assert!(
+        summary.ends_with("cells could not run in this test: Limit(\"instruction limit\")"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn unicode_text_digits_and_number_run_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-unicode-digits-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("digits.loom");
+    fs::write(
+        &path,
+        r#"import text
+state a = ""
+state b = ""
+state c = 0
+on compute(x, y) {
+    a = text.digits(x)
+    b = text.digits(y)
+    c = text.number(x)
+}
+Text(a)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "unicode digits" {
+    handle("compute", args: ["۵۰", "Цена: 1,234 ₽"])
+    expect(a == "50")
+    expect(b == "1234")
+    expect(c == 50)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn text_right_to_left_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-rtl-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rtl.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(label).id("label").disabled(text.rightToLeft(label))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"direction\" {\n\
+            set(label: \"שלום עולם\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"12 עוד\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"Show more\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{200F}more\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{200E}\u{05D0}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{2067}\u{05D0}\u{2069} more\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{10D00}\u{10D01}\")\n\
+            expect(element(\"label\").disabled)\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_glyph_count_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-glyph-count-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("glyph.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(label).id("label").disabled(text.glyphCount(label) == 1)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"skin tones\" {\n\
+            set(label: \"\u{1F44D}\u{1F3FB}\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{270C}\u{1F3FB}\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{2764}\u{1F3FB}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{1F3FB}\u{200D}\u{1F9D1}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"a\u{1F3FB}\")\n\
+            expect(!element(\"label\").disabled)\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_without_emoji_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-without-emoji-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("emoji.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(text.withoutEmoji(label)).id("label")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"without emoji\" {\n\
+            set(label: \"Hello 123 #tag *star*\")\n\
+            expect(element(\"label\").text == \"Hello 123 #tag *star*\")\n\
+            set(label: \"Hi 😀🚀 world\")\n\
+            expect(element(\"label\").text == \"Hi  world\")\n\
+            set(label: \"A❤️B👨‍👩‍👧‍👦C🇺🇸D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"1️⃣2#️⃣3©️4©5\")\n\
+            expect(element(\"label\").text == \"234©5\")\n\
+            set(label: \"Привет 🌍\")\n\
+            expect(element(\"label\").text == \"Привет \")\n\
+            set(label: \"A\u{261D}\u{1F3FD}B\u{270C}\u{1F3FB}C\u{270D}\u{1F3FF}D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"1\u{1F3FD}\")\n\
+            expect(element(\"label\").text == \"1\u{1F3FD}\")\n\
+            set(label: \"A\u{303D}\u{FE0F}B\u{1FAEB}C\u{1FAF9}\u{1F3FD}D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"A\u{303D}B\")\n\
+            expect(element(\"label\").text == \"A\u{303D}B\")\n\
+            set(label: \"A\u{1F9D4}\u{200D}\u{2642}B\u{1F469}\u{1F3FD}\u{200D}\u{2695}C\")\n\
+            expect(element(\"label\").text == \"ABC\")\n\
+            set(label: \"A\u{2642}B\u{2764}C\")\n\
+            expect(element(\"label\").text == \"A\u{2642}B\u{2764}C\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_find_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-find-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("find.loom");
+    fs::write(
+        &path,
+        r#"import text
+state source = ""
+state needle = ""
+Text(text.find(source, needle) ?? -1).id("offset")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"find\" {\n\
+            set(source: \"a\\n\\n\\nb\", needle: \"\\n\\n\\n\")\n\
+            expect(element(\"offset\").text == \"1\")\n\
+            set(source: \"Привет мир\", needle: \"мир\")\n\
+            expect(element(\"offset\").text == \"7\")\n\
+            set(source: \"😀x\", needle: \"x\")\n\
+            expect(element(\"offset\").text == \"2\")\n\
+            set(source: \"a\r\nb\", needle: \"\\n\")\n\
+            expect(element(\"offset\").text == \"-1\")\n\
+            set(source: \"a\r\nb\", needle: \"\r\n\")\n\
+            expect(element(\"offset\").text == \"1\")\n\
+            set(source: \"caf\u{00E9}\", needle: \"e\u{0301}\")\n\
+            expect(element(\"offset\").text == \"3\")\n\
+            set(source: \"abc\", needle: \"\")\n\
+            expect(element(\"offset\").text == \"-1\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_trim_characters_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-trim-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("trim.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(text.trimCharacters(label) ?? "").id("label")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"trim\" {\n\
+            set(label: \"x \u{301}\")\n\
+            expect(element(\"label\").text == \"x\")\n\
+            set(label: \"\u{2028}a\u{2028}\")\n\
+            expect(element(\"label\").text == \"a\")\n\
+            set(label: \"a\u{2028}b\")\n\
+            expect(element(\"label\").text == \"a\\nb\")\n\
+            set(label: \"x \u{301}\u{302}\")\n\
+            expect(element(\"label\").text == \"x\")\n\
+            set(label: \"  \u{301}  \")\n\
+            expect(element(\"label\").text == \"\u{301}\")\n\
+            set(label: \"\u{3000}日本\u{3000}\")\n\
+            expect(element(\"label\").text == \"日本\")\n\
+            set(label: \"a\u{200B}\")\n\
+            expect(element(\"label\").text == \"a\")\n\
+            set(label: \"\u{FEFF}a\")\n\
+            expect(element(\"label\").text == \"\u{FEFF}a\")\n\
+            set(label: \"🇺🇸 \u{301}\")\n\
+            expect(element(\"label\").text == \"🇺🇸\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_replacing_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-replacing-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("replacing.loom");
+    fs::write(
+        &path,
+        r#"import text
+state source = ""
+state needle = ""
+state replacement = ""
+Text(text.replacing(source, needle, replacement) ?? "").id("result")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"replacing\" {\n\
+            set(source: \"caf\u{00E9}\", needle: \"e\u{0301}\", replacement: \"e\")\n\
+            expect(element(\"result\").text == \"cafe\")\n\
+            set(source: \"Привет мир\", needle: \"мир\", replacement: \"всем\")\n\
+            expect(element(\"result\").text == \"Привет всем\")\n\
+            set(source: \"a\r\nb\", needle: \"\\n\", replacement: \" \")\n\
+            expect(element(\"result\").text == \"a\r\nb\")\n\
+            set(source: \"a\r\nb\", needle: \"\r\n\", replacement: \" \")\n\
+            expect(element(\"result\").text == \"a b\")\n\
+            set(source: \"👨‍👩‍👧 👨\", needle: \"👨\", replacement: \"M\")\n\
+            expect(element(\"result\").text == \"👨‍👩‍👧 M\")\n\
+            set(source: \"🇺🇸🇺🇸\", needle: \"🇸🇺\", replacement: \"X\")\n\
+            expect(element(\"result\").text == \"🇺🇸🇺🇸\")\n\
+            set(source: \"ééé\", needle: \"e\u{0301}e\u{0301}\", replacement: \"x\")\n\
+            expect(element(\"result\").text == \"xé\")\n\
+            set(source: \"aaa\", needle: \"aa\", replacement: \"ba\")\n\
+            expect(element(\"result\").text == \"baa\")\n\
+            set(source: \"abc\", needle: \"\", replacement: \"x\")\n\
+            expect(element(\"result\").text == \"abc\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn lines_and_clusters_of_a_text_agree_with_its_size() {
+    let dir = std::env::temp_dir().join(format!("loom-rows-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import text
+state words = "one two three four"
+func lines(source, width) = text.lines(source, 13, width)
+func agrees(source, width) {
+    let size = text.measure(source, 13, width)
+    let rows = lines(source, width)
+    let parts = text.clusters(source, 13, width)
+    let joined = map(range(count(rows)), i => sum(map(filter(parts, c => c.line == i), c => c.width)))
+    return count(rows) == size[2] && max(map(rows, l => l.width)) == size[0] && str(joined) == str(map(rows, l => l.width))
+}
+func row(source, width, i) {
+    let l = lines(source, width)[i]
+    return "\(l.index) \(l.length) \(l.width) \(l.baseline) \(str(l.ink)) [\(l.text)]"
+}
+func cluster(source, font, width, limit, i) {
+    let c = text.clusters(source, font, width, limit)[i]
+    return "\(c.index) \(c.length) \(c.line) \(c.x) \(c.width) \(c.top) \(c.baseline) \(c.size) \(c.glyphIndex) \(c.truncation) [\(c.text)]"
+}
+func written(source, width, limit) = join(map(text.clusters(source, 13, width, limit), c => c.text), "|")
+func emoji(source) = map(text.clusters(source), c => c.font == "ColorEmoji")
+Text(words)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "agree" {
+    expect(agrees(words, nil) && agrees(words, 60) && agrees(words, 7))
+    expect(agrees("a\n\nb  \n", 14) && agrees("é👩‍👧 мир", 21))
+    expect(agrees([["text": "one "], ["text": "two", "size": 20]], 30))
+}
+test "lines" {
+    expect(count(lines(words, 60)) == 3)
+    expect(row(words, 60, 0) == "0 8 56 16 [0, -16, 49, 16] [one two ]")
+    expect(row(words, 60, 2) == "16 2 14 16 [0, -16, 14, 16] [ur]")
+    expect(row(" 👍a\nb", nil, 0) == "0 5 21 16 [7, -16, 14, 16] [ 👍a\n]")
+    expect(row(" 👍a\nb", nil, 1) == "5 1 7 16 [0, -16, 7, 16] [b]")
+    expect(lines(" \n", nil)[0].ink == nil)
+    expect(str(lines("", nil)) == "[]" && str(lines(nil, nil)) == "[]" && str(lines([], nil)) == "[]")
+    expect(count(lines(padStart("", 16384, "a"), nil)) == 1)
+    expect(lines(padStart("", 16385, "a"), nil) == nil)
+}
+test "clusters" {
+    expect(written("a👩‍👧 b\nc", nil, nil) == "a|👩‍👧| |b|\n|c")
+    expect(cluster("a👍b\nc", 15, nil, nil, 2) == "3 1 0 14 7 0 16 15 2 false [b]")
+    expect(cluster("a👍b\nc", 15, nil, nil, 4) == "5 1 1 0 7 16 32 15 0 false [c]")
+    expect(cluster([["text": "ab"], ["text": "c", "size": 20]], ["size": 11], nil, nil, 1) == "1 1 0 7 7 0 16 11 1 false [b]")
+    expect(cluster([["text": "ab"], ["text": "c", "size": 20]], ["size": 11], nil, nil, 2) == "2 1 0 14 7 0 16 20 2 false [c]")
+    expect(written(words, 60, 2) == "o|n|e| |t|w|o| |t|h|r|e|e| |f|…")
+    expect(cluster(words, 13, 60, 2, 15) == "-1 0 1 49 7 16 32 13 7 true […]")
+    expect(written(words, 60, 3) == written(words, 60, nil))
+    expect(written("ab\ncd", nil, 1) == "a|b|…")
+    expect(str(emoji("a👍")) == "[false, true]")
+    expect(written("", nil, nil) == "")
+}
+test "script" { scenario("own") expect(str(lines("a", nil)) == "[7]") }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"own":{"libraries":{"text.lines":[7]}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn a_text_is_measured_with_the_letters_it_is_laid_out_with() {
+    let dir = std::env::temp_dir().join(format!("loom-measured-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import text
+meta width = 400
+state words = "one two three four"
+func full(source, font) = text.measure(source, font)
+func measured(source, width, limit) = text.measure(source, 13, width, limit)
+func shown(source, width, limit) = str(measured(source, width, limit))
+func sized(source, width, limit) = str(text.size(source, 13, width, limit))
+func drawn(source) = str(text.drawingSize(source, 13))
+VStack(alignment: .leading) {
+    Text(words).id("free")
+    Text(words).frame(width: 60).id("narrow")
+    Text(words).lineLimit(2).frame(width: 60).id("cut")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "laid out" {
+    expect(shown(words, nil, nil) == "[126, 16, 1]")
+    expect(element("free").frame.width == measured(words, nil, nil)[0])
+    expect(element("free").frame.height == measured(words, nil, nil)[1])
+    expect(shown(words, 60, nil) == "[56, 48, 3]")
+    expect(element("narrow").frame.height == measured(words, 60, nil)[1])
+    expect(shown(words, 60, 2) == "[56, 32, 2]")
+    expect(element("cut").frame.height == measured(words, 60, 2)[1])
+}
+test "edges" {
+    expect(shown("abcd", 0, 0) == "[28, 16, 1]")
+    expect(shown("abcd", -5, -1) == "[28, 16, 1]")
+    expect(shown("abcd", "wide", "all") == "[28, 16, 1]")
+    expect(shown("a\nb", nil, 0) == "[7, 32, 2]")
+    expect(shown("", 60, 1) == "[0, 0, 0]")
+    expect(shown(nil, 60, 1) == "[0, 0, 0]")
+    expect(shown([], 60, 1) == "[0, 0, 0]")
+    expect(shown([["text": ""]], 60, 1) == "[0, 0, 0]")
+    expect(shown([["text": "ab"], ["text": "cd", "size": 20]], nil, nil) == "[28, 16, 1]")
+    expect(shown(12, nil, nil) == "[14, 16, 1]")
+    expect(shown("abcd", 4.5, nil) == "[5, 64, 4]")
+    expect(sized("abcd", 4.5, nil) == "[4.5, 64, 4]")
+    expect(drawn("ab ") == "[21, 16]")
+    expect(drawn("") == "[0, 0]")
+    expect(full("a **bold** b", ["size": 13, "markdown": "bold"])[0] == 56)
+}
+test "script" { scenario("wide") expect(shown("a", nil, nil) == "[90, 20, 1]") }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"wide":{"libraries":{"text.measure":[90,20,1]}}}}"#,
+    )
+    .unwrap();
+    let missing = dir.join("missing.loom");
+    fs::write(
+        &missing,
+        r#"import format
+import text
+Text(str(text.measure("a")[0]))
+Text(format.languageName("de") ?? "")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        missing.with_extension("test.loom"),
+        r#"test "stops" { expect(true) }"#,
+    )
+    .unwrap();
+    let env = Environment::default();
+    let report = runner::run(&path, &env, None, None).unwrap();
+    let stopped = runner::run(&missing, &env, None, None).unwrap().summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
+    assert!(stopped.starts_with("0 passed, 1 failed"), "{stopped}");
+    assert!(
+        stopped.contains(r#"Unsupported("Foundation formatter")"#),
+        "{stopped}"
+    );
+}
+
+#[test]
+fn an_action_runs_once_when_its_list_exchanges_rows() {
+    let dir = std::env::temp_dir().join(format!("loom-once-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("list.loom");
+    fs::write(
+        &path,
+        r#"import scroll
+meta width = 200
+meta height = 200
+state answers = 0
+state moves = 0
+state at = 0
+state tall = 20
+state box = nil
+on go(y) {
+    emit("went", y)
+    scroll.reveal("rows")
+    scroll.toOffset("rows", y, false)
+}
+on answered() { answers += 1 }
+on grow() {
+    tall = 40
+    emit("grew")
+    scroll.reveal("rows")
+}
+ScrollView(offset: $at) {
+    List(spacing: 0) {
+        for i in range(200) key i { Rect().width(80).height(20).id("row-" + i) }
+    }
+}.frame(width: 200, height: 200).id("rows").onChange { moves += 1; emit("moved", str(newValue)) }
+Rect().width(80).height(tall).geometry($box).onChange { if box.height == 40 { emit("resized") } }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "once" {
+    handle("go", args: [1000])
+    expect(element("row-50").visible)
+    expect(!element("row-0").exists)
+    expectEvent("went", count: 1)
+    expectCall("scroll.toOffset", count: 1)
+    expectCall("scroll.reveal", count: 1)
+    expect(answers == 1)
+    expectEvent("moved", args: ["1000"], count: 1)
+    expect(moves == 1)
+}
+test "during layout" {
+    handle("grow")
+    expectEvent("grew", count: 1)
+    expectCall("scroll.reveal", count: 1)
+    expect(answers == 1)
+    expectEvent("resized", count: 1)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"libraries":{"scroll.reveal":{"sequence":[{"reply":{"handler":"answered"}}]}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn the_handler_after_a_flight_or_an_effect_runs_after_the_one_that_started_it() {
+    let dir = std::env::temp_dir().join(format!("loom-landed-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("flight.loom");
+    fs::write(
+        &path,
+        r#"import effects
+state n = 0
+state log = []
+func say(what) { log = log + [what] }
+on fly() { effects.fly("x", [0, 0, 9, 9], "target", ["then": "landed"]) n += 1 say("fly") }
+on far() { effects.fly(7, nil, "nowhere", ["then": "landed"]) say("far") }
+on both() {
+    effects.play("x", "target", ["then": "landed"])
+    effects.play("y", "target", ["then": "waits"])
+    say("both")
+}
+on silent() {
+    effects.fly("x", nil, "target")
+    effects.fly("x", nil, "target", ["then": ""])
+    effects.fly("x", nil, "target", ["then": "missing"])
+    effects.fly("x", nil, 5, ["then": "landed"])
+    effects.play(7, "target", ["then": "landed"])
+    effects.play("x", 5, ["then": "landed"])
+    say("silent")
+}
+on chain() { effects.play("x", "target", ["then": "fly"]) say("chain") }
+on late() { after(1) { effects.play("x", "target", ["then": "landed"]) say("late") } }
+on mixed() {
+    effects.fly("x", nil, "target", ["then": "landed"])
+    effects.play("x", "target", ["then": "fly"])
+    say("mixed")
+}
+on landed(value) { say("landed " + n + (value == nil ? "" : "!")) }
+on waits() { say("waits") }
+Text("page").id("target").onTap { effects.fly("x", nil, "target", ["then": "landed"]) n = 5 }
+    .onAppear { effects.play("x", "target", ["then": "waits"]) }
+    .onChange(of: n) { if n == 50 { effects.play("x", "target", ["then": "fly"]) } }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "opening" {
+    expect(log == [])
+    expect(log == ["waits"])
+}
+test "after the handler" {
+    handle("fly")
+    expect(log == ["fly", "waits", "landed 1"])
+    expectCall("effects.fly", count: 1)
+    advance(5000)
+    expect(count(log) == 3)
+}
+test "a place that is not there" { handle("far") expect(log == ["far", "waits", "landed 0"]) }
+test "in order" { handle("both") expect(log == ["both", "waits", "landed 0", "waits"]) }
+test "no handler" { handle("silent") expect(log == ["silent", "waits"]) }
+test "one step for each command" {
+    handle("chain")
+    expect(log == ["chain", "waits", "fly"])
+    expect(log == ["chain", "waits", "fly", "landed 1"])
+}
+test "after a timer" {
+    handle("late")
+    advance(1000)
+    expect(log == ["waits", "late", "landed 0"])
+}
+test "a tap" { tap("target") expect(log == ["waits", "landed 5"]) }
+test "a new state" {
+    set(n: 50)
+    expect(log == ["waits", "fly"])
+    expect(log == ["waits", "fly", "landed 51"])
+}
+test "an answer of the scenario" {
+    scenario("scripted")
+    handle("mixed")
+    expect(log == ["mixed", "waits", "fly", "waits"])
+}
+test "a table without this name" {
+    scenario("table")
+    handle("both")
+    expect(log == ["both"])
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"scripted":{"libraries":{"effects.fly":{"sequence":[{"reply":{"handler":"waits"}},{"value":null}]}}},"table":{"libraries":{"effects.play":{"byArgument":{"z":{"value":null}}}}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "11 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn load_more_fires_during_layout_and_scroll_respecting_guards() {
+    let dir = std::env::temp_dir().join(format!("loom-load-more-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let short = dir.join("short.loom");
+    fs::write(
+        &short,
+        r#"import scroll
+meta width = 300
+meta height = 200
+state items = [1, 2]
+state more = true
+state loading = false
+state note = ""
+state loads = 0
+state lastId = ""
+on loadMore(id) {
+    loads += 1
+    lastId = id
+    emit("asked", id)
+    scroll.reveal(id)
+}
+ScrollView {
+    List(spacing: 0) {
+        for i in items key i { Rect().width(80).height(40).id("row-" + i) }
+    }
+}.frame(width: 300, height: 200).loadMore(hasMore: more, loading: loading, token: count(items))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        short.with_extension("mock.json"),
+        r#"{
+            "libraries": {
+                "scroll.reveal": {"value": null}
+            },
+            "scenarios": {
+                "loading": {"state": {"loading": true}},
+                "done": {"state": {"more": false}}
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        short.with_extension("test.loom"),
+        r#"test "short list fires on open, skips unchanged token or loading, and re-arms on new token" {
+    expect(loads == 1)
+    expect(lastId == "list")
+    expectEvent("asked", args: ["list"], count: 1)
+    expectCall("scroll.reveal", args: ["list"], count: 1)
+    set(note: "unrelated")
+    expect(loads == 1)
+    expectCall("scroll.reveal", count: 1)
+    set(loading: true, items: [1, 2, 3])
+    expect(loads == 1)
+    expectCall("scroll.reveal", count: 1)
+    set(loading: false)
+    expect(loads == 2)
+    expectCall("scroll.reveal", count: 2)
+    set(items: [1, 2, 3, 4])
+    expect(loads == 3)
+    expectCall("scroll.reveal", count: 3)
+    set(more: false, items: [1, 2, 3, 4, 5])
+    expect(loads == 3)
+    expectCall("scroll.reveal", count: 3)
+}
+test "does not fire when loading is true on open" {
+    scenario("loading")
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    expectCall("scroll.reveal", count: 0)
+    set(note: "still loading")
+    expect(loads == 0)
+}
+test "does not fire when hasMore is false on open" {
+    scenario("done")
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    expectCall("scroll.reveal", count: 0)
+    set(items: [1, 2, 3])
+    expect(loads == 0)
+}
+"#,
+    )
+    .unwrap();
+
+    let long = dir.join("long.loom");
+    fs::write(
+        &long,
+        r#"meta width = 300
+meta height = 200
+state items = range(10)
+state loads = 0
+state lastId = ""
+on loadMore(id) {
+    loads += 1
+    lastId = id
+    emit("asked", id)
+}
+ScrollView {
+    VStack(spacing: 0) {
+        for i in items key i { Rect().width(80).height(100).id("row-" + i) }
+    }
+}.frame(width: 300, height: 200).id("scroller").loadMore(id: "feed", threshold: 100, hasMore: true, loading: false, token: count(items))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        long.with_extension("test.loom"),
+        r#"test "long list waits until scroll enters threshold and emits custom id" {
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    scroll(id: "scroller", to: 650)
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    scroll(id: "scroller", to: 710)
+    expect(loads == 1)
+    expect(lastId == "feed")
+    expectEvent("asked", args: ["feed"], count: 1)
+    scroll(id: "scroller", to: 750)
+    expect(loads == 1)
+}
+"#,
+    )
+    .unwrap();
+
+    let env = Environment::default();
+    let short_report = runner::run(&short, &env, None, None).unwrap();
+    let long_report = runner::run(&long, &env, None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(
+        short_report.summary(),
+        "3 passed, 0 failed",
+        "{}",
+        short_report.json()
+    );
+    assert_eq!(
+        long_report.summary(),
+        "1 passed, 0 failed",
+        "{}",
+        long_report.json()
+    );
+}
+
+#[test]
+fn fields_of_several_lines_grow_with_their_text() {
+    let dir = std::env::temp_dir().join(format!("loom-field-lines-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"import text
+meta width = 400
+state words = ""
+state none = ""
+func inner(id) = id == "padded" ? 84 : 80
+func high(source, width, limit) = max(28, text.measure(source, 13, width, limit)[1] + 12)
+VStack(alignment: .leading) {
+    TextField("Name", text: $words).frame(width: 100).id("single")
+    TextField("Name", text: $words).lineLimit(3).frame(width: 100).id("three")
+    TextField("Name", text: $words).lineLimit(3).padding(h: 12).frame(width: 100).id("padded")
+    TextField("Name", text: $words).lineLimit(9).frame(width: 100, minHeight: 40, maxHeight: 60).id("held")
+    TextField("one\ntwo\nthree", text: $none).lineLimit(9).frame(width: 100).id("hint")
+    TextField("one two three four five", text: $words).lineLimit(9).placeholderLines(0).frame(width: 100).id("wraps")
+    TextField("one two three four five", text: $words).placeholderLines(2).frame(width: 100).id("cut")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "empty" {
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("hint").frame.height == 60)
+    expect(element("wraps").frame.height == high("one two three four five", inner("wraps"), 0))
+    expect(element("wraps").frame.height == 60)
+    expect(element("cut").frame.height == 44)
+}
+test "line breaks" {
+    set(words: "a\nb")
+    expect(element("single").frame.height == 28)
+    expect(element("three").frame.height == 44)
+    expect(element("held").frame.height == 44)
+    set(words: "a\nb\n")
+    expect(element("three").frame.height == 60)
+    set(words: "a\nb\nc\nd\ne")
+    expect(element("three").frame.height == 60)
+    expect(element("held").frame.height == 60)
+    expect(element("wraps").frame.height == 92)
+    expect(element("cut").frame.height == 44)
+    set(words: "")
+    expect(element("three").frame.height == 28)
+    expect(element("held").frame.height == 40)
+    expect(element("wraps").frame.height == 60)
+}
+test "long lines" {
+    set(words: "one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 44)
+    expect(element("padded").frame.height == high(words, inner("padded"), 3))
+    set(words: "one two three four one two three four one two three four")
+    expect(element("three").frame.height == high(words, inner("three"), 3))
+    expect(element("three").frame.height == 60)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
 }

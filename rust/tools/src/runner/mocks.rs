@@ -1,14 +1,20 @@
-use super::values::export;
+use super::{
+    values::export,
+    viewport::{Fallback, rows},
+};
 use crate::{Value, json, protocol::encode};
 use loom_runtime::{
-    host::PureHost,
+    host::{PureHost, SourceHost, TextFacts, TextQueries, TextQuery},
     model::Value as Runtime,
     session::Input,
     values::{Error, Result, Values},
 };
 use std::{
     collections::BTreeMap,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -30,13 +36,48 @@ struct Trace {
 }
 pub(super) struct Mocks<'a> {
     scripts: BTreeMap<&'a str, Input<'a>>,
+    letters: Option<Fallback>,
+    queries: Option<TextQueries>,
     trace: Mutex<Trace>,
+    playing: AtomicBool,
 }
 impl<'a> Mocks<'a> {
-    pub(super) fn new(scripts: impl Iterator<Item = (&'a str, Input<'a>)>) -> Self {
+    pub(super) fn new(
+        scripts: impl Iterator<Item = (&'a str, Input<'a>)>,
+        letters: Option<Fallback>,
+        queries: Option<TextQueries>,
+    ) -> Self {
         Self {
             scripts: scripts.collect(),
+            letters,
+            queries,
             trace: Mutex::default(),
+            playing: AtomicBool::new(false),
+        }
+    }
+    pub(super) fn start(&self) {
+        self.playing.store(true, Ordering::Relaxed)
+    }
+    fn script(&self, name: &str, args: &[Value], trace: &mut Trace) -> Option<Input<'a>> {
+        let script = self.scripts.get(name).copied()?;
+        if let Some(sequence) = field(script, "sequence") {
+            let cursor = trace.cursors.entry(name.to_owned()).or_default();
+            let entry = if let Input::List(items) = sequence {
+                items.get(*cursor)
+            } else {
+                None
+            };
+            if entry.is_some() {
+                *cursor += 1
+            } else {
+                let message = format!("{name}: mock responses exhausted at call {}", *cursor + 1);
+                trace.failure.get_or_insert(message);
+            }
+            entry.copied()
+        } else if let Some(table @ Input::Record(_)) = field(script, "byArgument") {
+            field(table, &args.first().map(Value::text).unwrap_or_default())
+        } else {
+            Some(script)
         }
     }
     pub(super) fn take(
@@ -57,37 +98,37 @@ impl<'a> Mocks<'a> {
     }
 }
 impl PureHost for Mocks<'_> {
+    fn text_size(&self, text: &str, max_width: f64, line_limit: i64) -> Option<([f64; 2], i64)> {
+        let (size, lines) = self.letters?.size(text, max_width, line_limit);
+        Some(([size.width, size.height], lines as i64))
+    }
+
+    fn text_rows(&self, text: &str, max_width: f64) -> Option<Vec<usize>> {
+        self.letters?;
+        Some(rows(text, max_width).map(|(end, _)| end).collect())
+    }
+
+    fn text_facts(&self, query: &TextQuery<'_>) -> Option<TextFacts> {
+        self.queries?(query)
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<Option<Input<'_>>> {
         if name == "time.media" && !self.scripts.contains_key(name) {
             static ORIGIN: OnceLock<Instant> = OnceLock::new();
             let media = ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64();
             return Ok(Some(Input::Double(media)));
         }
+        let system = ["format.", "text.", "time."];
+        if system.iter().any(|library| name.starts_with(library)) && !self.scripts.contains_key(name)
+        {
+            return Ok(None);
+        }
         let args = args
             .iter()
             .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))
             .collect::<Result<Vec<_>>>()?;
         let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
-        let mut v = self.scripts.get(name).copied().unwrap_or(Input::Null);
-        if let Some(sequence) = field(v, "sequence") {
-            let cursor = trace.cursors.entry(name.to_owned()).or_default();
-            let entry = if let Input::List(items) = sequence {
-                items.get(*cursor)
-            } else {
-                None
-            };
-            if let Some(entry) = entry {
-                *cursor += 1;
-                v = *entry;
-            } else {
-                let message = format!("{name}: mock responses exhausted at call {}", *cursor + 1);
-                trace.failure.get_or_insert(message);
-                v = Input::Null;
-            }
-        } else if let Some(table @ Input::Record(_)) = field(v, "byArgument") {
-            v = field(table, &args.first().map(Value::text).unwrap_or_default())
-                .unwrap_or(Input::Null);
-        }
+        let v = self.script(name, &args, &mut trace).unwrap_or(Input::Null);
         let encoded = encode(&Value::list(args));
         trace.bytes += name.len() + encoded.len() + 48;
         if trace.bytes > 16 << 20 {
@@ -102,5 +143,29 @@ impl PureHost for Mocks<'_> {
         } else {
             v
         })))
+    }
+}
+impl SourceHost for Mocks<'_> {
+    fn initial(
+        &self,
+        name: &str,
+        values: Values<'_>,
+        args: &[Runtime],
+    ) -> Result<Option<Input<'_>>> {
+        if !self.playing.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let args = args
+            .iter()
+            .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))
+            .collect::<Result<Vec<_>>>()?;
+        let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
+        let script = self.script(name, &args, &mut trace);
+        Ok(script.and_then(|v| {
+            field(v, "value").or_else(|| {
+                let wrapped = ["reply", "replies", "publish"];
+                (!wrapped.iter().any(|k| field(v, k).is_some())).then_some(v)
+            })
+        }))
     }
 }

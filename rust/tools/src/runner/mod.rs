@@ -1,16 +1,21 @@
 pub mod ast;
 pub mod bench;
+pub mod budget;
 mod commands;
 pub mod contracts;
 pub mod drive;
 pub mod profile;
+pub mod run;
 pub mod expression;
+mod locale;
 mod lookup;
 mod mocks;
 pub mod preview;
+pub mod previews;
 mod screen;
+pub mod shot;
 pub mod strings;
-mod values;
+pub mod values;
 mod viewport;
 
 use crate::{
@@ -19,14 +24,17 @@ use crate::{
     files,
     fixture::{self, Block},
     protocol::{encode, object},
-    scenario::Scenarios,
+    scenario::{Scenario, Scenarios},
 };
 use loom_compiler::{Document, Options, libraries::Libraries};
+use loom_runtime::environment::{Translations, asks_letters};
 use screen::Screen;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+pub use viewport::{Fonts, LayoutHost};
 
 type Functions = std::collections::BTreeMap<String, loom_compiler::DocumentFunction>;
 
@@ -114,14 +122,22 @@ fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(tests)
 }
 
+#[derive(Clone, Default)]
+struct Site {
+    place: Option<Value>,
+    components: Vec<Value>,
+}
 struct Prepared<'a> {
-    sites: Vec<Option<Value>>,
+    sites: Vec<Site>,
     compiled: Document,
     functions: Functions,
-    strings: Vec<(&'a str, &'a str)>,
+    translations: Arc<Translations>,
     bytes: Vec<u8>,
     registry: &'a Libraries,
     trust: loom_compiler::Trust,
+    fonts: Fonts,
+    journal: Option<std::rc::Rc<run::Log>>,
+    simulate_mocks: bool,
 }
 
 impl Prepared<'_> {
@@ -154,11 +170,12 @@ impl Prepared<'_> {
 
 fn run_file(
     file: &Path,
-    env: &Environment,
+    runner: &Runner<'_>,
     filter: Option<&str>,
     selected: Option<&str>,
     report: &mut Report,
 ) -> Result<(), (u32, String)> {
+    let env = runner.env;
     let read = |p: &Path| fs::read_to_string(p).map_err(|e| (1, e.to_string()));
     let source = read(file)?;
     let mut blocks = fixture::parse(source.trim_start_matches('\u{feff}'), "test")
@@ -221,13 +238,9 @@ fn run_file(
         }
     };
     let scenarios = Scenarios::load(&screen).map_err(|s| (1, s))?;
-    let prepared = prepare(
-        compiled.document,
-        registry,
-        env,
-        compiled.document_functions,
-    )
-    .map_err(|e| (1, e))?;
+    let prepared = runner
+        .prepare(compiled.document, registry, compiled.document_functions)
+        .map_err(|e| (1, e))?;
     for block in blocks {
         let mut test = Test {
             file: file.to_string_lossy().into_owned(),
@@ -249,8 +262,9 @@ pub fn run(
     selected: Option<&str>,
 ) -> Result<Report, String> {
     let mut report = Report(vec![]);
+    let runner = Runner::new(env)?;
     for file in test_files(path)? {
-        if let Err((line, e)) = run_file(&file, env, filter, selected, &mut report) {
+        if let Err((line, e)) = run_file(&file, &runner, filter, selected, &mut report) {
             report.0.push(Test {
                 file: file.to_string_lossy().into_owned(),
                 name: file
@@ -279,11 +293,22 @@ fn compiled<'a>(
     env: &'a Environment,
     symbols: bool,
 ) -> Result<(loom_compiler::Compiled, std::borrow::Cow<'a, Libraries>), String> {
+    let libraries = registry(file, env)?;
+    let compiled = compiled_with(file, source, env, &libraries, symbols)?;
+    Ok((compiled, libraries))
+}
+
+fn compiled_with(
+    file: &Path,
+    source: &str,
+    env: &Environment,
+    libraries: &Libraries,
+    symbols: bool,
+) -> Result<loom_compiler::Compiled, String> {
     let root = files::module_root(file);
     let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
-    let libraries = registry(file, env)?;
     let options = Options {
-        libraries: &libraries,
+        libraries,
         trust: env.trust,
         prelude: env.prelude.as_ref(),
         resolver: Some(&resolve),
@@ -297,7 +322,30 @@ fn compiled<'a>(
     } else {
         files::compile_file(source, &options, false)
     };
-    Ok((compiled.map_err(|e| e.to_string())?, libraries))
+    compiled.map_err(|e| e.to_string())
+}
+
+fn sites(compiled: &loom_compiler::Compiled, name: impl Fn(Option<&str>) -> String) -> Vec<Site> {
+    const COMPONENTS: usize = 12;
+    let mut sites = vec![Site::default(); compiled.document.nodes.len()];
+    let Some(symbols) = &compiled.symbols else {
+        return sites;
+    };
+    let place = |site: &loom_compiler::SourceSite| {
+        let file = name(site.file.as_deref());
+        format!("{file}:{}:{}", site.line, site.column)
+    };
+    for (&node, site) in &symbols.node_sites {
+        sites[node as usize].place = Some(Value::string(&place(site)))
+    }
+    let call = |index: i32| symbols.calls.get(usize::try_from(index).ok()?);
+    for (&node, &index) in &symbols.node_calls {
+        sites[node as usize].components = std::iter::successors(call(index), |c| call(c.parent?))
+            .take(COMPONENTS)
+            .map(|c| Value::string(&format!("{}@{}", c.name, place(&c.site))))
+            .collect()
+    }
+    sites
 }
 
 fn registry<'a>(
@@ -322,43 +370,51 @@ fn prepare<'a>(
     env: &'a Environment,
     functions: Functions,
 ) -> Result<Prepared<'a>, String> {
-    let bytes = doc.encoded().map_err(str::to_string)?;
-    let mut strings = Vec::new();
-    if !env.strings.is_empty() {
-        use loom_runtime::{binary::DecodeProfile, document::decode, model::StringId};
-        if let Ok(decoded) = decode(&bytes, DecodeProfile::Bundled) {
-            let mut seen = std::collections::HashSet::new();
-            for index in 0.. {
-                let Some(key) = decoded.constants.string(StringId(index)) else {
-                    break;
-                };
-                if !key.contains('.') && !env.strings.contains_key(key) {
-                    continue;
-                }
-                let mut add = |key: &str| {
-                    if let Some((name, value)) = env.strings.get_key_value(key)
-                        && seen.insert(name.as_str())
-                    {
-                        strings.push((name.as_str(), value.as_str()))
-                    }
-                };
-                add(key);
-                if !env.strings.contains_key(key) || key.ends_with("_other") {
-                    let base = key.strip_suffix("_other").unwrap_or(key);
-                    add(&format!("{base}_one"));
-                    add(&format!("{base}_other"));
-                }
-            }
-        }
+    Runner::new(env)?.prepare(doc, registry, functions)
+}
+
+struct Runner<'a> {
+    env: &'a Environment,
+    translations: Arc<Translations>,
+}
+
+impl<'a> Runner<'a> {
+    fn new(env: &'a Environment) -> Result<Self, String> {
+        let pairs = env.strings.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+        Ok(Self {
+            env,
+            translations: Arc::new(Translations::new(pairs).map_err(values::reason)?),
+        })
     }
-    Ok(Prepared {
-        sites: vec![],
-        strings,
-        bytes,
-        compiled: doc,
-        functions,
-        registry,
-        trust: env.trust,
-    })
+
+    fn prepare<'r>(
+        &self,
+        doc: Document,
+        registry: &'r Libraries,
+        functions: Functions,
+    ) -> Result<Prepared<'r>, String> {
+        let fonts = match self.env.fonts {
+            Fonts::Host(open)
+                if doc.functions.iter().any(|name| asks_letters(name))
+                    && open(&Scenario::default()).text_queries().is_none() =>
+            {
+                eprintln!("this page measures text itself, so its letters are 7×16 pt");
+                Fonts::Fixed
+            }
+            fonts => fonts,
+        };
+        Ok(Prepared {
+            sites: vec![],
+            translations: self.translations.clone(),
+            bytes: doc.encoded().map_err(str::to_string)?,
+            compiled: doc,
+            functions,
+            registry,
+            trust: self.env.trust,
+            fonts,
+            journal: None,
+            simulate_mocks: false,
+        })
+    }
 }
 pub mod graph;

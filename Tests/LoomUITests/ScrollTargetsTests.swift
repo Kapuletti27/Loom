@@ -25,24 +25,10 @@ final class ScrollTargetsTests: LoomUITestCase {
         return view
     }
 
-    private static let twoScrolls = """
-    state inset = 50
-    state rowsA = []
-    state rowsB = []
-    HStack(spacing: 0) {
-        ScrollView {
-            List(spacing: 0) { for r in rowsA key r { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("a\\(r)") } }
-        }.frame(width: 100).fillHeight().contentInsets(top: inset, bottom: 10).scrollerInsets(top: inset, bottom: 10).id("a")
-        ScrollView {
-            List(spacing: 0) { for r in rowsB key r { Rect().fill("#cc6633").frame(height: 40).fillWidth().id("b\\(r)") } }
-        }.frame(width: 100).fillHeight().id("b")
-    }.fillWidth().fillHeight()
-    """
-
     private func rows(_ range: ClosedRange<Int>) -> Value { .list(range.map { .int($0) }) }
 
     private func twoScrollView() throws -> LoomView {
-        let view = try makeView(Self.twoScrolls)
+        let view = try makeView(Self.fixture("held-two-scrolls"))
         view.runtime.set("rowsA", rows(1...30))
         view.runtime.set("rowsB", rows(101...130))
         view.updateNow()
@@ -150,6 +136,26 @@ final class ScrollTargetsTests: LoomUITestCase {
         XCTAssertEqual(b.contentInsetTop, 0)
     }
 
+    func testAJumpRemainsCenteredWhenEarlierRowsAreMeasured() throws {
+        let view = try makeView(Self.fixture("held-overestimated"), height: 500)
+        let scroll = try XCTUnwrap(view.firstScroll()), landed = expectation(description: "landing")
+        view.scroll(scroll, toOffset: 0, position: .init(key: .int(20), offset: 110), animated: true, duration: 0.25) { completed in
+            XCTAssertTrue(completed)
+            landed.fulfill()
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        view.forceUpdate()
+        wait(for: [landed], timeout: 1)
+        XCTAssertEqual(try XCTUnwrap(view.renderedRows().first { $0.key == .int(20) }).rect.minY, 110, accuracy: 0.5)
+    }
+
+    func testAnUnderestimatedRowCanOpenPartwayThroughItsHeight() throws {
+        let view = try makeView(Self.fixture("held-underestimated"), height: 150)
+        let position = LoomView.LoomScrollPosition(key: .int(50), offset: -456)
+        view.setScrollPosition(position)
+        XCTAssertEqual(view.scrollPosition(), position)
+    }
+
     func testHeldPositionsAreKeptPerScrollView() throws {
         let view = try twoScrollView()
         let a = try XCTUnwrap(view.scrollElement(id: "a"))
@@ -239,13 +245,7 @@ final class ScrollTargetsTests: LoomUITestCase {
     }
 
     func testScrollElementSkipsUnchosenFitsAlternativesAndRemembersMisses() throws {
-        let view = try makeView("""
-        state wide = true
-        ViewThatFits {
-            ScrollView { List(spacing: 0) { for r in [1, 2, 3] key r { Rect().frame(height: 40).fillWidth() } } }.frame(width: 100).id("wideScroll")
-            ScrollView { List(spacing: 0) { for r in [1, 2, 3] key r { Rect().frame(height: 40).fillWidth() } } }.frame(width: 80).id("narrowScroll")
-        }.fillWidth().fillHeight()
-        """)
+        let view = try makeView(Self.fixture("scroll-target-choices"))
         XCTAssertNil(view.scrollElement(id: "nothing"))
         XCTAssertNil(view.scrollElement(id: "nothing"))
         XCTAssertNotNil(view.scrollElement(id: "wideScroll"))
@@ -253,12 +253,7 @@ final class ScrollTargetsTests: LoomUITestCase {
     }
 
     func testScrollTargetsFollowTheShownFitsAlternative() throws {
-        let view = try makeView("""
-        ViewThatFits {
-            HStack { ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("wide") }.frame(minWidth: 480)
-            ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id("narrow")
-        }
-        """, width: 400)
+        let view = try makeView(Self.fixture("scroll-target-width"), width: 400)
         XCTAssertNil(view.scrollElement(id: "wide"))
         XCTAssertTrue(view.firstScroll() === view.scrollElement(id: "narrow"))
 
@@ -282,15 +277,7 @@ final class ScrollTargetsTests: LoomUITestCase {
     }
 
     func testInsetsThatAreNotFiniteAreIgnored() throws {
-        let view = try makeView("""
-        state inset = 40
-        ScrollView { VStack(spacing: 0) { for r in range(20) key r { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("r\\(r)") } } }
-            .contentInsets(top: inset, bottom: inset).scrollerInsets(top: inset, bottom: inset).id("s")
-        on grow(undefined) {
-            let huge = pow(10, 300) * pow(10, 300)
-            inset = undefined ? huge - huge : huge
-        }
-        """)
+        let view = try makeView(Self.fixture("scroll-target-insets"))
         let scroll = try XCTUnwrap(view.scrollElement(id: "s"))
         for undefined in [false, true] {
             view.handle("grow", [.bool(undefined)])

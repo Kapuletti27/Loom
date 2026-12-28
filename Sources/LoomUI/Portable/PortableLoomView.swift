@@ -56,8 +56,7 @@ public protocol LoomViewSurface: AnyObject {
     var controls: LoomSurfaceControls? { get }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
-    func wantShake(_ id: String, silent: Bool)
-    func wantShakeWhole(_ id: String, silent: Bool)
+    func wantShake(_ id: String, whole: Bool, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func opensMenu(at point: CGPoint) -> Bool?
     func speak(_ element: Element?)
@@ -78,6 +77,7 @@ public protocol LoomViewSurface: AnyObject {
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func isScrollTouched(_ element: Element) -> Bool
+    func wakeForReading()
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
@@ -250,8 +250,7 @@ public extension LoomViewSurface {
     var controls: LoomSurfaceControls? { nil }
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
-    func wantShake(_ id: String, silent: Bool) {}
-    func wantShakeWhole(_ id: String, silent: Bool) {}
+    func wantShake(_ id: String, whole: Bool, silent: Bool) {}
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func search(in element: Element) -> LoomSurfaceSearch? { nil }
@@ -290,6 +289,7 @@ public extension LoomViewSurface {
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func isScrollTouched(_ element: Element) -> Bool { false }
+    func wakeForReading() {}
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
@@ -471,6 +471,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
     public var claimsUnhandledHit: ((CGPoint) -> Bool)?
     public var passesThroughNonInteractive = false
+    public var drawsBelow: CGFloat = 0
     public var bypassesLoomParentResponder = false
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
@@ -487,6 +488,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var hostRules = LoomView.defaultHostRules { didSet { surface.session.hostRules = hostRules } }
     weak var scrollContentHost: LoomHostView?
     var viewportFollowers = LoomWeakSet<LoomHostView>()
+    weak var rowPinSource: LoomView?
+    var rowPinFollowers = LoomWeakSet<LoomView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
     public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
     var explicitLayoutDirection: LoomInterfaceDirection?
@@ -540,6 +543,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private(set) var contextPaint: LoomContextPaintTiles?
     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
     public weak var documentTextInput: LoomDocumentTextInput?
+    public var opensKeyboard: Bool? { didSet { if opensKeyboard == true { LoomHostMotion.requestFrame(in: window) } } }
     public var firstMouse: ((LoomInputEvent?) -> Bool)?
     var interactionProxies: [String: LoomInteractionView] = [:]
     var interactionHidden: Set<String> = []
@@ -772,6 +776,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
         dropRenderedText()
+        if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame(in: window)
         if committed { updateNow() }
@@ -818,6 +823,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     private var documentColor: LoomColor { theme.color(ColorRef(string: backgroundToken), default: "clear") }
     var paintsBackground: Bool { documentColor.alpha > 0 }
+    func placesFromPage() -> Bool { false }
+    func pageTakesClick(at _: CGPoint) -> Bool? { nil }
+    func hitsControl(at point: CGPoint) -> Bool { interactiveElement(at: point) != nil }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
     private var imageSourceChanged = false
     private var measuredImageScale: CGFloat?
@@ -842,6 +850,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             runtime.invalidateAllLayout()
             if runtime.readsImageSizes { runtime.refreshEnvironment() }
         }
+        if heldRows.first != nil || !heldRows.lists.isEmpty { surface.wakeForReading() }
         applyScrollInsets()
         let paused = scrolling.pause()
         rebaseHeldRows()
@@ -995,6 +1004,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
+        ([self] + rowPinFollowers.live).forEach { $0.surface.pinRows(of: $0.rowPinSource?.surface) }
         for (name, text) in secretTexts {
             old.setSecretText(nil, for: name)
             surface.setSecretText(text, for: name)
@@ -1572,7 +1582,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             anchoredPopover?.refreshAnchor(settled: false)
             return
         }
-        updateNow()
+        if isUpdating { needsLayout = true } else { updateNow() }
     }
 
     private static var defaultHostRules: LoomHostRules {

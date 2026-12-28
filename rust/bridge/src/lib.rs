@@ -5,13 +5,23 @@ mod aseprite;
 mod asset_values;
 mod border;
 mod charts;
+mod compiler;
 mod grid_path;
+#[cfg(feature = "language-server")]
+mod language_server;
 mod mac_display;
 mod nav_grid;
 mod markdown;
 mod mixer;
 mod page;
-pub use page::with_page_snapshot;
+pub use loom_runtime::{
+    controls::{
+        caret_places::{CaretPlaces, GlyphEdges, Letter},
+        typing::{Row, Rows},
+    },
+    identity::InstanceId,
+};
+pub use page::{TypingHost, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
 mod morph;
 mod physics_2d;
 mod pixels;
@@ -30,7 +40,7 @@ mod tile_gids;
 mod terrain_particles;
 
 #[doc(hidden)]
-pub use border::{answer, answer_into, physics_2d_kernels};
+pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels};
 pub use border::{
     loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
     loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_create,
@@ -80,9 +90,9 @@ const FAILED_ANSWER: LoomBridgeAnswer = LoomBridgeAnswer::empty(FAILED);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoomBridgeAnswer {
-    id: u64,
+    pub id: u64,
     length: usize,
-    state: u32,
+    pub state: u32,
 }
 
 impl LoomBridgeAnswer {

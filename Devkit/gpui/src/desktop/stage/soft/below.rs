@@ -4,7 +4,7 @@ use crate::desktop::{
     media,
     stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
 };
-use gpui::{Bounds, CornerCurve, Corners, Pixels, RenderImage, px};
+use gpui::{Bounds, CornerCurve, Corners, Pixels, Point, RenderImage, px};
 use std::sync::Arc;
 
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
@@ -22,6 +22,10 @@ pub(in crate::desktop) struct Place {
 pub(in crate::desktop) trait Look {
     fn bounds(&self) -> Bounds<Pixels>;
     fn radii(&self) -> Corners<Pixels>;
+
+    fn travels(&self) -> bool {
+        false
+    }
 
     fn opacity(&self) -> f32 {
         1.
@@ -60,6 +64,7 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
     s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|(_, read)| area.intersect(read) == area);
     (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
+    group.leave_out_unseen(s.scale / step);
     if group.is_sharp {
         group.step_letters(s.scale);
     }
@@ -95,6 +100,87 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     };
     s.layers.put_scratch_key(key);
     image
+}
+
+pub(super) struct Slid {
+    key: Vec<u32>,
+    origin: Point<Pixels>,
+    covered: Bounds<Pixels>,
+    pub(super) strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    pub(super) painted: bool,
+}
+
+fn reaches(covered: Bounds<Pixels>, shown: Bounds<Pixels>) -> bool {
+    let ([left, top, right, bottom], [l, t, r, b]) = (edges(&covered), edges(&shown));
+    l >= left - 0.1 && t >= top - 0.1 && r <= right + 0.1 && b <= bottom + 0.1
+}
+
+fn own_key(s: &Stage, look: &impl Look) -> Option<Vec<u32>> {
+    let (bounds, shown) = (look.bounds(), look.bounds().intersect(&s.clips[0]));
+    let first = s.layering.fades.last().copied().unwrap_or(0);
+    let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
+    let mut group = Group::collect(&shown, items, first, &s.frame.stops, &s.layers.drawn, true)?;
+    let inner = shown.dilate(px(-0.01));
+    group.bounds = inner;
+    let cover = group.last_cover(s.scale)?;
+    if group.is_partial || group.lacks_steps {
+        return None;
+    }
+    group.parts.drain(..cover);
+    group.areas.drain(..cover);
+    group.parts.retain(|(_, part)| !part.is_clear());
+    for (clip, _) in &mut group.parts {
+        if clip.intersect(&inner) == inner {
+            *clip = bounds;
+        }
+    }
+    group.bounds = bounds;
+    let mut key = Vec::new();
+    group.write_key(&mut key, s.scale, 1., &s.layers.drawn);
+    look.sign(&mut key);
+    Some(key)
+}
+
+fn draw_slid(s: &mut Stage, look: &impl Look, key: &[u32], area: Bounds<Pixels>) -> bool {
+    let (origin, scale) = (look.bounds().origin, s.scale);
+    let Some(slid) = s.layers.slid.iter_mut().find(|slid| slid.key == key) else { return false };
+    let mut shown = look.bounds().intersect(&s.clips[0]);
+    shown.origin -= origin;
+    if slid.origin == origin || slid.strips.is_empty() || !reaches(slid.covered, shown) {
+        return false;
+    }
+    slid.painted = true;
+    let by = |now: Pixels, then: Pixels| px((f32::from(now - then) * scale).round() / scale);
+    let by = gpui::point(by(origin.x, slid.origin.x), by(origin.y, slid.origin.y));
+    let strips = slid.strips.clone();
+    s.replay.lose();
+    let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+    s.layers.read_areas[0].push((end, area));
+    for (mut image, data) in strips {
+        s.layers.held.values_mut().filter(|held| held.image.id == data.id).for_each(|held| held.painted = true);
+        image.origin += by;
+        let bounds = image.intersect(&area);
+        if !bounds.is_empty() {
+            s.push(Some(bounds), Shape::Image(media::Draw { bounds, image, radii: Corners::default(), opacity: look.opacity(), data }));
+        }
+    }
+    true
+}
+
+fn keep_slid(s: &mut Stage, look: &impl Look, key: Vec<u32>, strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>) {
+    let origin = look.bounds().origin;
+    let mut covered = look.bounds().intersect(&s.clips[0]);
+    covered.origin -= origin;
+    let on_grid = is_on_grid(&look.bounds(), s.scale);
+    let kept = s.layers.slid.iter().position(|slid| slid.key == key);
+    let is_still = kept.is_some_and(|at| s.layers.slid[at].origin == origin);
+    let strips = if on_grid || is_still { strips } else { Vec::new() };
+    let slid = Slid { key, origin, covered, strips, painted: true };
+    match kept {
+        None => s.layers.slid.push(slid),
+        Some(at) if is_still || s.layers.slid[at].strips.is_empty() || !reaches(s.layers.slid[at].covered, covered) => s.layers.slid[at] = slid,
+        Some(at) => s.layers.slid[at].painted = true,
+    }
 }
 
 fn casts_shadow(s: &Stage, look: &impl Look) -> bool {
@@ -138,12 +224,19 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
     if count > MOST_STRIPS || count > 1. && radii.max() * count > area.size.height {
         return false;
     }
+    let own = (look.travels() && radii.max() == px(0.)).then(|| own_key(s, look)).flatten();
+    if own.as_deref().is_some_and(|key| draw_slid(s, look, key, area)) {
+        return true;
+    }
     s.replay.lose();
     let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
     s.layers.read_areas[0].push((end, area));
     let Some(pictures) = strips(area, count as usize, s.scale).map(|strip| Some((strip, read(s, strip, step, look)?))).collect::<Option<Vec<_>>>() else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
+    }
+    if let Some(key) = own {
+        keep_slid(s, look, key, pictures.clone());
     }
     for (strip, data) in pictures {
         let [left, top, right, bottom] = edges(&strip);
@@ -188,12 +281,12 @@ mod tests {
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            STAGE, begin, end, expect_single_frame, pattern,
+            STAGE, begin, end, expect_single_frame, image, pattern,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
             loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_path_stroke, loom_quad, loom_shadow, rect,
             part::{loom_part_begin, loom_part_end},
             replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
-            reset,
+            reset, soft::{loom_turn_begin, loom_turn_end},
         },
         window::staged_at,
     };
@@ -301,6 +394,239 @@ mod tests {
         assert_eq!(paint(0x808080ff), ([0x41, 0x41, 0x41, 255], 1));
         assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 1));
         assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 0));
+    }
+
+    fn picture(alpha: u8) -> Arc<RenderImage> {
+        let pixels = (0..64_u8).flat_map(|i| [i * 4, 255 - i, i * 2, if i == 9 { alpha } else { 255 }]).collect();
+        bitmap(8, 8, pixels).unwrap()
+    }
+
+    fn show(area: [f32; 4], radius: f32, opacity: f32, data: &Arc<RenderImage>) {
+        let [x, y, w, h] = area;
+        let radii = Corners { top_left: px(radius), ..Corners::default() };
+        image(media::Draw { radii, opacity, ..media::Draw::whole(rect(x, y, w, h), Arc::clone(data)) });
+    }
+
+    #[test]
+    fn only_what_shows_below_is_read() {
+        let _guard = exclusive();
+        const AREA: [f32; 4] = [20., 20., 100., 80.];
+        let (opaque, holed) = (picture(255), picture(254));
+        let round = |[x, y, w, h]: [f32; 4], r: f32, color: u32, border: f32, edge: u32| loom_quad(x, y, w, h, r, 0., 0., 0., color, border, edge);
+        let full = |color: u32| quad(0., 0., 200., 200., color);
+        let is_kept = |paint: &dyn Fn(u32)| {
+            let blend = || {
+                loom_blend(1, false);
+                round(AREA, 0., 0xd0e0f0ff, 0., 0);
+            };
+            let backdrop = || assert!(drop(20., 20., 100., 80.));
+            [&blend as &dyn Fn(), &backdrop].map(|read| {
+                start();
+                let [first, second] = [0xff0000ff, 0x0000ffff].map(|color| {
+                    paint(color);
+                    read();
+                    let data = last().data;
+                    frame();
+                    data
+                });
+                Arc::ptr_eq(&first, &second)
+            })
+        };
+        let covers: [(&str, &dyn Fn()); 6] = [
+            ("a rectangle", &|| full(0x808080ff)),
+            ("a rectangle of the same size", &|| round(AREA, 0., 0x808080ff, 0., 0)),
+            ("a picture", &|| show([0., 0., 200., 200.], 0., 1., &opaque)),
+            ("a picture of the same size", &|| show(AREA, 0., 1., &opaque)),
+            ("a rectangle below others", &|| {
+                full(0x808080ff);
+                round([30., 30., 40., 40.], 9., 0xff00ff80, 2., 0x00ff00ff);
+            }),
+            ("a clip of the same size", &|| {
+                loom_clip_push(20., 20., 100., 80.);
+                full(0x808080ff);
+                loom_clip_pop();
+            }),
+        ];
+        for (name, cover) in covers {
+            let is_same = is_kept(&|color| {
+                full(color);
+                triangle(color as u8 as f32 / 100.);
+                cover();
+            });
+            assert_eq!(is_same, [true; 2], "{name}");
+        }
+        let gaps: [(&str, &dyn Fn()); 11] = [
+            ("nothing", &|| ()),
+            ("less than a pixel short", &|| round([20.6, 20., 100., 80.], 0., 0x808080ff, 0., 0)),
+            ("a round corner", &|| round(AREA, 6., 0x808080ff, 0., 0)),
+            ("a rectangle that is not quite opaque", &|| full(0x808080fe)),
+            ("a smaller clip", &|| {
+                loom_clip_push(20., 20., 100., 79.);
+                full(0x808080ff);
+                loom_clip_pop();
+            }),
+            ("a picture with a hole", &|| show(AREA, 0., 1., &holed)),
+            ("a faint picture", &|| show(AREA, 0., 0.99, &opaque)),
+            ("a picture with a round corner", &|| show(AREA, 6., 1., &opaque)),
+            ("a mixed rectangle", &|| {
+                loom_blend(1, false);
+                full(0x808080ff);
+            }),
+            ("a faint view", &|| {
+                assert!(loom_fade_begin());
+                full(0x808080ff);
+                round([30., 30., 40., 40.], 0., 0x00ff00ff, 0., 0);
+                assert!(loom_fade_end(0.5));
+            }),
+            ("a turned view", &|| {
+                assert!(loom_turn_begin());
+                show(AREA, 0., 1., &opaque);
+                assert!(loom_turn_end(0.96, 0.28, -0.28, 0.96, 0., 0., 1.));
+            }),
+        ];
+        for (name, gap) in gaps {
+            let is_same = is_kept(&|color| {
+                full(color);
+                gap();
+            });
+            assert_eq!(is_same, [false; 2], "{name}");
+        }
+        let above: [(&str, &dyn Fn(u32)); 5] = [
+            ("a clear rectangle", &|color| if color == 0xff0000ff { full(0xffffff00) }),
+            ("a clear rectangle with a clear edge", &|color| if color == 0xff0000ff { round(AREA, 0., 0, 3., 0) }),
+            ("the edge of a clear rectangle", &|color| round(AREA, 0., 0, 3., color)),
+            ("the shadow of a clear rectangle", &|color| {
+                loom_shadow(40., 40., 40., 40., 0., 0., 0., 0., 0., 0., 4., 0., false, color);
+                round([40., 40., 40., 40.], 0., 0, 0., 0);
+            }),
+            ("a rectangle", &|color| round([40., 40., 40., 40.], 0., color, 0., 0)),
+        ];
+        for (index, (name, paint)) in above.into_iter().enumerate() {
+            let is_same = is_kept(&|color| {
+                full(0x808080ff);
+                paint(color);
+            });
+            assert_eq!(is_same, [index < 2; 2], "{name}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn what_is_left_out_changes_no_pixel() {
+        let _guard = exclusive();
+        let pictures = [picture(255), picture(254)];
+        let mut seed = 7_u32;
+        let mut pick = |count: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % count
+        };
+        let mut left_out = 0;
+        for round in 0..640 {
+            start();
+            let scale = [1., 1.25, 1.5, 2.][pick(4) as usize];
+            begin(rect(0., 0., 200., 200.), scale);
+            for _ in 0..2 + pick(7) {
+                let is_wide = pick(2) == 0;
+                let mut side = |start: f32| if is_wide { [start, 200. - 2. * start] } else { [pick(60) as f32 / 2., 90. + pick(40) as f32 / 2.] };
+                let ([x, w], [y, h]) = (side(0.), side(0.));
+                let is_clipped = pick(4) == 0;
+                if is_clipped {
+                    loom_clip_push(pick(40) as f32 / 2., pick(40) as f32 / 2., 90. + pick(90) as f32, 90. + pick(90) as f32);
+                }
+                let color = pick(256) << 24 | pick(256) << 16 | pick(256) << 8 | [0, 0x80, 0xff, 0xff][pick(4) as usize];
+                let radius = [0., 0., 0., 7.][pick(4) as usize];
+                match pick(6) {
+                    0..3 => loom_quad(x, y, w, h, radius, 0., 0., radius, color, [0., 0., 2.][pick(3) as usize], color.rotate_left(16)),
+                    3..5 => show([x, y, w, h], radius, [1., 1., 0.5][pick(3) as usize], &pictures[usize::from(pick(4) == 0)]),
+                    _ => loom_shadow(x, y, w, h, radius, 0., 0., radius, 0., 3., 5., 0., false, color),
+                }
+                if is_clipped {
+                    loom_clip_pop();
+                }
+            }
+            let place = area(rect(10., 12.5, 100. + pick(80) as f32, 100. + pick(80) as f32), scale).unwrap().map(|edge| px(edge.as_f32() / scale));
+            let step = [1., 1., 4.][pick(3) as usize];
+            STAGE.with_borrow_mut(|s| {
+                let mut group = Group::collect(&place, &s.frame.items, 0, &s.frame.stops, &s.layers.drawn, true).unwrap();
+                (group.bounds, group.fit_pixels, group.is_sharp) = (place, true, step == 1.);
+                let size = [place.size.width, place.size.height].map(|side| (f32::from(side) * scale / step - 0.01).ceil() as u32);
+                let [whole, less] = [false, true].map(|is_less| {
+                    let count = group.parts.len();
+                    if is_less {
+                        group.leave_out_unseen(scale / step);
+                        assert_eq!(group.parts.len(), group.areas.len());
+                    }
+                    left_out += count - group.parts.len();
+                    group.draw_sized(size, scale / step, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, step == 1.).unwrap()
+                });
+                let apart = whole.data().chunks(4).zip(less.data().chunks(4)).filter(|(a, b)| a != b).count();
+                assert_eq!(apart, 0, "round {round}");
+            });
+        }
+        assert!(left_out > 600, "{left_out}");
+        reset();
+    }
+
+    fn page(x: f32, width: f32, scale: f32, gradient: &Arc<RenderImage>) -> Vec<media::Draw> {
+        begin(rect(0., 0., 200., 200.), scale);
+        quad(0., 0., 200., 200., 0x102030ff);
+        show([x, 0., width, 200.], 0., 1., gradient);
+        let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let pixels = (0..64_u8).flat_map(|i| [0, 0, 0, i * 4]).collect();
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+        let (bounds, tile) = (rect(x, 0., width, 200.), rect(x, 0., 16., 16.));
+        assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds, radii: Corners::default(), tile, columns: 8, opacity: 1., id: 1, picture }));
+        let drawn = STAGE.with_borrow_mut(|s| {
+            let drawn = s.frame.items.iter().skip(2).filter_map(|item| match &item.shape {
+                Shape::Image(draw) => Some(media::Draw { data: draw.data(), ..*draw }),
+                _ => None,
+            }).collect::<Vec<_>>();
+            s.layers.sweep(|_| {});
+            drawn
+        });
+        drawn
+    }
+
+    fn seen(draws: &[media::Draw]) -> Vec<[u8; 4]> {
+        let mut pixels = Vec::new();
+        for y in 0..200 {
+            for x in 0..200 {
+                let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                if let Some(draw) = draws.iter().find(|draw| draw.bounds.contains(&gpui::point(px(x), px(y)))) {
+                    pixels.push(at(draw, x, y));
+                }
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn a_sliding_page_keeps_its_blended_wallpaper() {
+        let _guard = exclusive();
+        let (gradient, other) = (picture(255), picture(255));
+        let slide = [60., 47., 31., 9., 0., -13., -37.];
+        let anew = slide.map(|x| {
+            start();
+            seen(&page(x, 120., 1., &gradient))
+        });
+        start();
+        let first = page(80., 120., 1., &gradient).remove(0).data;
+        for (x, anew) in slide.into_iter().zip(anew) {
+            let draws = page(x, 120., 1., &gradient);
+            assert!(Arc::ptr_eq(&draws[0].data, &first), "at {x}");
+            assert_eq!(seen(&draws), anew, "at {x}");
+        }
+        for x in [-33.3, -41.7, -0.1] {
+            assert!(Arc::ptr_eq(&page(x, 120., 1., &gradient)[0].data, &first), "at {x}");
+        }
+        let between = page(20.3, 120., 1., &gradient).remove(0);
+        assert!(Arc::ptr_eq(&between.data, &first));
+        assert_eq!(edges(&between.image), [20., 0., 140., 200.]);
+        for (name, x, width, scale, gradient) in [("size", 20., 110., 1., &gradient), ("scale", 20., 120., 2., &gradient), ("colors", 20., 120., 1., &other)] {
+            let draws = page(x, width, scale, gradient);
+            assert!(!Arc::ptr_eq(&draws[0].data, &first), "{name}");
+        }
+        reset();
     }
 
     #[test]

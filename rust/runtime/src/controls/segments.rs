@@ -271,6 +271,8 @@ pub enum Touch {
     Press(Point),
     Drag(Point),
     Release(Point),
+    Scroll(f64),
+    Reveal(usize),
     Cancel,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -549,6 +551,12 @@ impl Segments {
             Touch::Press(_) => Change::None,
             Touch::Drag(p) => self.drag(p),
             Touch::Release(p) => self.release(p).1,
+            Touch::Scroll(distance) => self.wheel(distance, 0., false).unwrap_or(Change::None),
+            Touch::Reveal(index) if self.layout.maximum > 0. => {
+                self.reveal(index as f64);
+                Change::Layout
+            }
+            Touch::Reveal(_) => Change::None,
             Touch::Cancel => self.cancel(),
         }
     }

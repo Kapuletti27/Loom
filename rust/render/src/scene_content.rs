@@ -4,7 +4,7 @@ use crate::{
     runtime::{Display, DisplayLayer, Op},
 };
 use loom_runtime::{
-    display::{Command, Scene, Step},
+    display::{Command, Effect, KeptCommands, KeptRange, Scene, Step},
     layout::tree::Kind,
 };
 
@@ -82,7 +82,8 @@ impl FieldLabels {
 
 pub(crate) fn visit_text(
     display: &Display,
-    mut visit: impl FnMut(&DisplayLayer, Op) -> Result<(), Error>,
+    kept: &[KeptRange],
+    mut visit: impl FnMut(&DisplayLayer, Op, u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !display.is_complete()
         || display.layers.len() > crate::list::MAX_COMMANDS
@@ -91,19 +92,26 @@ pub(crate) fn visit_text(
         return Err(Error::Limit);
     }
     let Some(scene) = display.drawing() else {
-        return super::page_paint::visible_ops(display, visit);
+        return super::page_paint::visible_ops(display, |index, layer, op| visit(layer, op, index, None));
     };
     if scene.commands.len() > crate::list::MAX_COMMANDS {
         return Err(Error::Limit);
     }
     let fields = FieldLabels::read(scene, display)?;
-    for &Command {
-        element,
-        instance,
-        step,
-    } in &scene.commands
-    {
+    let mut kept = KeptCommands::new(kept);
+    let mut end_of_copy = 0;
+    let mut copied = None;
+    let mut hidden_until = 0;
+    for (at, &Command { element, instance, step }) in scene.commands.iter().enumerate() {
         let (frame, op) = match step {
+            Step::Group { effect: Effect::Replica { .. }, end } => {
+                end_of_copy = end_of_copy.max(end as usize);
+                continue;
+            }
+            Step::Group { effect: Effect::Opacity(by), end } if by <= 0.001 => {
+                hidden_until = hidden_until.max(end as usize);
+                continue;
+            }
             Step::Content(op @ Op::Text { frame, .. }) => (frame, op),
             Step::Control {
                 kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
@@ -114,15 +122,18 @@ pub(crate) fn visit_text(
             },
             _ => continue,
         };
+        if at < end_of_copy && !copied.get_or_insert_with(std::collections::HashSet::new).insert((instance, element)) {
+            continue;
+        }
         let layer = DisplayLayer {
             element,
             instance,
             frame,
             clip: frame,
-            opacity: 1.,
+            opacity: if at < hidden_until { 0. } else { 1. },
             ops: 0,
         };
-        visit(&layer, op)?;
+        visit(&layer, op, at as u32, kept.before(at as u32))?;
     }
     Ok(())
 }

@@ -14,14 +14,16 @@ mod ticks;
 mod tooltip;
 mod types;
 
-pub use data::{ChartData, Series};
+pub use data::{ChartData, Samples, Series};
 pub use number::{currency_detail, detail_number, scale_number, usd};
-pub use pie::{PieSlice, hit_pie, pie_slices, zoom_window};
+pub use pie::{
+    PieCircle, PieSlice, SlicePlace, cut_pie, hit_angles, hit_pie, pie_slices, weight_at, zoom_window,
+};
 pub use pie_model::{
     CountUp, Hover, Life, PARTICLE_COUNT, PARTICLE_DELAY, PARTICLE_INSTANCES, PARTICLE_LEAD, PIE_SIDE, PieCount,
     PieItem, PieLayout, SHADE_BRIGHTNESS, SHADE_STOPS, Sector, Track, ease_in_out, shade_amount, simulate, tracks,
 };
-pub use plot::{PlotInput, PlotLayout, Point, Rect, SeriesPath, Shape, Size};
+pub use plot::{NextShape, PlotInput, PlotLayout, Point, Rect, SeriesPath, Shape, Size};
 pub use plot_state::{PlotKey, PlotPlan, PlotState, StrokeStyle, TooltipKey, quantized_stamp};
 pub use sample::{BarBucket, StackedBands, column_runs, column_samples, decimate_bars, decimate_stacked, sample_runs};
 pub use scale::{
@@ -30,7 +32,7 @@ pub use scale::{
 };
 pub use ticks::{
     DateStyle, Label, RangeTitle, TickLabel, XTicks, YTick, YTicks, detail_date, range_title, resolved_x_format,
-    vertical_ticks, x_label, x_tick_indices,
+    vertical_ticks, x_label, x_tick_indices, x_ticks,
 };
 pub use tooltip::{Ink, Mark, Tone, Tooltip, TooltipDrawing, TooltipLayout, TooltipRow};
 pub use types::{

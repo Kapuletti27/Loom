@@ -253,6 +253,21 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeldKind {
+    Row,
+    Drag,
+    View,
+}
+
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub kind: HeldKind,
+    pub instance: u32,
+    pub moved: f64,
+    pub samples: Vec<(f64, f64)>,
+}
+
 #[derive(Default)]
 pub struct Stream {
     pub samples: SwipeSamples,
@@ -401,3 +416,7 @@ pub fn edge_claims(edge: Option<f64>, place: impl FnOnce() -> (f64, f64)) -> boo
 #[cfg(test)]
 #[path = "swipe_tests.rs"]
 mod tests;
+
+pub fn view_direction(distance: f64, enabled: bool, rtl: bool) -> Option<i32> {
+    (enabled && distance.abs() > 50.).then_some(if (distance > 0.) != rtl { -1 } else { 1 })
+}

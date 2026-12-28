@@ -1261,6 +1261,103 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
 }
 
 #[test]
+fn a_picture_beside_a_blend_turns_with_its_group() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageLayout, PageSurface, Size};
+    struct RedBlue<'a>(&'a PageLayout, u32);
+    impl loom_render::runtime::Bindings for RedBlue<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+        fn picture(&self, _: &DisplayLayer, frame: Frame) -> Result<Picture, Error> {
+            let shape = BoxShape { frame, ..Default::default() };
+            Ok(Picture { handle: self.1, time: 0., shape, image: frame, tint: None, opacity: 1., grows: 1. })
+        }
+    }
+    let mirrored = concat!(
+        "4c4f4f4d040003000170086d756c7469706c790000000000030400031d0005010a0003500b000350000400041d0005010a000328",
+        "0b000328560005020002000292000301930003020200010200000700",
+    );
+    let tilted = concat!(
+        "4c4f4f4d060006000170086d756c7469706c7904617869730576616c75650179010203040000000000030400031d0005010a0003",
+        "500b000350000400041d0005010a0003280b00032856000502000200014e00080005050378020001020000070000",
+    );
+    let _guard = media::tests::exclusive();
+    let (none, red, blue) = ([0, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]);
+    let decoded = resources::DecodedPicture::rgba(2, 1, &[red, blue].concat()).unwrap();
+    let mut capture = Capture::open(40., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+    let pages = [
+        (1, mirrored, vec![(5, blue), (34, red)]),
+        (2, tilted, vec![(5, none), (13, red), (26, blue), (34, none)]),
+    ];
+    for (display, hex, colors) in pages {
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let resources = RedBlue(snapshot.layout, decoded.handle().unwrap());
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        let shown = capture.render(Revision { session: 1, display, resources: 1 }, Input::Runtime(frame)).unwrap().unwrap();
+        for (x, color) in colors {
+            assert_eq!(shown.get_pixel(x, 20).0, color, "page {display}, x {x}");
+        }
+    }
+}
+
+#[test]
+fn a_turned_view_in_one_that_stands_between_pixels_lies_where_swift_draws_it() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Grid, Page, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct Layout<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for Layout<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = concat!(
+        "4c4f4f4d0600060005616e676c6503746f7007236666666666660a746f704c656164696e6709706978656c536e61700101050002",
+        "010400000000008066400204000000000000244000020101000101010003110007110005030a0003100b000310fc00012f01002c",
+        "0003082d00030800020006020005040a0003200b000320fc00012c0003082d01010100020003020005040a0003300b0003440101",
+        "02000008000200",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut display = 0;
+    let mut ends = |scale: f64, angle: f64, top: f64| {
+        display += 1;
+        let state = [(0, angle), (1, top)].map(|(slot, value)| (SlotId(slot), StateInput::Double(value)));
+        let surface = PageSurface {
+            viewport: Size { width: 24., height: 34. },
+            grid: Grid { factor: 1., backing: scale },
+            ..Default::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &state, &[], surface, &mut DesktopMeasurer::new(scale)).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let resources = Layout(snapshot.layout);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        let mut capture = Capture::open(24., 34., scale as f32).unwrap();
+        let shown = capture.render(Revision { session: 1, display, resources: 1 }, Input::Runtime(frame)).unwrap().unwrap();
+        let column = (0..shown.height()).map(|y| (y, shown.get_pixel((12. * scale) as u32, y).0[2]));
+        let inked: Vec<_> = column.filter(|&(_, ink)| ink > 0).collect();
+        [inked[0], inked[inked.len() - 1]]
+    };
+    for (scale, angle, top, swift) in [
+        (1.25, 180., 10., [(17, 128), (27, 128)]),
+        (1.25, 180., 9., [(16, 191), (26, 64)]),
+        (1.25, 20., 10., [(17, 178), (28, 1)]),
+        (1.25, 20., 9., [(16, 227), (26, 192)]),
+        (1.25, 180., 8., [(15, 255), (24, 255)]),
+        (1.25, 20., 8., [(14, 35), (25, 129)]),
+        (1.25, 0., 10., [(17, 128), (27, 128)]),
+        (1.5, 180., 10., [(21, 255), (32, 255)]),
+        (1.5, 20., 10., [(20, 52), (33, 157)]),
+    ] {
+        assert_eq!(ends(scale, angle, top), swift, "{scale}x, turned by {angle}, at {top}");
+    }
+}
+
+#[test]
 fn bitmap_blur_expands_the_image_before_compositing() {
     use loom_render::drawing::Effect;
     assert!(picture_has_shape(Effect::Blur(1.), false, 0.7, |shape| {
@@ -1333,6 +1430,50 @@ fn bare_path_mask_fill_applies_canvas_alpha() {
         })
         .expect("path mask item");
     assert_eq!(alpha, (0.42_f64 * 255.0).round() as u32);
+}
+
+#[test]
+fn a_quote_of_a_faded_text_rounds_its_colors_only_once() {
+    use super::super::super as host;
+    use loom_render::{page_text::QuoteBox, quote_bar::QuoteBar};
+    struct Quoted([QuoteBox; 1]);
+    impl loom_render::runtime::Bindings for Quoted {
+        fn text(&self, _: &DisplayLayer, _: Frame, _: Rgba, _: Align) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_quotes(&self, _: &DisplayLayer) -> Result<&[QuoteBox], Error> {
+            Ok(&self.0)
+        }
+    }
+    let frame = Frame { x: 0., y: 0., width: 60., height: 40. };
+    let blue = |alpha| [0., 0., 1., alpha];
+    let resources = Quoted([QuoteBox {
+        frame,
+        fill: blue(0.1),
+        header: Some(blue(0.18)),
+        bar: QuoteBar::new(blue(0.9), Some(blue(0.2)), None),
+    }]);
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { element: 0, instance: 0, frame, clip: frame, opacity: 1., ops: 0 });
+    display.ops.push(Op::Text { frame, color: [1.; 4], align: Align::Start });
+    let _capture = Capture::open(60., 40., 1.).unwrap();
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 60., 40.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    let input = RuntimeFrame { display: &display, resources: &resources };
+    runtime_batch::draw(&mut batch, input, &display.layers[0], &display.ops, 0.25, None).unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let alphas: Vec<_> = built
+        .items()
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Quad(_, _, Fill::Solid(color), _, _) | Shape::Path(_, Fill::Solid(color)) => Some((color.a * 255.).round() as u32),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(alphas, [6, 11, 11, 57, 57, 57]);
 }
 
 #[test]
@@ -1704,6 +1845,90 @@ fn built_in_shader_fills_draw_without_a_document_picture() {
 }
 
 #[test]
+fn a_wallpaper_pattern_is_drawn_over_its_tiles_like_swift() {
+    use super::super::super as host;
+    use crate::desktop::{blend::Blend, glass::{loom_glass_supported, set_window_effects}};
+    use loom_render::drawing::{Command as SceneCommand, Pattern, Scene, Shell, Step};
+    use loom_render::page_images::ImageAsset;
+    use loom_render::runtime::Size;
+    struct Wall(Option<ImageAsset>);
+    impl loom_render::runtime::Bindings for Wall {
+        fn pattern_image(&self, pattern: u32) -> Option<&ImageAsset> {
+            self.0.as_ref().filter(|_| pattern == 0)
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let effects = loom_glass_supported();
+    set_window_effects(true);
+    let decoded = resources::DecodedPicture::rgba(3, 5, &[128u8; 60]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let mut resources = Wall(Some(ImageAsset {
+        handle,
+        size: Size { width: 300., height: 500. },
+        tint: None,
+        time: 0.,
+        grows: 1.,
+        viewport: None,
+    }));
+    let frame = Frame { x: 10., y: 20., width: 700., height: 500. };
+    let shell = Shell { frame: Frame { width: 640., ..frame }, radii: [8.; 4], smooth: false };
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand { element: 0, instance: 0, step: Step::Pattern { shell, pattern: 0, frame } });
+    scene.patterns.push(Pattern { name: None, size: None, tiled: true, blends: true, opacity: 0.5, from_bottom: true });
+    let display = Display::default();
+    let paint = |scene: &Scene, resources: &Wall, t: Affine| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 2000., 2000.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(&mut batch, RuntimeFrame { display: &display, resources }, scene, t, 0.5).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    let place = Affine { a: 2., d: 2., tx: 4., ty: 5., ..Affine::IDENTITY };
+    let blended = paint(&scene, &resources, place);
+    let [item] = blended.items() else { panic!("one blended pattern") };
+    let Shape::Pattern(pattern) = &item.shape else { panic!("one blended pattern") };
+    assert!(pattern.blend == Blend::new(8, false).unwrap());
+    assert_eq!(pattern.bounds, rect(24., 45., 1280., 1000.));
+    assert_eq!(pattern.tile, rect(24., 45., 600., 1000.));
+    assert_eq!((pattern.columns, pattern.opacity, f32::from(pattern.radii.top_left)), (3, 0.25, 16.));
+    assert!(paint(&scene, &resources, Affine { a: 0., b: 1., c: -1., d: 0., tx: 900., ty: 0. }).items().is_empty());
+
+    scene.patterns[0].blends = false;
+    let plain = paint(&scene, &resources, place);
+    let tiles: Vec<_> = plain
+        .items()
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Image(draw) => Some((draw.image, draw.opacity)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles, [24., 624., 1224.].map(|x| (rect(x, 45., 600., 1000.), 0.5)));
+
+    scene.patterns[0].tiled = false;
+    scene.patterns[0].size = Some([50., 50.]);
+    let whole = paint(&scene, &resources, Affine::IDENTITY);
+    let [Item { shape: Shape::Image(draw), .. }] = whole.items() else { panic!("one picture over the whole frame") };
+    assert_eq!(draw.image, rect(10., -80., 700., 700.));
+    resources.0 = None;
+    assert!(paint(&scene, &resources, place).items().is_empty());
+
+    let path = std::env::temp_dir().join("loom-awaited-pattern.png");
+    image::RgbaImage::new(3, 5).save(&path).unwrap();
+    let handle = media::loom_image_open(char_p::new(path.to_string_lossy().into_owned()).as_ref());
+    resources.0 = Some(ImageAsset { handle, size: Size { width: 300., height: 500. }, tint: None, time: 0., grows: 1., viewport: None });
+    scene.patterns[0].blends = true;
+    AWAITS_PICTURE.set(false);
+    assert!(paint(&scene, &resources, place).items().is_empty());
+    assert!(AWAITS_PICTURE.replace(false));
+    std::fs::remove_file(path).unwrap();
+    set_window_effects(effects);
+}
+
+#[test]
 fn a_hosted_picture_stays_with_the_group_that_leaves() {
     use loom_render::list::Trust;
     use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
@@ -1797,12 +2022,91 @@ fn leaving_pixels(page: &str, steps: &[(f64, &[u32])], at: [u32; 2]) -> Vec<[u8;
 }
 
 #[test]
+fn a_view_leaves_in_its_place_inside_a_child_of_a_mirrored_group_with_a_blend() {
+    let see_through = concat!(
+        "4c4f4f4d040008000573686f776e072330303030303007236666303030300e7c666164652f312f6c696e6561720a746f704c6561",
+        "64696e670723666666666666086d756c7469706c790001010200010101000008110003110005020a0003500b0003500011000411",
+        "0005030a0003280b000350330005040013000001010f00012601000102020004020005050a0003280b0003501600040000000000",
+        "00e03f0103110003110005060a0003500b00035000020001560005070105020005020005050a0003500b00035092000301930003",
+        "02030004060700000700",
+    );
+    let cut = concat!(
+        "4c4f4f4d040008000573686f776e072330303030303007236666303030300e7c666164652f312f6c696e6561720a746f704c6561",
+        "64696e670723666666666666086d756c7469706c790001010200010101000008110003110005020a0003500b0003500011000411",
+        "0005030a0003280b000350330005040013000001010f00012601000102020004020005050a0003280b0003502a00020103110003",
+        "110005060a0003500b00035000020001560005070105020005020005050a0003500b000350920003019300030203000406070000",
+        "0700",
+    );
+    let steps: [(f64, &[u32]); 2] = [(1., &[0]), (1.5, &[])];
+    for (page, red) in [(see_through, 64_u8), (cut, 128)] {
+        let [left, right] = [10, 30].map(|x| leaving_pixels(page, &steps, [x, 20])[2][0]);
+        assert!(left == 0 && right.abs_diff(red) <= 1, "{left} {right} {red}");
+    }
+}
+
+#[test]
+fn the_light_of_a_moving_mask_goes_on_while_its_view_leaves() {
+    let page = concat!(
+        "4c4f4f4d040007000573686f776e0723666666666666077368696d6d65720e7c666164652f322f6c696e65617207233030303030",
+        "3002676f0001010200020101000201000500010100000104110005110005020a0003500b0003504f000503330005040013000001",
+        "000f000126010001010200030a0003500b0003501100050501020301060000000700",
+    );
+    for x in [10, 20, 30] {
+        let [stays, leaves] = [&[][..], &[0]].map(|gone| leaving_pixels(page, &[(1., gone), (1.5, &[]), (2.4, &[])], [x, 20]));
+        for (at, opacity) in [(2, 0.75), (3, 0.3)] {
+            let [stays, leaves] = [stays[at][0], leaves[at][0]];
+            assert!(stays > 80 && leaves.abs_diff((f64::from(stays) * opacity).round() as u8) <= 1, "{x} {at} {stays} {leaves}");
+        }
+    }
+}
+
+#[test]
+fn a_gradient_mixes_with_what_is_below_it() {
+    let page = concat!(
+        "4c4f4f4d06000700072366663030303005616e676c6506636f6c6f72730723383038303830116d756c7469706c79426c656e644d",
+        "6f64650a746f704c656164696e6701020203000000000003110003110005010a0003500b000350001100044b00080003b4010602",
+        "050405040a0003280b000350560005050002000102000506020001020000070000",
+    );
+    let [mixed, beside] = [10, 30].map(|x| leaving_pixels(page, &[], [x, 20])[0]);
+    assert_eq!((mixed, beside), ([128, 0, 0, 255], [255, 0, 0, 255]));
+}
+
+#[test]
 fn views_that_leave_one_after_the_other_keep_the_order_of_the_page() {
     let page = "4c4f4f4d06000800056669727374067365636f6e6407236666303030300e7c666164652f312f6c696e65617207233030303066660a746f704c656164696e67137374727563747572616c416e696d6174696f6e01010700020102020200020101000101010007110004110005030a0003280b000328330005040013000001000f00012601000101110004110005050a0003280b000328330005040013000001030f00012601010104020003020005060a0003500b0003500202050600000800030000";
     let together = leaving_pixels(page, &[(1., &[0, 1]), (1., &[]), (1.5, &[])], [5, 5]);
     let apart = leaving_pixels(page, &[(1., &[1]), (1., &[0]), (1.5, &[])], [5, 5]);
     assert_eq!(apart, together);
     assert!(apart[3][2] > apart[3][0], "{apart:?}");
+}
+
+#[test]
+fn a_view_that_leaves_with_a_blur_too_weak_to_draw_is_sharp() {
+    let page = "4c4f4f4d06000800056669727374067365636f6e6407236666303030300e7c666164652f312f6c696e65617207233030303066660a746f704c656164696e67137374727563747572616c416e696d6174696f6e01010700020102020200020101000101010007110004110005030a0003280b000328330005040013000001000f00012601000101110004110005050a0003280b000328330005040013000001030f00012601010104020003020005060a0003500b0003500202050600000800030000";
+    let page = page.replace("0e7c666164652f312f6c696e656172", "167c666164652f312f6c696e6561722b626c7572302e35");
+    let [shown, _, leaving] = leaving_pixels(&page, &[(1., &[1]), (1.02, &[])], [5, 5])[..] else { panic!() };
+    assert_eq!(shown, [0, 0, 255, 255]);
+    assert!((4..=6).contains(&leaving[0]) && (249..=251).contains(&leaving[2]), "{leaving:?}");
+}
+
+#[test]
+fn the_edge_of_a_rounded_mask_that_moves_with_keyframes_lies_between_two_pixels() {
+    let inside = "4c4f4f4d06000900026f6e0723666666666666086475726174696f6e0a6d61736b4865696768740a6d61736b526164697573096d61736b5769647468072330303030303002676f0104030405060001010100010201000500010100000002110004110005020a0003500b0003504800080004000000000000e03f0602033c032a0602030803080602033c032a000200030a0003500b000350110005070100010108000000070000";
+    let outside = "4c4f4f4d06000a00026f6e0723666666666666086475726174696f6e0a6d61736b4865696768740a6d61736b496e766572740a6d61736b526164697573096d61736b5769647468072330303030303002676f010503040506070001010100010201000500010100000002110004110005020a0003500b0003504800080004000000000000e03f0602033c032a020602030803080602033c032a000200030a0003500b000350110005080100010109000000070000";
+    for (page, shown) in [(inside, [0, 128, 255_u8]), (outside, [255, 128, 0])] {
+        let row = [8, 9, 10].map(|x| leaving_pixels(page, &[(2., &[])], [x, 20])[1][0]);
+        assert!(row.iter().zip(shown).all(|(a, b)| a.abs_diff(b) <= 2), "{row:?} {shown:?}");
+    }
+}
+
+#[test]
+fn a_moving_mask_leaves_the_views_after_it_and_those_that_leave_inside_it_in_place() {
+    let beside = "4c4f4f4d060009000573686f776e0723666666666666086475726174696f6e0a6d61736b4865696768740a6d61736b526164697573096d61736b5769647468072366663030303002676f0104030405060001010200010201000500010100000003110004110005020a0003500b0003504800080004000000000000e03f0602033c032a0602030803080602033c032a00110005110005070a0003140b0003142c00031e2d00031e000200030a0003500b000350160004000000000000e03f020001020108000000070000";
+    let [red, green, blue, _] = leaving_pixels(beside, &[(2., &[])], [35, 35])[1];
+    assert!(red.abs_diff(128) <= 1 && (green, blue) == (0, 0), "{red} {green} {blue}");
+    let inside = "4c4f4f4d06000a000573686f776e07236666666666660e7c666164652f312f6c696e6561720723303030306666086475726174696f6e0a6d61736b4865696768740a6d61736b526164697573096d61736b576964746802676f0104050607080001010200020101000201000500010100000104110004110005020a0003500b000350330005030013000001000f000126010001010200040a0003500b000350110005044800080004000000000000e03f0602033c032a0602030803080602033c032a0102030109000000070000";
+    let [red, green, blue, _] = leaving_pixels(inside, &[(2., &[]), (2., &[0]), (2.5, &[])], [20, 20])[3];
+    assert!(red.abs_diff(128) <= 1 && green == red && blue == 255, "{red} {green} {blue}");
 }
 
 #[test]
@@ -1814,12 +2118,78 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
 }
 
 #[test]
-fn what_moves_inside_a_view_that_leaves_before_it_was_shown_keeps_moving() {
+fn what_changed_inside_a_view_that_leaves_before_it_was_shown_is_at_its_new_place() {
     let page = "4c4f4f4d06000b000573686f776e057374696c6c0723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e67076f7061636974790e7c666164652f312f6c696e656172137374727563747572616c416e696d6174696f6e03020405020508010a0002010202020002050101080400030007050003280101000005110005110005030a0003140b0003146901002b0008000506030200020005020005070a0003500b00032848000801030206020300030233000509010013000001010f00012601010102020003020005070a0003500b00035001030400000802030000";
     let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
-    let [left, reached] = [5, 15].map(|x| leaving_pixels(page, &steps, [x, 5]));
-    assert_eq!((left[3][0], reached[2][0]), (0, 0), "{left:?} {reached:?}");
+    let [passed, reached] = [15, 25].map(|x| leaving_pixels(page, &steps, [x, 5]));
+    assert_eq!((passed[3][0], reached[2][0]), (0, 0), "{passed:?} {reached:?}");
     assert!((63..=65).contains(&reached[3][0]), "{reached:?}");
+}
+
+#[test]
+fn what_moves_inside_a_view_that_leaves_a_small_container_moves_as_little_as_there() {
+    let page = "4c4f4f4d060009000573686f776e046e6561720723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e670e7c666164652f312f6c696e6561720102040500020102020200030501010804000314070500033c050101080400030007050003280101000006110005110005030a01000b0003506901012b0008000506030200020004020005070a0003500b00035033000508010013000001010f00012601020102020004020005070a0003500b0003502e0004000000000000e03f0103020003020005070a0003500b0003500104050000070000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
+    let [left, reached, beyond] = [12, 20, 28].map(|x| leaving_pixels(page, &steps, [x, 20])[3][0]);
+    assert_eq!((left, beyond), (0, 0), "{reached}");
+    assert!((127..=128).contains(&reached), "{reached}");
+}
+
+#[test]
+fn a_clip_inside_a_view_that_leaves_goes_on_with_the_view_it_belongs_to() {
+    let page = concat!(
+        "4c4f4f4d06000b000573686f776e046e65617207236666303030300a746f704c656164696e67056375727665086475726174696f",
+        "6e066c696e6561720d666164652f312f6c696e6561720723303030303030137374727563747572616c416e696d6174696f6e0202",
+        "0506010a000201020202000405010108040003000705000320050101080400030007050003100501010804000310070500033001",
+        "01000013110003110005030a00033c0b00031000020007020005040a0003100b000310130003002a00022b000800050703026901",
+        "000100110003110005030a00033c0b00031000020007020005040a0003100b000310130003002a00022b00080005070302690101",
+        "0102020006020005040a0003200b0003102a00026901002b000800050703020103110003110005030a00033c0b00031000020006",
+        "020005040a01020b000310130003002a00022b000800050703020105110003110005030a00033c0b00031000020007020005040a",
+        "0003100b000310130003082a00022b000800050703026901000107000005010003000a0003500b00034002000504330005080401",
+        "04060813000001090f0001260103010a110003110005030a00033c0b00031000020007020005040a0003100b000310130003002a",
+        "00022b00080005070302690100010c0200040a0003500b0003100200050433000508010d130000010e0f0001260103010f020005",
+        "020005040a0003200b0003102a0002670003400110020004020005040a0003500b00035011000509020b111200000801030200",
+    );
+    let moving: [(f64, &[u32]); 3] = [(1., &[1]), (1.5, &[0]), (1.75, &[])];
+    let still: [(f64, &[u32]); 2] = [(1., &[0]), (1.25, &[])];
+    let red = |steps: &[(f64, &[u32])], at| leaving_pixels(page, steps, at).last().unwrap()[0];
+    let shown = [[18, 4], [24, 12], [18, 20], [16, 28], [14, 36]].map(|at| red(&moving, at));
+    let cut = [[10, 4], [16, 12], [21, 20], [21, 28], [17, 36]].map(|at| red(&moving, at));
+    let rest = [[4, 4], [4, 12], [4, 20], [4, 28], [9, 4], [9, 20]].map(|at| red(&still, at));
+    let corner = red(&moving, [19, 28 - 4]);
+    assert_eq!((shown, cut, rest), ([191; 5], [0; 5], [191, 191, 191, 191, 0, 0]));
+    assert!(corner < 128, "{corner}");
+}
+
+#[test]
+fn a_clip_inside_a_view_that_leaves_keeps_to_its_own_content_beside_a_swap_or_a_turned_group() {
+    let swap = concat!(
+        "4c4f4f4d06000e000573686f776e046e6561720723303030306666072330306666303007236666303030300a746f704c65616469",
+        "6e67056375727665086475726174696f6e066c696e65617204666164650d666164652f312f6c696e656172072330303030303013",
+        "7374727563747572616c416e696d6174696f6e02020708010d000201020202000301010105010108040003000705000320010100",
+        "0010110003110005030a0003080b000320001300000100110003110005040a0003080b0003200013000001020f00012601000201",
+        "03110003110005050a00033c0b00031000020007020005060a0003100b0003102a00026901012b00080005090302670003080105",
+        "0200040a0003500b000320020005069500050a020406110003110005050a00033c0b00031000020006020005060a0003100b0003",
+        "102a00026901012b000800050903020108110003110005050a00033c0b00031000020006020005060a0003100b0003102a000269",
+        "01012b00080005090302010a000005010003000a0003500b000340020005063300050b0307090b130000010c0f0001260102010d",
+        "020004020005060a0003500b0003501100050c010e0f00000801030200",
+    );
+    let group = concat!(
+        "4c4f4f4d06000b000573686f776e046e65617207236666303030300a746f704c656164696e67056375727665086475726174696f",
+        "6e066c696e6561720d666164652f312f6c696e6561720723303030303030137374727563747572616c416e696d6174696f6e0202",
+        "0506010a000201020202000205010108040003000705000320010100000b110003110005030a00033c0b00031000020006020005",
+        "040a0003100b0003102a00026901002b000800050703020100110003110005030a00033c0b00031000020007020005040a000310",
+        "0b0003102a00026901002b000800050703026700032001020200040a0003500b000330020005042f000308020103110003110005",
+        "030a00033c0b00031000020006020005040a0003100b0003102a00026901002b000800050703020105000005010003000a000350",
+        "0b000340020005043300050802040613000001070f00012601010108020004020005040a0003500b0003501100050901090a0000",
+        "0801030200",
+    );
+    let steps: [(f64, &[u32]); 4] = [(1., &[1]), (1.02, &[]), (1.02, &[0]), (1.27, &[])];
+    let beside = [[11, 20], [11, 28], [15, 20], [2, 28]].map(|at| leaving_pixels(swap, &steps, at)[4][0]);
+    assert_eq!(beside, [191, 191, 0, 0]);
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1.5, &[]), (1.5, &[0])];
+    let turned = [[12, 4], [12, 20], [12, 28]].map(|at| leaving_pixels(group, &steps, at)[3][0]);
+    assert_eq!(turned, [255; 3]);
 }
 
 #[test]
@@ -1830,4 +2200,106 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_growing_too() {
     let outside = leaving_pixels(page, &steps, [4, 4]);
     assert!((63..=65).contains(&inside[2][0]), "{inside:?}");
     assert_eq!((inside[1][0], outside[2][0], inside[3][0]), (0, 0, 0), "{inside:?} {outside:?}");
+}
+
+#[test]
+fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
+    use super::super::super as host;
+    let frame = Frame { x: 8., y: 4., width: 54., height: 18. };
+    let direct = |t: Affine| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 96., 72.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let mut shown = Vec::new();
+        scene_batch::posed(&mut batch, [frame.x, frame.y], t, 0.5, |_, t, opacity| {
+            shown.push((t, opacity));
+            Ok(())
+        })
+        .unwrap();
+        host::end();
+        host::swap(&mut local);
+        shown == [(t, 0.5)]
+    };
+    let zoom = Affine { a: 0.7, d: 0.7, ..Affine::IDENTITY };
+    assert!(direct(zoom));
+    assert!(!direct(Affine { d: 1., ..zoom }));
+    assert!(!direct(Affine { b: 0.2, ..zoom }));
+    assert!(direct(Affine::IDENTITY));
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn a_nearest_picture_stays_sharp_when_it_or_its_group_is_scaled() {
+    use loom_render::bindings::{PageScene, Prepared};
+    use loom_render::list::Trust;
+    use loom_render::page_images::{ImageAsset, PageImages};
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let _guard = media::tests::exclusive();
+    let colors = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
+    let decoded = resources::DecodedPicture::rgba(2, 2, &colors.concat()).unwrap();
+    let handle = decoded.handle().unwrap();
+    let image = "4c4f4f4d0400040004646f7473076e65617265737407737472657463680000000000";
+    let pages = [
+        ("own", "020400061d000501fb0005027e0005030a0003140b0003142e000306000000020a0003500b00035001000100000700"),
+        ("group", "030400051d000501fb0005027e0005030a0003140b000314000000012e00030601000000020a0003500b00035001010200000700"),
+    ];
+    for (name, tail) in pages {
+        let hex = format!("{image}{tail}");
+        let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        for scale in [1_f32, 2.] {
+            let mut measure = DesktopMeasurer::new(f64::from(scale));
+            let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..PageSurface::default() };
+            surface.grid.backing = f64::from(scale);
+            let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut images = PageImages::default();
+            images
+                .prepare(&snapshot, Affine::IDENTITY, |_| {
+                    Ok(Some(ImageAsset { handle, size: Size { width: 2., height: 2. }, tint: None, time: 0., grows: 1., viewport: None }))
+                })
+                .unwrap();
+            let revision = Revision::from(&snapshot);
+            let scene = PageScene::new(&snapshot, Prepared { image_rows: Some((&images, revision)), ..Default::default() });
+            let shot = Capture::open(40., 40., scale).unwrap().render(revision, scene.frame()).unwrap().unwrap();
+            let quarter = (15. * scale).powi(2) as usize;
+            let counts = colors.map(|color| shot.pixels().filter(|p| p.0 == color).count());
+            assert_eq!(counts, [quarter; 4], "{name} {scale}");
+        }
+    }
+}
+
+#[test]
+fn a_window_keeps_its_sampled_pictures_while_another_one_draws() {
+    use loom_render::sampling::Sampling;
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let mut display = 0;
+    let mut show = |presenter: &mut Presenter, side: f64| {
+        display += 1;
+        let frame = Frame { x: 0., y: 0., width: side, height: side };
+        let picture = Picture {
+            handle,
+            time: 0.,
+            shape: BoxShape { frame, ..Default::default() },
+            image: frame,
+            tint: None,
+            opacity: 1.,
+            grows: 1.,
+        };
+        let list = DisplayList { pictures: &[picture], commands: &[Command::Picture(0)], sampling: Sampling::Nearest, ..Default::default() };
+        let surface = Surface { width: 64., height: 64., scale: 1., effects: false };
+        presenter.update(surface, Revision { session: 1, display, resources: 1 }, list).unwrap();
+        let scene = presenter.scene.as_ref().unwrap();
+        let [Item { shape: Shape::Image(draw), .. }] = scene.items() else { panic!("one picture") };
+        draw.data()
+    };
+    let (mut first, mut second) = (Presenter::default(), Presenter::default());
+    let kept = show(&mut first, 20.);
+    assert_eq!(i32::from(kept.size(0).width), 20);
+    for side in [21., 22., 23., 24.] {
+        assert_eq!(i32::from(show(&mut second, side).size(0).width), side as i32);
+    }
+    assert!(std::sync::Arc::ptr_eq(&kept, &show(&mut first, 20.)));
 }

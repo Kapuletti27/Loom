@@ -115,6 +115,7 @@ pub(super) fn spans<'a>(
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
         .clamp(-100., 100.) as f32;
+    let has_legacy_strike = named(prop(215), request.values)? == "legacy";
     let mut append = |range: TableRange, attrs| {
         let mut face = base;
         let mut kern = base_kern;
@@ -246,14 +247,13 @@ pub(super) fn spans<'a>(
                 face.size
             }
         });
-        if let Some(target) = link.filter(|_| !concealed) {
+        let shown = if concealed { request.uncovered } else { 1. };
+        if let Some(target) = link.filter(|_| shown > 0.) {
             links.push(super::desktop_highlights::Link { bytes: range, target });
         }
-        if concealed {
+        if shown < 1. {
             spoilers.push(range);
-            face.color &= 0xffffff00;
         }
-        let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link.is_some() {
             let own = !ink.is_empty();
             if !own {
@@ -275,9 +275,9 @@ pub(super) fn spans<'a>(
                 theme.color(color, if own { "text" } else { "accent" }),
                 1.,
             );
-            if hidden {
-                face.color &= 0xffffff00;
-            }
+        }
+        if shown == 0. {
+            face.color &= 0xffffff00;
         }
         if !image.is_empty() || !emoji.is_empty() {
             let is_emoji = image.is_empty();
@@ -309,6 +309,7 @@ pub(super) fn spans<'a>(
                     original_colors: is_emoji,
                     asked: None,
                     optional: false,
+                    bitmap: false,
                 },
             });
         }
@@ -316,11 +317,11 @@ pub(super) fn spans<'a>(
         if !background.is_empty() {
             let token = theme.ink(background, false);
             let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
-            if color & 255 != 0 && block && !pill {
-                missing("span", "block")?;
-            } else if color & 255 != 0 {
+            if color & 255 != 0 {
                 let shape = if pill {
                     Shape::Pill
+                } else if block {
+                    Shape::Block
                 } else if badge {
                     Shape::Badge
                 } else {
@@ -337,12 +338,24 @@ pub(super) fn spans<'a>(
                 highlights.push(super::desktop_highlights::Highlight {
                     shape,
                     bytes: range,
-                    color: if concealed { 0 } else { color },
+                    color: if shown == 0. { 0 } else { super::faded(color, shown) },
                     padding,
                     ascent: metrics.ascent.into(),
                     descent: metrics.descent.into(),
                 });
             }
+        }
+        face.color = super::faded(face.color, shown);
+        if has_legacy_strike && face.flags & 4 != 0 {
+            face.flags &= !4;
+            highlights.push(super::desktop_highlights::Highlight {
+                shape: Shape::Strike,
+                bytes: range,
+                color: face.color,
+                padding: 0.,
+                ascent: face.metrics()?.cap_height.into(),
+                descent: 0.,
+            });
         }
         result.push(resources::Span {
             bytes: range,

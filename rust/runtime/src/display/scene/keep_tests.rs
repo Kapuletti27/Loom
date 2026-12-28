@@ -1,5 +1,5 @@
 use crate::binary::DecodeProfile;
-use crate::display::{Command, Effect, Grid, Op, PathSource, Scene, Stage, Step, Theme};
+use crate::display::{Affine, Command, Effect, Grid, Op, PathSource, Scene, Stage, Step, Swap, Theme};
 use crate::document::decode;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
@@ -11,6 +11,7 @@ use crate::session::{Event, Input, Session};
 const NAPS_PAGE: &str = include_str!("../../../tests/fixtures/scene-naps.txt");
 const EXITS_PAGE: &str = include_str!("../../../tests/fixtures/scene-exits.txt");
 const CUTS_PAGE: &str = include_str!("../../../tests/fixtures/scene-cuts.txt");
+const MOVES_PAGE: &str = include_str!("../../../tests/fixtures/scene-moves.txt");
 const FRAME: f64 = 1.0 / 60.0;
 const EPS: f64 = 1e-9;
 
@@ -138,7 +139,23 @@ fn assert_scenes_match(kept: &Scene, fresh: &Scene, label: &str) {
             }
             _ => {}
         }
+        if let (Step::Group { effect: Effect::Transform(a), .. }, Step::Group { effect: Effect::Transform(b), .. }) = (&mut ca.step, cb.step) {
+            let place = |by: Affine| [by.a, by.b, by.c, by.d, by.tx, by.ty];
+            assert!(place(*a).iter().zip(place(b)).all(|(x, y)| (x - y).abs() < 1e-7), "turned at cmd {idx} ({label})");
+            *a = b;
+        }
         assert_eq!(ca, cb, "command mismatch at cmd {idx} ({label})");
+    }
+    let near = |a: [f64; 2], b: [f64; 2]| close(a[0], b[0]) && close(a[1], b[1]);
+    assert_eq!(kept.loops.len(), fresh.loops.len(), "loops at {label}");
+    assert!(kept.loops.iter().zip(&fresh.loops).all(|(a, b)| (a.0, &a.1) == (b.0, &b.1) && near(a.2, b.2)), "loops at {label}");
+    assert_eq!(kept.turn_origins.len(), fresh.turn_origins.len(), "turns at {label}");
+    assert!(kept.turn_origins.iter().zip(&fresh.turn_origins).all(|(a, b)| a.0 == b.0 && near(a.1, b.1)), "turns at {label}");
+    assert_eq!(kept.swaps.table.len(), fresh.swaps.table.len(), "swaps at {label}");
+    for (&a, &b) in kept.swaps.table.iter().zip(&fresh.swaps.table) {
+        assert!(near(a.base, b.base) && frames_close(a.shell.frame, b.shell.frame), "swap place at {label}");
+        assert_eq!(a.snapshot.is_some(), b.snapshot.is_some());
+        assert_eq!(Swap { base: b.base, shell: b.shell, snapshot: b.snapshot, ..a }, b, "swap at {label}");
     }
 }
 
@@ -181,10 +198,13 @@ impl<'a> Shown<'a> {
 
 #[test]
 fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
-    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE)] {
+    for (name, raw) in [("naps", NAPS_PAGE), ("exits", EXITS_PAGE), ("cuts", CUTS_PAGE), ("moves", MOVES_PAGE), ("loops", MOVES_PAGE)] {
         let bytes = hex_bytes(raw);
         let mut kept = Shown::open(&bytes, false);
         let mut fresh = Shown::open(&bytes, true);
+        for shown in [&mut kept, &mut fresh] {
+            shown.page.set_native_loops(name == "loops");
+        }
         let mut time = 0.0;
         let mut seed = 19_u64;
         let mut next = |limit: u64| {
@@ -192,6 +212,7 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
             (seed >> 33) % limit
         };
         let mut total_kept = 0usize;
+        let mut last = (0, Vec::new());
         let mut total_cmds = 0usize;
         for round in 0..240 {
             time += FRAME;
@@ -204,14 +225,16 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
                         shown.wheel(deltas[choice as usize]);
                     }
                     7 => {
-                        if name == "naps" {
+                        if name == "moves" || name == "loops" {
+                            shown.session.step(&[Event::Handler(if round % 2 == 0 { "paint" } else { "count" }, &[])]).unwrap();
+                        } else if name == "naps" {
                             shown.session.step(&[Event::Handler("paint", &[])]).unwrap();
                         } else {
                             shown.session.step(&[Event::Handler("toggle", &[])]).unwrap();
                         }
                     }
                     8 => {
-                        if name == "naps" {
+                        if name != "exits" && name != "cuts" {
                             shown.session.step(&[Event::Handler("pick", &[Input::Int(row)])]).unwrap();
                         } else {
                             shown.session.step(&[Event::Handler("bump", &[Input::Int(row)])]).unwrap();
@@ -227,17 +250,91 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
                     11 => {
                         shown.size.height = 420.0 + (round % 3) as f64 * 60.0;
                     }
+                    12 if name != "exits" && name != "cuts" => _ = shown.session.step(&[Event::Handler("grow", &[Input::Int(round as i64 % 9)])]).unwrap(),
                     _ => {}
                 }
                 shown.draw(time);
             }
             assert_eq!(fresh.scene.kept_commands(), 0);
             assert_scenes_match(&kept.scene, &fresh.scene, &format!("{name} round {round} choice {choice}"));
+            let ranges = kept.scene.kept_since(last.0);
+            let expected = if kept.scene.turn() == last.0 { 0 } else { kept.scene.kept_commands() };
+            let in_ranges: usize = ranges.iter().map(|range| range.count as usize).sum();
+            assert!(in_ranges <= expected && (in_ranges > 0 || expected < 8), "{name} round {round}: {in_ranges} of {expected}");
+            for (range, at) in ranges.iter().flat_map(|range| (0..range.count).map(move |at| (range, at))) {
+                let [now, before] = [kept.scene.commands[(range.first + at) as usize], last.1[(range.before + at) as usize]];
+                assert_eq!((now.element, now.instance), (before.element, before.instance));
+                assert_eq!(std::mem::discriminant(&now.step), std::mem::discriminant(&before.step));
+            }
+            assert!(ranges.is_sorted_by(|a, b| a.first + a.count <= b.first));
+            assert!(kept.scene.kept_since(kept.scene.turn().wrapping_sub(2)).is_empty());
+            last = (kept.scene.turn(), kept.scene.commands.clone());
             total_kept += kept.scene.kept_commands();
             total_cmds += kept.scene.commands.len();
         }
         assert!(total_kept > 0, "{name}: expected kept commands > 0 (total_cmds={total_cmds})");
     }
+}
+
+#[test]
+fn a_fixed_transform_is_skipped_while_another_row_animates() {
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/display-effects.txt"));
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for shown in [&mut kept, &mut fresh] {
+        shown.draw(0.);
+    }
+    let turned = kept.scene.visited.iter().copied()
+        .find(|e| kept.page.poses.get(e).is_some_and(|pose| pose.rotation != 0.)).unwrap();
+    for tick in 1..=3 {
+        for shown in [&mut kept, &mut fresh] {
+            if tick == 3 {
+                shown.session.step(&[Event::Handler("change", &[])]).unwrap();
+            }
+            shown.draw(tick as f64 * FRAME);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, "fixed transform");
+        assert!(fresh.scene.visited.contains(&turned));
+        let visits = kept.scene.visited.iter().filter(|&&e| e == turned).count();
+        assert_eq!(visits, usize::from(tick == 3), "tick {tick}");
+    }
+}
+
+#[test]
+fn rows_that_only_move_in_their_list_are_kept() {
+    let bytes = hex_bytes(MOVES_PAGE);
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for turn in 0..8 {
+        for shown in [&mut kept, &mut fresh] {
+            shown.page.set_native_loops(true);
+            if turn > 3 {
+                shown.session.step(&[Event::Handler("grow", &[Input::Int(turn % 2 - 1)])]).unwrap();
+            }
+            shown.draw(2. + turn as f64 * FRAME);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("turn {turn}"));
+        let (held, all) = (kept.scene.kept_commands(), kept.scene.commands.len());
+        assert!(turn < 4 || held * 4 > all, "turn {turn}: {held} of {all}");
+    }
+}
+
+#[test]
+fn a_kept_line_without_a_dash_does_not_need_the_dash_of_another() {
+    let page = concat!(
+        "4c4f4f4d04000700066d61726b656407233030303066660a4d322035204c33382035086f726967696e616c072366663030303002",
+        "676f0001010200020101000100010101000001071100050a0003500b000314140005021500030459000602030803040013000001",
+        "000f000126010001010200020a0003500b0003140102110006500005037e00050414000505150003040a0003500b000314000200",
+        "000104000003010003140a0003780b0003780203050601060000000700",
+    );
+    let bytes = hex_bytes(page);
+    let [kept, fresh] = [false, true].map(|skip_keep| {
+        let mut shown = Shown::open(&bytes, skip_keep);
+        shown.draw(0.0);
+        shown.session.step(&[Event::Handler("go", &[])]).unwrap();
+        shown.draw(FRAME);
+        shown.scene
+    });
+    assert!(kept.kept_commands() > 0 && kept.dashes.is_empty());
+    assert_scenes_match(&kept, &fresh, "the dash is gone");
 }
 
 #[test]

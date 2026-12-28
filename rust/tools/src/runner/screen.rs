@@ -1,33 +1,38 @@
 use super::{
     Prepared,
     expression::{ALLOWED, Resolver},
+    locale::Formats,
     mocks::Mocks,
+    run::Log,
     values::{export, reason, with_inputs},
+    viewport::{Fallback, Fonts, LayoutHost, Viewport},
 };
 use crate::{
     Value,
     protocol::{Fields, object},
     scenario::Scenario,
 };
-use loom_compiler::{Document, PropKey, Trust as Access, libraries::FunctionKind};
+use loom_compiler::{Builtin, Document, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
     binary::DecodeProfile,
     controls::{
         actions::{Actions, Tap},
-        batch::{Controls, Input as ControlInput, TimedInput},
+        batch::{CapturedInstances, Change, Controls, Input as ControlInput, TimedInput},
         input_keys,
         keyboard::{KeyChord, SHIFT},
         page::ControlPage,
     },
-    display::{Display, Grid, Stage},
+    display::{Display, Grid, Stage, Theme},
     document::decode,
-    environment::{Answer, Environment, FactHost, Query},
+    environment::Environment,
     host::{Binding, Effect, Kind},
     identity::InstanceId,
-    model::{SlotId, Trust},
-    session::{EvaluatedProperty, Event, Input, Session},
+    journal::Recording,
+    layout::tree::Kind as LayoutKind,
+    model::{Frame, SlotId, Trust},
+    session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc, time::Instant};
 
 fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
     use loom_runtime::values::Error;
@@ -40,29 +45,22 @@ fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
         _ => reason(e),
     }
 }
-struct HeadlessImages;
 
-impl HeadlessImages {
-    const SYMBOL: u8 = loom_compiler::Builtin::SymbolAvailable as u8;
-    const SIZE: u8 = loom_compiler::Builtin::ImageSize as u8;
-}
+const COLORS_AT_ONCE: usize = 64;
 
-impl FactHost for HeadlessImages {
-    fn resolve(
-        &self,
-        _: loom_runtime::values::Values<'_>,
-        queries: &[Query<'_>],
-    ) -> loom_runtime::values::Result<Vec<Answer<'_>>> {
-        queries
-            .iter()
-            .map(|q| {
-                Ok(Answer::Value(match q.opcode {
-                    Self::SYMBOL => Input::Bool(false),
-                    Self::SIZE => Input::Null,
-                    _ => return Err(loom_runtime::values::Error::InvalidReference),
-                }))
+fn components(theme: &Theme, color: &Value) -> Value {
+    let one = |color: &Value| {
+        color
+            .as_str()
+            .and_then(|name| theme.resolve_color(name))
+            .map_or(Value::Null, |rgba| {
+                Value::list(rgba.map(Value::Double).to_vec())
             })
-            .collect()
+    };
+    match color.as_list() {
+        Some(colors) if colors.len() > COLORS_AT_ONCE => Value::Null,
+        Some(colors) => Value::list(colors.iter().map(one).collect()),
+        None => one(color),
     }
 }
 
@@ -108,17 +106,15 @@ fn records(value: &Value) -> impl Iterator<Item = &Value> {
         .iter()
         .filter(|v| v.as_record().is_some())
 }
-fn awaited(ops: &[loom_compiler::ActionOp], id: i32) -> bool {
-    use loom_compiler::ActionOp::*;
-    ops.iter().any(|op| match op {
-        AwaitHost { function, .. } => *function == id,
-        AwaitGroup { branches, .. } => branches.iter().any(|b| b.function == id),
-        IfElse {
-            then, otherwise, ..
-        } => awaited(then, id) || awaited(otherwise, id),
-        Animate { ops, .. } | Timer { ops, .. } => awaited(ops, id),
-        _ => false,
-    })
+
+fn finished_handler<'v>(name: &str, args: &'v [Value]) -> Option<&'v str> {
+    let (target, options) = match name {
+        "effects.fly" => (args.get(2), args.get(3)),
+        "effects.play" if args.first()?.as_str().is_some() => (args.get(1), args.get(2)),
+        _ => return None,
+    };
+    target?.as_str()?;
+    options?.string("then").filter(|then| !then.is_empty())
 }
 
 enum Target {
@@ -130,6 +126,7 @@ struct Pending {
     time: f64,
     target: Target,
     value: Value,
+    call: Option<(String, Instant)>,
 }
 
 #[derive(Default)]
@@ -137,12 +134,26 @@ struct Keyboard {
     page: ControlPage,
     controls: Controls,
     actions: Actions,
+    held: CapturedInstances,
+}
+
+impl Keyboard {
+    fn follow(&mut self, instances: &[Instance]) {
+        let held = std::mem::take(&mut self.held);
+        self.controls.rebind_instances(held, instances);
+        self.held = self.controls.capture_instances(instances)
+    }
+}
+
+pub(super) struct Drawn {
+    pub frame: Frame,
+    pub interactive: bool,
 }
 
 pub(super) struct Screen<'a> {
-    pub sites: &'a [Option<Value>],
+    pub sites: &'a [super::Site],
     functions: &'a super::Functions,
-    pub viewport: super::viewport::Viewport,
+    pub viewport: Viewport<'a>,
     pub doc: &'a Document,
     pub runtime: Session<'a>,
     pub events: Vec<(String, Vec<Value>)>,
@@ -152,7 +163,12 @@ pub(super) struct Screen<'a> {
     lookup: std::cell::RefCell<super::lookup::Lookup>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
+    landings: Vec<String>,
+    pub(super) settled: bool,
     keyboard: Option<Box<Keyboard>>,
+    journal: Option<Rc<Log>>,
+    simulate_mocks: bool,
+    active: Option<InstanceId>,
     time: f64,
     pub opened: std::time::Instant,
 }
@@ -172,7 +188,49 @@ impl Screen<'_> {
         nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
+        match p.fonts {
+            Fonts::Fixed => Self::run_with_layout(
+                p,
+                scenario,
+                nearest_only,
+                &mut Fallback,
+                Some(Fallback),
+                None,
+                play,
+            ),
+            Fonts::Host(open) => Self::run_with_layout(
+                p,
+                scenario,
+                nearest_only,
+                &mut *open(scenario),
+                None,
+                None,
+                play,
+            ),
+        }
+    }
+
+    pub(super) fn run_measured<T>(
+        p: &Prepared,
+        scenario: &Scenario,
+        host: &mut dyn LayoutHost,
+        backing: f64,
+        play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        Self::run_with_layout(p, scenario, false, host, None, Some(backing), play)
+    }
+
+    fn run_with_layout<T>(
+        p: &Prepared,
+        scenario: &Scenario,
+        nearest_only: bool,
+        host: &mut dyn LayoutHost,
+        letters: Option<Fallback>,
+        backing: Option<f64>,
+        play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
         let doc = &p.compiled;
+        let simulate_mocks = p.simulate_mocks || p.journal.is_some();
         let mut values = scenario.state.values().collect::<Vec<_>>();
         let slots = scenario
             .state
@@ -180,25 +238,27 @@ impl Screen<'_> {
             .map(|k| slot(doc, k))
             .collect::<Result<Vec<_>, _>>()?;
         let mut functions = Vec::new();
-        for (id, name) in doc.functions.iter().enumerate() {
-            let async_fn = p.registry.function_of_kind(name, FunctionKind::Async);
-            let Some(f) = async_fn
-                .filter(|_| doc.actions.iter().any(|a| awaited(&a.ops, id as i32)))
-                .or_else(|| p.registry.function(name))
-            else {
-                continue;
-            };
-            let script = scenario.libraries.get(&**name);
-            let result = if f.kind != FunctionKind::Pure {
+        for f in doc.functions.iter().flat_map(|name| {
+            p.registry
+                .function(name)
+                .filter(|f| f.kind != FunctionKind::Async)
+                .into_iter()
+                .chain(p.registry.function_of_kind(name, FunctionKind::Async))
+        }) {
+            let name = f.name.as_str();
+            let script = scenario.libraries.get(name);
+            let source = simulate_mocks && f.kind == FunctionKind::Source;
+            let result = if f.kind != FunctionKind::Pure && !source {
                 None
             } else if let Some(v) = script {
                 values.push(v);
                 Some(values.len() - 1)
-            } else if &**name == "time.media" {
+            } else if source || name == "time.media" {
                 None
             } else if name.starts_with("format.")
                 || name.starts_with("text.")
                 || name.starts_with("time.")
+                || name.starts_with("motion.")
             {
                 continue;
             } else {
@@ -216,6 +276,8 @@ impl Screen<'_> {
                 functions
                     .iter()
                     .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
+                letters,
+                host.text_queries(),
             );
             let bindings = functions
                 .iter()
@@ -233,25 +295,25 @@ impl Screen<'_> {
                     replies: &[],
                 })
                 .collect::<Vec<_>>();
-            let mut strings = scenario
+            let strings = scenario
                 .strings
                 .iter()
                 .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?)))
                 .collect::<Vec<_>>();
-            strings.extend(
-                p.strings
-                    .iter()
-                    .filter(|(k, _)| !scenario.strings.contains_key(*k))
-                    .copied(),
-            );
             let environment = Environment::new(&strings, &[])
                 .map_err(reason)?
+                .with_translations(p.translations.clone())
+                .with_millisecond_clock()
                 .with_pure_host(&mocks)
-                .with_fact_host(
-                    &[HeadlessImages::SYMBOL, HeadlessImages::SIZE],
-                    &HeadlessImages,
-                );
+                .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
+                .with_library_host(Formats::system().clone());
+            let environment = if simulate_mocks {
+                environment.with_source_host(&mocks)
+            } else {
+                environment
+            };
             let access = trust(p.trust);
+            let _recording = p.journal.clone().map(|journal| Recording::start(journal));
             let runtime = if access == Trust::App {
                 let decoded = decode(&p.bytes, DecodeProfile::Bundled).map_err(reason)?;
                 Session::open_with_environment(decoded, access, &initial, &bindings, environment)
@@ -269,7 +331,7 @@ impl Screen<'_> {
             let mut screen = Screen {
                 sites: &p.sites,
                 functions: &p.functions,
-                viewport: super::viewport::Viewport::new(doc, scenario),
+                viewport: Viewport::new(doc, scenario, host, backing),
                 doc,
                 runtime,
                 events: vec![],
@@ -279,12 +341,25 @@ impl Screen<'_> {
                 lookup: Default::default(),
                 cursors: BTreeMap::new(),
                 pending: vec![],
+                landings: vec![],
+                settled: false,
                 keyboard: None,
+                journal: p.journal.clone(),
+                simulate_mocks,
+                active: None,
                 time: 0.,
                 opened: std::time::Instant::now(),
             };
             screen.viewport.page.nearest_rows_only = nearest_only;
-            screen.record()?;
+            if let Some(journal) = &screen.journal {
+                journal.start();
+            }
+            if simulate_mocks {
+                mocks.start();
+                screen.runtime.start_sources().map_err(|e| error(doc, e))?
+            }
+            screen.collect()?;
+            screen.layout()?;
             screen.advance(0.)?;
             play(&mut screen)
         })
@@ -304,13 +379,28 @@ impl Screen<'_> {
         self.record()
     }
     pub(super) fn draw(&mut self, display: &mut Display) -> bool {
+        self.draw_at(Grid::default(), display)
+    }
+
+    pub(super) fn draw_at(&mut self, grid: Grid, display: &mut Display) -> bool {
         let mut stage = Stage::at(self.time / 1000.);
         stage.reduces_motion = self.reduces_motion();
         let size = self.viewport.size;
+        self.viewport.page.display_at(stage, size, grid, display)
+    }
+
+    pub(super) fn seconds(&self) -> f64 {
+        self.time / 1000.
+    }
+
+    pub(super) fn snapshot_scene(&mut self, grid: Grid, scene: &mut loom_runtime::display::Scene) {
+        let mut stage = Stage::at(self.time / 1000.);
+        stage.reduces_motion = self.reduces_motion();
         self.viewport
             .page
-            .display_at(stage, size, Grid::default(), display)
+            .scene_at(stage, self.viewport.size, grid, scene);
     }
+
     pub(super) fn follow(&self, at: usize, identity: InstanceId) -> Option<usize> {
         let nodes = self.runtime.instances();
         match nodes.get(at) {
@@ -318,20 +408,36 @@ impl Screen<'_> {
             _ => nodes.iter().position(|node| node.identity == identity),
         }
     }
+
     pub(super) fn layout(&mut self) -> Result<(), String> {
         for _ in 0..32 {
             let revision = self.runtime.revision();
+            let known = self.runtime.effects().len();
             let reduces_motion = self.reduces_motion();
             self.viewport
                 .show(&mut self.runtime, self.time / 1000., reduces_motion)?;
             if revision != self.runtime.revision() {
-                self.collect()?
+                self.collect_from(known)?
             }
             if !self
                 .runtime
                 .run_appearance_handlers(&mut self.viewport.page)
                 .map_err(|e| error(self.doc, e))?
             {
+                self.viewport
+                    .page
+                    .look_for_more(&self.runtime)
+                    .map_err(reason)?;
+                if self.viewport.page.asks_for_more() {
+                    self.runtime
+                        .step_with_more(&mut self.viewport.page, &[])
+                        .map_err(|e| error(self.doc, e))?;
+                    self.collect()?;
+                    continue;
+                }
+                if let Some(keyboard) = &mut self.keyboard {
+                    keyboard.follow(self.runtime.instances())
+                }
                 return Ok(());
             }
             self.collect()?;
@@ -340,12 +446,52 @@ impl Screen<'_> {
     }
     fn record(&mut self) -> Result<(), String> {
         self.collect()?;
+        self.land()
+    }
+    fn land(&mut self) -> Result<(), String> {
+        self.settled = true;
+        for name in std::mem::take(&mut self.landings) {
+            if self.doc.handlers.iter().any(|h| *h.name == name) {
+                self.runtime
+                    .step(&[Event::Handler(&name, &[])])
+                    .map_err(|e| error(self.doc, e))?;
+                self.collect()?;
+            }
+        }
         self.layout()
     }
+    pub(super) fn settle(&mut self) -> Result<(), String> {
+        if self.landings.is_empty() {
+            return Ok(());
+        }
+        self.land()?;
+        self.advance(0.)
+    }
+    fn fault(&self, message: String) -> Result<(), String> {
+        let Some(journal) = &self.journal else {
+            return Err(message);
+        };
+        journal.fault(message);
+        Ok(())
+    }
+    fn hide_secrets(&self, journal: &Log) {
+        let secure = |i: &usize| self.flag(*i, PropKey::Secure);
+        let bound = |i| Some(self.prop(i, PropKey::Binding)?.binding?.0 as usize);
+        let shown = (0..self.runtime.instances().len()).filter(secure);
+        let fixed = super::profile::secret_slots(self.doc);
+        journal.hide(shown.filter_map(bound).chain(fixed))
+    }
     fn collect(&mut self) -> Result<(), String> {
+        self.collect_from(0)
+    }
+    fn collect_from(&mut self, mut known: usize) -> Result<(), String> {
         let mut immediate = Vec::new();
         for _ in 0..10000 {
-            self.collect_effects(&mut immediate)?;
+            if let Some(journal) = &self.journal {
+                self.hide_secrets(journal)
+            }
+            self.collect_effects(known, &mut immediate)?;
+            known = 0;
             if immediate.is_empty() {
                 return Ok(());
             }
@@ -369,10 +515,16 @@ impl Screen<'_> {
         }
         Err("too many mock responses".into())
     }
-    fn collect_effects(&mut self, immediate: &mut Vec<(SlotId, u64, Value)>) -> Result<(), String> {
-        self.mocks.take(&mut self.calls)?;
+    fn collect_effects(
+        &mut self,
+        known: usize,
+        immediate: &mut Vec<(SlotId, u64, Value)>,
+    ) -> Result<(), String> {
+        if let Err(message) = self.mocks.take(&mut self.calls) {
+            self.fault(message)?
+        }
         let values = self.runtime.values();
-        for effect in self.runtime.effects() {
+        for effect in self.runtime.effects().iter().skip(known) {
             let (function, args, target) = match effect {
                 Effect::Emit { name, args } => {
                     let name = values.string(*name).map_err(reason)?;
@@ -429,12 +581,12 @@ impl Screen<'_> {
                 let index = self.cursors.entry(name.to_owned()).or_default();
                 script = sequence.get(*index);
                 if script.is_none() {
-                    return Err(format!(
-                        "{name}: mock responses exhausted at call {}",
-                        *index + 1
-                    ));
+                    let message =
+                        format!("{name}: mock responses exhausted at call {}", *index + 1);
+                    self.fault(message)?
+                } else {
+                    *index += 1
                 }
-                *index += 1;
             } else if let Some(table) = script.and_then(|v| v.field("byArgument").as_record()) {
                 script = table.get(&args.first().map(Value::text).unwrap_or_default());
             }
@@ -443,10 +595,11 @@ impl Screen<'_> {
                     self.pending
                         .retain(|p| !matches!(p.target,Target::Source(s,_) if s == slot));
                     if let Some(script) = script {
-                        if script.contains("value")
-                            || !["publish", "reply", "replies"]
-                                .iter()
-                                .any(|k| script.contains(k))
+                        if self.journal.is_none()
+                            && (script.contains("value")
+                                || !["publish", "reply", "replies"]
+                                    .iter()
+                                    .any(|k| script.contains(k)))
                         {
                             immediate.push((slot, generation, answer(script).clone()));
                         }
@@ -461,8 +614,15 @@ impl Screen<'_> {
                                 time: self.time + delay,
                                 target: Target::Source(slot, generation),
                                 value: publication.field("value").clone(),
+                                call: None,
                             });
                         }
+                    } else if name == "theme.components"
+                        && !self.scenario.libraries.contains_key(name)
+                    {
+                        let color = args.first().unwrap_or(&Value::Null);
+                        let colors = components(&self.viewport.page.theme, color);
+                        immediate.push((slot, generation, colors));
                     }
                 }
                 Some(Target::Reply(request, branch, _)) => {
@@ -496,10 +656,13 @@ impl Screen<'_> {
                         time: self.time + delay,
                         target: Target::Reply(request, branch, failed),
                         value,
+                        call: None,
                     });
                 }
                 None => {
                     if let Some(s) = script {
+                        let call = self.journal.as_ref();
+                        let call = call.map(|_| (name.to_owned(), Instant::now()));
                         let single = Some(s.field("reply")).filter(|v| v.as_record().is_some());
                         for reply in single.into_iter().chain(records(s.field("replies"))) {
                             let handler = reply
@@ -517,18 +680,36 @@ impl Screen<'_> {
                                 time: self.time + delay(reply, name)?,
                                 target: Target::Handler(handler),
                                 value: reply.field("args").clone(),
+                                call: call.clone(),
                             });
                         }
+                    } else if !self.scenario.libraries.contains_key(name)
+                        && let Some(then) = finished_handler(name, &args)
+                    {
+                        self.landings.push(then.to_owned())
                     }
                 }
                 Some(Target::Handler(_)) => unreachable!(),
             }
-            self.calls.push((name.to_owned(), args));
+            if self.journal.is_none() {
+                self.calls.push((name.to_owned(), args))
+            }
             if self.pending.len() > 10000 {
                 return Err("too many mock responses".into());
             }
         }
         Ok(())
+    }
+    fn timer(&self) -> Option<f64> {
+        if !self.simulate_mocks {
+            return None;
+        }
+        let seconds = self.runtime.next_deadline()?;
+        let mut time = seconds * 1000.;
+        while time / 1000. < seconds {
+            time = time.next_up()
+        }
+        Some(time.max(self.time))
     }
     pub(super) fn advance(&mut self, millis: f64) -> Result<(), String> {
         if !(0.0..=3_600_000.).contains(&millis) {
@@ -544,6 +725,7 @@ impl Screen<'_> {
                 .min_by(|a, b| a.1.time.total_cmp(&b.1.time))
                 .map(|(i, p)| (i, p.time));
             let next = due.map_or(end, |(_, t)| t);
+            let next = self.timer().map_or(next, |time| time.min(next));
             if next > self.time {
                 self.time = next;
                 self.runtime
@@ -554,6 +736,13 @@ impl Screen<'_> {
             }
             let Some((i, _)) = due else { return Ok(()) };
             let pending = self.pending.remove(i);
+            if let (Some(journal), Some(call), Target::Handler(name)) =
+                (&self.journal, &pending.call, &pending.target)
+            {
+                let args = pending.value.as_list().unwrap_or_default();
+                let slots = self.runtime.state();
+                journal.replied(self.runtime.values(), slots, call, name, args)
+            }
             let args = if matches!(pending.target, Target::Handler(_)) {
                 pending
                     .value
@@ -591,8 +780,23 @@ impl Screen<'_> {
     pub(super) fn focused(&self) -> Option<usize> {
         self.keyboard.as_ref()?.controls.focus.map(|i| i as usize)
     }
+    pub(super) fn is_active(&self, index: usize) -> bool {
+        self.active == Some(self.runtime.instances()[index].identity)
+    }
+    fn held_focus(&self) -> Option<(usize, InstanceId)> {
+        let index = self.focused()?;
+        Some((index, self.runtime.instances().get(index)?.identity))
+    }
     fn controls(&mut self, event: ControlInput<'_>) -> Result<bool, String> {
-        let previous = self.focused();
+        let previous = self.held_focus();
+        let aimed = match event {
+            ControlInput::Pick { instance, .. } => {
+                let index = instance as usize;
+                let node = self.runtime.instances().get(index);
+                node.map(|node| (index, node.identity))
+            }
+            _ => previous,
+        };
         let keyboard = self.keyboard.get_or_insert_with(Default::default);
         let page = &mut self.viewport.page;
         keyboard.page.sync(&self.runtime, page).map_err(reason)?;
@@ -620,14 +824,40 @@ impl Screen<'_> {
             )
             .map_err(reason)?;
         let handled = !changes.is_empty();
+        let activates = |index| {
+            changes.iter().any(|change| {
+                matches!(change, Change::Activate { instance, .. } | Change::Pick { instance, .. }
+                    if *instance as usize == index)
+            })
+        };
+        if let Some((index, identity)) = aimed
+            && activates(index)
+        {
+            self.active = Some(identity)
+        }
+        let instances = self.runtime.instances();
+        keyboard.held = keyboard.controls.capture_instances(instances);
         if self.runtime.revision() != before {
             self.record()?;
             self.advance(0.)?
         }
-        let current = self.focused();
-        if current != previous {
-            for (index, focused) in [(previous, false), (current, true)] {
-                if let Some(i) = index
+        let current = self.held_focus();
+        if current.map(|focus| focus.1) != previous.map(|focus| focus.1) {
+            for (focus, focused) in [(previous, false), (current, true)] {
+                if let Some((at, identity)) = focus
+                    && let Some(i) = self.follow(at, identity)
+                    && self.runtime.instances().get(i).is_some_and(|instance| {
+                        matches!(
+                            LayoutKind::from_code(instance.kind),
+                            Some(
+                                LayoutKind::TextField
+                                    | LayoutKind::SearchField
+                                    | LayoutKind::TokenField
+                                    | LayoutKind::CodeField
+                                    | LayoutKind::KeyEntry
+                            )
+                        )
+                    })
                     && self
                         .prop(i, PropKey::OnFocus)
                         .is_some_and(|p| p.action.is_some())
@@ -645,7 +875,7 @@ impl Screen<'_> {
         local: Option<loom_runtime::controls::Point>,
         menu: bool,
     ) -> Result<(), String> {
-        use loom_runtime::controls::{Point, batch::Change};
+        use loom_runtime::controls::Point;
         let (frame, _) = self.viewport.bounds(index);
         let local = local.unwrap_or(Point {
             x: frame.width / 2.,
@@ -703,6 +933,9 @@ impl Screen<'_> {
                 ))
             };
         }
+        if !menu && control.can_activate() {
+            self.active = Some(scene.targets[index].identity)
+        }
         let changed = controls
             .actions
             .dispatch(&mut self.runtime, scene.targets, &[change], |_, _, _| Tap {
@@ -718,6 +951,21 @@ impl Screen<'_> {
         Ok(())
     }
 
+    pub(super) fn settle_rows(&mut self) -> Result<(), String> {
+        self.viewport.page.build_settled_rows();
+        self.record()
+    }
+    pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
+        let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
+        page.sync(&self.runtime, &mut self.viewport.page)
+            .map_err(reason)?;
+        let drawn = |i| Drawn {
+            frame: page.inspected_frame(i).unwrap_or_default(),
+            interactive: page.answers(i),
+        };
+        let count = self.runtime.instances().len() as u32;
+        Ok((0..count).map(drawn).collect())
+    }
     pub(super) fn select(&mut self, i: usize, index: usize) -> Result<bool, String> {
         self.controls(ControlInput::Pick {
             instance: i as u32,
@@ -753,7 +1001,8 @@ impl Screen<'_> {
                 Input::List(&modifiers),
                 Input::Bool(false),
             ];
-            self.step(&[Event::Handler("key", &args[..h.parameters.min(args.len())])])?;
+            let taken = if self.journal.is_some() { args.len() } else { h.parameters };
+            self.step(&[Event::Handler("key", &args[..taken.min(args.len())])])?;
         }
         Ok(())
     }
@@ -777,7 +1026,14 @@ impl Screen<'_> {
                 .zip(values)
                 .map(|(s, v)| Event::Set(s, *v))
                 .collect::<Vec<_>>();
-            self.step(&updates)
+            self.runtime
+                .step(&updates)
+                .map_err(|e| error(self.doc, e))?;
+            self.collect()?;
+            self.layout()?;
+            self.settled = true;
+            self.settle()?;
+            self.advance(0.)
         })
     }
 
@@ -790,6 +1046,24 @@ impl Screen<'_> {
             .iter()
             .rev()
             .find(|p| p.key == key as u16)
+    }
+    pub fn fonts(&self, index: usize) -> impl Iterator<Item = (PropKey, Value)> + '_ {
+        const KEYS: [PropKey; 5] = [
+            PropKey::Font,
+            PropKey::FontSize,
+            PropKey::FontWeight,
+            PropKey::FontDesign,
+            PropKey::Monospaced,
+        ];
+        self.runtime.instances()[index]
+            .properties
+            .slice(self.runtime.properties())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let key = KEYS.into_iter().find(|k| *k as u16 == p.key)?;
+                Some((key, export(self.runtime.values(), p.value).ok()?))
+            })
     }
     pub fn property(&self, index: usize, key: PropKey) -> Option<Value> {
         export(self.runtime.values(), self.prop(index, key)?.value).ok()
@@ -882,12 +1156,14 @@ impl Screen<'_> {
     }
 }
 
-impl Resolver for std::cell::RefCell<&mut Screen<'_>> {
+pub(super) struct ScreenResolver<'a, 'b>(pub(super) std::cell::RefCell<&'a mut Screen<'b>>);
+
+impl Resolver for ScreenResolver<'_, '_> {
     fn document_function(&self, name: &str) -> bool {
-        self.borrow().functions.contains_key(name)
+        self.0.borrow().functions.contains_key(name)
     }
     fn resolve(&self, name: &str, args: &[Value]) -> Result<Value, String> {
-        self.borrow_mut().resolve(name, args)
+        self.0.borrow_mut().resolve(name, args)
     }
 }
 
@@ -908,7 +1184,9 @@ impl Screen<'_> {
                         .evaluate(loom_runtime::model::ExprId(index as u32), a, |values, v| {
                             Ok(export(values, v))
                         })
-                        .map_err(|_| format!("{name} could not run in this test"))?
+                        .map_err(|e| {
+                            format!("{name} could not run in this test: {}", error(self.doc, e))
+                        })?
                 })?;
                 self.mocks.take(&mut self.calls)?;
                 Ok(value)
@@ -970,7 +1248,9 @@ impl Screen<'_> {
                 };
                 self.invoke(function, values)
             }
-            "imageSize" if args.len() != 1 => Err("imageSize takes one image name".into()),
+            "imageSize" if !self.functions.contains_key(name) => {
+                Builtin::ImageSize.check_count(name, args.len()).map(|()| Value::Null)
+            }
             _ => self.invoke(name, args),
         }
     }

@@ -24,6 +24,48 @@ enum AppliedOp {
     Splice { at: usize, removed: usize, added: usize },
 }
 
+pub(super) struct ListRevision {
+    slot: SlotId,
+    before: u64,
+    after: u64,
+    edit: Edit,
+}
+
+impl Session<'_> {
+    pub fn list_edit_since(&self, slot: SlotId, before: u64) -> Option<Edit> {
+        let last = self.last_list_edit.as_ref()?;
+        (last.slot == slot && last.before == before && self.slot_revision(slot)? == last.after)
+            .then_some(last.edit)
+    }
+
+    fn commit_list_revision(
+        &mut self,
+        slot: SlotId,
+        revision: u64,
+        field: Option<&str>,
+        ops: &[AppliedOp],
+    ) {
+        let current = &mut self.slot_revisions[slot.0 as usize];
+        self.last_list_edit = match (field, ops) {
+            (None, [AppliedOp::Replace(i)]) => Some((*i, 1, 1)),
+            (None, [AppliedOp::Insert(i)]) => Some((*i, 0, 1)),
+            (None, [AppliedOp::Remove(i)]) => Some((*i, 1, 0)),
+            (None, [AppliedOp::Splice { at, removed, added }]) if *added <= 1 => {
+                Some((*at, *removed, *added))
+            }
+            _ => None,
+        }
+        .map(|(start, removed, added)| ListRevision {
+            slot,
+            before: *current,
+            after: revision,
+            edit: Edit { start, old_end: start + removed, new_end: start + added },
+        });
+        *current = revision;
+        self.revision = revision;
+    }
+}
+
 #[derive(Clone, Copy)]
 enum UndoOp {
     Replace { at: usize, old: Value },
@@ -468,13 +510,18 @@ fn overwrite_same_shape_row(
     remaining: &mut usize,
     out_dirty: &mut Vec<u32>,
 ) {
-    frame.instances[old_r.start as usize].row_key =
-        frame.instances[new_r.start as usize].row_key;
     let len = old_r.end - old_r.start;
     for off in 0..len {
         let new_idx = new_r.start + off;
         let old_inst = frame.instances[(old_r.start + off) as usize];
         let new_inst = frame.instances[new_idx as usize];
+        let place = &mut frame.instances[(old_r.start + off) as usize];
+        (place.row_key, place.row_index) = (new_inst.row_key, new_inst.row_index);
+        if old_inst.kind == 16
+            && let Some(list) = frame.lists.get_mut(&old_inst.identity)
+        {
+            list.instance = old_r.start + off;
+        }
         if old_inst.locals.count > 0 {
             let old_l = old_inst.locals.start as usize;
             let new_l = new_inst.locals.start as usize;
@@ -529,6 +576,47 @@ fn push_order(order: &mut Vec<Range<u32>>, seg: Range<u32>, old_count: u32) {
     }
 }
 
+fn merge_pending_edit(
+    prev: (Edit, Edit),
+    prev_touched: Option<Vec<u32>>,
+    next: (Edit, Edit),
+    next_touched: Option<Vec<u32>>,
+    mid_len: usize,
+    next_pure_patch: bool,
+) -> ((Edit, Edit), Option<Vec<u32>>) {
+    let cov = prev.1.compose(next.1);
+    let edit = if next_pure_patch
+        && prev.0.start == prev.0.old_end
+        && prev.0.new_end == mid_len
+        && prev.0.new_end > prev.0.old_end
+        && next.1.start > 0
+        && next.1.old_end < prev.0.old_end
+    {
+        prev.0
+    } else if prev.1.old_end == prev.1.new_end
+        && next.0.start == next.0.old_end
+        && next.0.old_end == mid_len
+        && next.0.new_end > mid_len
+        && prev.1.start > 0
+        && prev.1.old_end < next.0.old_end
+    {
+        next.0
+    } else {
+        prev.0.compose(next.0)
+    };
+    let touched = if cov.old_end == cov.new_end
+        && let (Some(mut a), Some(b)) = (prev_touched, next_touched)
+    {
+        a.extend(b);
+        a.sort_unstable();
+        a.dedup();
+        Some(a)
+    } else {
+        None
+    };
+    ((edit, cov), touched)
+}
+
 fn record_list_edit(
     list: &mut rows::List,
     old_list_val: Value,
@@ -541,28 +629,39 @@ fn record_list_edit(
     same_len_range: Option<Range<usize>>,
     edited_in_place: bool,
 ) {
-    if in_place_list {
+    let prev_pending = list.pending_edit.take();
+    let prev_touched = list.pending_touched.take();
+    if let Some(prev) = prev_pending {
+        if let Some(next) = pending_edit_hint {
+            let (merged, touched) = merge_pending_edit(
+                prev,
+                prev_touched,
+                next,
+                pending_touched_hint,
+                old_len as usize,
+                same_len_range.is_some(),
+            );
+            list.pending_edit = Some(merged);
+            list.pending_touched = touched;
+            if list.seen == Some((old_list_val, old_len)) {
+                list.seen = Some((new_list, new_len));
+            }
+        } else {
+            list.seen = None;
+        }
+        list.patched = None;
+    } else if in_place_list {
         if list.seen.is_some() && pending_edit_hint.is_some() {
             list.pending_edit = pending_edit_hint;
             list.pending_touched = pending_touched_hint;
             list.seen = Some((new_list, new_len));
         } else {
             list.seen = None;
-            list.pending_edit = None;
-            list.pending_touched = None;
         }
         list.patched = None;
-    } else if list.seen == Some((old_list_val, old_len))
-        && list.pending_edit.is_none()
-        && list.patched.is_none()
-    {
+    } else if list.seen == Some((old_list_val, old_len)) && list.patched.is_none() {
         list.pending_edit = pending_edit_hint;
         list.pending_touched = pending_touched_hint;
-        list.patched = None;
-    } else if list.pending_edit.is_some() {
-        list.seen = None;
-        list.pending_edit = None;
-        list.pending_touched = None;
         list.patched = None;
     } else if let Some(range) = same_len_range
         && old_len == new_len
@@ -579,10 +678,8 @@ fn record_list_edit(
             )),
             _ => None,
         };
-        list.pending_touched = None;
     } else {
         list.patched = None;
-        list.pending_touched = None;
     }
     list.count = new_len;
     list.items = new_list;
@@ -806,6 +903,14 @@ impl Session<'_> {
         if list.count != old_range.count {
             return Ok(false);
         }
+        let patch_base = match self.rearranged() {
+            Some(previous) if list.pending_edit.is_some()
+                && previous.from_list_ops
+                && previous.lists == [list_id]
+                && previous.dirty.is_empty()
+                && matches!(previous.order.as_slice(), [range] if *range == (0..previous.before)) => self.list_patch_base,
+            _ => self.revision,
+        };
         let list_instance = list.instance;
         let list_node = self.frame.instances[list_instance as usize].node;
         let SlotUse::OnlyList {
@@ -880,6 +985,7 @@ impl Session<'_> {
                 && self.frame.arena.list_append_room(old_range) >= append_count);
         let frame_quiet = !self.projecting
             && self.frame.views.is_empty()
+            && self.frame.hovered.is_empty()
             && self.frame.pending.is_empty()
             && self.frame.timers.is_empty()
             && self.frame.effects.is_empty();
@@ -890,10 +996,12 @@ impl Session<'_> {
             && frame_quiet
             && exclusive_list
             && !aliased_slot
-            && self.frame.arena.is_young_list(old_range, self.settled.mark())
-            && list.pending_edit.is_none()
+            && self.frame.arena.is_in_place_list(old_range, self.settled.mark())
             && list.patched.is_none()
-            && list.seen.is_none_or(|(s, c)| s == old_list_val && c == list.count);
+            && list.seen.is_none_or(|(s, c)| match s {
+                Value::List(r) if r.start == old_range.start => c == list.count,
+                _ => list.pending_edit.is_some(),
+            });
 
         let old_lists_len = self.frame.lists.len();
         let marks = self.frame.marks();
@@ -1503,6 +1611,15 @@ impl Session<'_> {
             }
         }
 
+        if inside_reads_slot
+            && has_move
+            && ops.iter().filter(|op| matches!(op, ListOp::Move { .. })).count() > 1
+        {
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
+            self.frame.return_to(marks);
+            self.frame.moved = old_moved;
+            return Ok(false);
+        }
         if inside_reads_slot {
             let consumers: Vec<usize> = self.frame.dependencies.affected_by(&[slot]).to_vec();
             if !consumers.is_empty() {
@@ -1715,6 +1832,13 @@ impl Session<'_> {
                             new_end: new_len,
                         };
                         (Some((e, cov)), None, None)
+                    } else if in_place_list && let Some(&first_t) = touched.first() {
+                        let e = Edit {
+                            start: first_t as usize,
+                            old_end: old_len,
+                            new_end: new_len,
+                        };
+                        (Some((e, e)), None, None)
                     } else {
                         (None, None, None)
                     }
@@ -1739,6 +1863,15 @@ impl Session<'_> {
         let mut recycled_ids = None;
 
         if !patched_indices.is_empty() {
+            let inner_lists: HashMap<InstanceId, rows::List> = match self.frame.lists.len() {
+                1 => HashMap::new(),
+                _ => {
+                    let inner = self.frame.lists.iter().filter(|(id, _)| **id != list_id);
+                    inner.map(|(&id, list)| (id, list.clone())).collect()
+                }
+            };
+            let inner_windows = inner_lists.iter().map(|(&id, list)| (id, list.window.carried(list.count, list.items)));
+            let inner_windows = inner_windows.collect();
             let patched_old_ranges: Vec<Range<u32>> = patched_indices
                 .iter()
                 .map(|&idx| tracked[idx].old_start..tracked[idx].old_end)
@@ -1782,7 +1915,7 @@ impl Session<'_> {
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut turn = Turn {
                     ids,
-                    windows: HashMap::new(),
+                    windows: inner_windows,
                     budget: build_budget,
                     animation_ms: 0,
                     action_steps: 0,
@@ -1875,6 +2008,7 @@ impl Session<'_> {
                     self.frame.slots[slot.0 as usize] = current;
                     rollback_in_place(&mut self.frame.arena, old_range, &undo);
                     self.frame.return_to(marks);
+                    self.frame.lists.extend(inner_lists);
                     self.frame.moved = old_moved;
                     return Err(error);
                 }
@@ -1891,9 +2025,11 @@ impl Session<'_> {
                 self.frame.slots[slot.0 as usize] = current;
                 rollback_in_place(&mut self.frame.arena, old_range, &undo);
                 self.frame.return_to(marks);
+                self.frame.lists.extend(inner_lists);
                 self.frame.moved = old_moved;
                 return Ok(false);
             }
+            self.frame.keep_seen(&inner_lists, None, &self.document.constants)?;
         }
 
         self.frame.slots[slot.0 as usize] = new_slot_val;
@@ -2060,7 +2196,8 @@ impl Session<'_> {
                 );
             }
             self.frame.find_moved_rows(&self.document.constants)?;
-            if new_len != old_len || shifted_any {
+            self.list_patch_base = patch_base;
+            if new_len != old_len || shifted_any || patch_base < self.revision {
                 self.frame.rearranged = Some(Rearranged {
                     before: old_count as u32,
                     order: vec![0..old_count as u32],
@@ -2086,8 +2223,10 @@ impl Session<'_> {
                 self.frame.effects.clear();
                 self.frame.animation_ms = 0;
             }
-            self.slot_revisions[slot.0 as usize] = revision;
-            self.revision = revision;
+            if in_place_list {
+                self.frame.arena.note_old_list_mutated(old_range, self.settled.mark());
+            }
+            self.commit_list_revision(slot, revision, field, &applied_ops);
             return Ok(true);
         }
 
@@ -2250,6 +2389,7 @@ impl Session<'_> {
         mapped_dirty.sort_unstable();
         mapped_dirty.dedup();
 
+        self.list_patch_base = patch_base;
         self.frame.rearranged = Some(Rearranged {
             before: old_count as u32,
             order,
@@ -2270,8 +2410,10 @@ impl Session<'_> {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;
         }
-        self.slot_revisions[slot.0 as usize] = revision;
-        self.revision = revision;
+        if in_place_list {
+            self.frame.arena.note_old_list_mutated(old_range, self.settled.mark());
+        }
+        self.commit_list_revision(slot, revision, field, &applied_ops);
         Ok(true)
     }
 }
@@ -2926,6 +3068,205 @@ mod tests {
                 full_page.show(&mut full, &mut Cells, viewport).unwrap();
                 assert_eq!(dump_session(&fast), dump_session(&full), "cross_row={cross_row} step {step}");
             }
+        }
+    }
+
+    #[test]
+    fn consecutive_list_ops_before_show_stay_in_place_and_compose_pending_edit() {
+        for cross_row in [false, true] {
+            let initial_rows = (1..=80)
+                .map(|i| (i as i64, format!("row-{i}"), i % 3 == 0, (i / 10) as i64))
+                .collect::<Vec<_>>();
+            let recs: Vec<[(&str, Input<'_>); 4]> = initial_rows
+                .iter()
+                .map(|(id, text, flag, group)| {
+                    [
+                        ("id", Input::Int(*id)),
+                        ("text", Input::Text(text.as_str())),
+                        ("flag", Input::Bool(*flag)),
+                        ("group", Input::Int(*group)),
+                    ]
+                })
+                .collect();
+            let list_inputs: Vec<Input<'_>> = recs.iter().map(|r| Input::Record(r)).collect();
+            let init = [(SlotId(0), Input::List(&list_inputs))];
+
+            let mut fast = Session::open_with_host(list_doc(cross_row), Trust::App, &init, &[]).unwrap();
+            let mut full = Session::open_with_host(list_doc(cross_row), Trust::App, &init, &[]).unwrap();
+            let viewport = Size { width: 320.0, height: 240.0 };
+            let mut fast_page = PageLayout::default();
+            let mut full_page = PageLayout::default();
+            fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+            full_page.show(&mut full, &mut Cells, viewport).unwrap();
+
+            let p0_fields = [("text", Input::Text("patched-first"))];
+            let p0 = [ListOp::Patch { key: Input::Int(2), fields: &p0_fields, at: Some(1) }];
+            let ev0 = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &p0 };
+            let initial = fast.slot_revision(SlotId(0)).unwrap();
+            fast.step(&[ev0.clone()]).unwrap();
+            assert_eq!(fast.list_edit_since(SlotId(0), initial), Some(Edit { start: 1, old_end: 2, new_end: 2 }));
+            assert_eq!(fast.list_edit_since(SlotId(1), initial), None);
+            full.step(&[ev0, Event::Refresh]).unwrap();
+            fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+            full_page.show(&mut full, &mut Cells, viewport).unwrap();
+            let Value::List(mut base_range) = fast.frame.slots[0] else { panic!() };
+            let mut cur_len = 80usize;
+
+            for step in 0..32usize {
+                let patch_text = format!("react-{step}");
+                let patch_fields = [("text", Input::Text(&patch_text))];
+                let patch_idx = 65 + (step % 12);
+                let patch_op = [ListOp::Patch {
+                    key: Input::Int((patch_idx + 1) as i64),
+                    fields: &patch_fields,
+                    at: Some(patch_idx),
+                }];
+                let ev_patch = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &patch_op };
+
+                let new_id = (cur_len + 1) as i64;
+                let new_text = format!("appended-{step}");
+                let new_rec = [
+                    ("id", Input::Int(new_id)),
+                    ("text", Input::Text(&new_text)),
+                    ("flag", Input::Bool(step % 2 == 0)),
+                    ("group", Input::Int((cur_len / 10) as i64)),
+                ];
+                let ins_op = [ListOp::Insert { at: cur_len as i64, record: Input::Record(&new_rec) }];
+                let ev_ins = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ins_op };
+
+                if step % 4 == 0 {
+                    let prior = fast.slot_revision(SlotId(0)).unwrap();
+                    let before = fast.revision();
+                    fast.step(&[ev_ins.clone()]).unwrap();
+                    assert_eq!(fast.list_edit_since(SlotId(0), prior), Some(Edit { start: cur_len, old_end: cur_len, new_end: cur_len + 1 }));
+                    let inserted = fast.slot_revision(SlotId(0)).unwrap();
+                    fast.step(&[ev_patch.clone()]).unwrap();
+                    assert_eq!(fast.list_edit_since(SlotId(0), prior), None);
+                    assert_eq!(fast.list_edit_since(SlotId(0), inserted), Some(Edit { start: patch_idx, old_end: patch_idx + 1, new_end: patch_idx + 1 }));
+                    assert!(fast.rearranged_since(before).is_some());
+                    full.step(&[ev_ins, Event::Refresh]).unwrap();
+                    full.step(&[ev_patch, Event::Refresh]).unwrap();
+                    cur_len += 1;
+                } else if step % 4 == 1 {
+                    fast.step(&[ev_patch.clone()]).unwrap();
+                    fast.step(&[ev_ins.clone()]).unwrap();
+                    full.step(&[ev_patch, Event::Refresh]).unwrap();
+                    full.step(&[ev_ins, Event::Refresh]).unwrap();
+                    cur_len += 1;
+                } else if step % 4 == 2 {
+                    let patch_text2 = format!("react2-{step}");
+                    let patch_fields2 = [("text", Input::Text(&patch_text2))];
+                    let patch_idx2 = 60 + (step % 5);
+                    let patch_op2 = [ListOp::Patch {
+                        key: Input::Int((patch_idx2 + 1) as i64),
+                        fields: &patch_fields2,
+                        at: Some(patch_idx2),
+                    }];
+                    let ev_patch2 = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &patch_op2 };
+                    fast.step(&[ev_patch.clone()]).unwrap();
+                    fast.step(&[ev_patch2.clone()]).unwrap();
+                    full.step(&[ev_patch, Event::Refresh]).unwrap();
+                    full.step(&[ev_patch2, Event::Refresh]).unwrap();
+                } else {
+                    let new_id2 = (cur_len + 2) as i64;
+                    let new_text2 = format!("appended2-{step}");
+                    let new_rec2 = [
+                        ("id", Input::Int(new_id2)),
+                        ("text", Input::Text(&new_text2)),
+                        ("flag", Input::Bool(true)),
+                        ("group", Input::Int(((cur_len + 1) / 10) as i64)),
+                    ];
+                    let ins_op2 = [ListOp::Insert { at: (cur_len + 1) as i64, record: Input::Record(&new_rec2) }];
+                    let ev_ins2 = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ins_op2 };
+                    fast.step(&[ev_ins.clone()]).unwrap();
+                    fast.step(&[ev_ins2.clone()]).unwrap();
+                    full.step(&[ev_ins, Event::Refresh]).unwrap();
+                    full.step(&[ev_ins2, Event::Refresh]).unwrap();
+                    cur_len += 2;
+                }
+
+                let Value::List(cur_range) = fast.frame.slots[0] else { panic!() };
+                if !cross_row {
+                    assert_eq!(cur_range.start, base_range.start, "step {step} should stay in place");
+                }
+                assert_eq!(cur_range.count, cur_len as u32);
+                let list_id = *fast.frame.lists.keys().next().unwrap();
+                assert!(fast.frame.lists[&list_id].pending_edit.is_some(), "step {step} should preserve pending_edit");
+
+                fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+                full_page.show(&mut full, &mut Cells, viewport).unwrap();
+                assert_eq!(dump_session(&fast), dump_session(&full), "cross_row={cross_row} step {step}");
+                let frames = |page: &PageLayout, session: &Session<'_>| -> Vec<_> {
+                    (0..session.instances().len())
+                        .map(|at| page.layout.tree.n(page.element(at).unwrap()).frame)
+                        .collect()
+                };
+                assert_eq!(frames(&fast_page, &fast), frames(&full_page, &full), "frames cross_row={cross_row} step {step}");
+
+                if step == 16 && !cross_row {
+                    fast.frame.sweep(fast.settled.mark());
+                    let Value::List(swept_range) = fast.frame.slots[0] else { panic!() };
+                    assert!(fast.frame.arena.list_append_room(swept_range) >= 64);
+                    base_range = swept_range;
+                }
+            }
+
+            let before = fast.revision();
+            let record = [("id", Input::Int(cur_len as i64 + 1)), ("text", Input::Text("new"))];
+            let insert = ListOp::Insert { at: cur_len as i64, record: Input::Record(&record) };
+            fast.apply_list_ops(SlotId(0), None, &[insert]).unwrap();
+            let fields = [("text", Input::Text("visible change"))];
+            let visible = ListOp::Patch { key: Input::Int(2), fields: &fields, at: Some(1) };
+            fast.apply_list_ops(SlotId(0), None, &[visible]).unwrap();
+            assert!(!fast.rearranged_since(before).unwrap().dirty.is_empty());
+            let later = ListOp::Patch { key: Input::Int(70), fields: &fields, at: Some(69) };
+            fast.apply_list_ops(SlotId(0), None, &[later]).unwrap();
+            assert!(fast.rearranged_since(before).is_none());
+        }
+    }
+
+    #[test]
+    fn multiple_moves_with_cross_row_reads_preserve_identity_and_order() {
+        let recs: Vec<_> = (0..30i64)
+            .map(|i| [
+                ("id", Input::Int(i)),
+                ("text", Input::Text("same")),
+                ("flag", Input::Bool(i % 2 == 0)),
+                ("group", Input::Int(i / 5)),
+            ])
+            .collect();
+        let inputs: Vec<_> = recs.iter().map(|r| Input::Record(&r[..])).collect();
+        let init = [(SlotId(0), Input::List(&inputs))];
+        let mut fast = Session::open_with_host(list_doc(true), Trust::App, &init, &[]).unwrap();
+        let mut full = Session::open_with_host(list_doc(true), Trust::App, &init, &[]).unwrap();
+        let viewport = Size { width: 300.0, height: 240.0 };
+        let mut fast_page = PageLayout::default();
+        let mut full_page = PageLayout::default();
+        fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+        full_page.show(&mut full, &mut Cells, viewport).unwrap();
+        let mut order: Vec<i64> = (0..30).collect();
+        for step in 0..=4 {
+            let mut ops = [
+                ListOp::Move { key: Input::Int(0), to: 0, from: Some(0) },
+                ListOp::Move { key: Input::Int(0), to: 0, from: Some(0) },
+            ];
+            for (j, op) in ops.iter_mut().enumerate() {
+                let from = (step * 7 + j * 11) % order.len();
+                let to = (step * 13 + j * 5 + 3) % order.len();
+                let key = order[from];
+                *op = ListOp::Move { key: Input::Int(key), to: to as i64, from: Some(from) };
+                if from < to {
+                    order[from..=to].rotate_left(1);
+                } else if to < from {
+                    order[to..=from].rotate_right(1);
+                }
+            }
+            let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+            fast.step(&[ev.clone()]).unwrap();
+            full.step(&[ev, Event::Refresh]).unwrap();
+            fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+            full_page.show(&mut full, &mut Cells, viewport).unwrap();
+            assert_eq!(dump_session(&fast), dump_session(&full), "step {step}");
         }
     }
 }

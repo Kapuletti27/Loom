@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 const TOO_BIG: &str = "shader program does not fit the CPU evaluator";
 
-pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
+pub(super) fn compile<const N: usize>(p: &Program, prices: &[u64]) -> Result<Machine<N>> {
     let reserved = 32 + Input::ALL.iter().filter(|i| i.available(p.kind)).map(|i| i.ty().components()).sum::<usize>();
     let mut pure = vec![false; p.functions.len()];
     for (i, f) in p.functions.iter().enumerate() {
@@ -33,6 +33,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         result: 0,
         charged: reserved,
         cost: 0.,
+        loops: prices.iter(),
         deepest: 0,
         read: vec![],
         writes: vec![],
@@ -66,12 +67,16 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         let clear = b.locals.get(f.parameters).copied().unwrap_or(b.result);
         b.frames.push(Frame {
             locals: std::mem::take(&mut b.locals),
+            first: 0,
             clear,
+            zero: None,
             result: b.result,
             width: f.returns.components(),
             body: start..b.code.len(),
             depth: b.deepest,
             cost: b.cost,
+            fast: Default::default(),
+            is_apart: false,
         });
     }
     let mut used = vec![false; p.functions.len()];
@@ -106,7 +111,16 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     let mut flow = Flow { active: u32::MAX, ..Flow::default() };
     run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
-    let fast = b.frames.last().and_then(|entry| fast::compile(&b.code, entry, registers.len()));
+    for i in 0..used.len() {
+        if used[i] {
+            b.frames[i].is_apart = b.code[b.frames[i].body.clone()].iter().all(|op| match *op {
+                Op::Sample(.., level) => level.is_some(),
+                Op::Call { function, .. } => b.frames[function].is_apart,
+                _ => true,
+            });
+        }
+    }
+    let fast = fast::compile(&b.code, &b.frames, registers.len(), true);
     let steps = b.code.iter().any(|op| matches!(op, Op::Sample(.., None)));
     Ok(Machine {
         kind: p.kind,
@@ -121,6 +135,9 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         prepared_mask: 0,
         settled: settled::is_settled(p) && !steps,
         slopes: false,
+        settled_spared: flow.spared,
+        prepared_spared: 0,
+        spared: 0,
     })
 }
 
@@ -230,6 +247,7 @@ struct Builder<'a> {
     result: usize,
     charged: usize,
     cost: f64,
+    loops: std::slice::Iter<'a, u64>,
     deepest: usize,
     read: Vec<bool>,
     writes: Vec<usize>,
@@ -386,6 +404,7 @@ impl Builder<'_> {
                 }
                 Stmt::Loop { slot, start, count, step, body } => {
                     let outside = std::mem::take(&mut self.cost);
+                    let price = self.loops.next().copied().unwrap_or(0);
                     if (1..=8).contains(count) && !self.idle && can_unroll_body(body, *slot) {
                         let saved_charged = self.charged;
                         let mut iter_cost = 0.;
@@ -429,6 +448,7 @@ impl Builder<'_> {
                             count: *count,
                             step: *step,
                             end: self.code.len(),
+                            price,
                         };
                     }
                 }

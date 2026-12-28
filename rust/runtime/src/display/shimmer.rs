@@ -14,7 +14,7 @@ pub struct Shimmer {
     base: Ink,
     shine: Ink,
     fill: Ink,
-    pub outside: Option<Ink>,
+    outside: Option<Ink>,
     area: Option<[f64; 2]>,
     origin: [f64; 2],
     band: f64,
@@ -44,22 +44,19 @@ impl Shimmer {
         };
         let vertical = fields.input("vertical")?.truthy();
         let is_static = fields.input("static")?.truthy();
-        let number = |name| -> Result<Option<f64>> {
-            Ok(fields.find(name)?.and_then(|v| fields.values.double(v)).filter(|v| !v.is_nan()))
+        let area = if let Some(&[w, h]) = fields.list("within")?
+            && let (Some(width), Some(height)) = (fields.values.double(w), fields.values.double(h))
+            && width > 0.0
+            && height > 0.0
+        {
+            Some([width.min(WIDEST), height.min(WIDEST)])
+        } else {
+            None
         };
-        let pair = |name| -> Result<Option<[Option<f64>; 2]>> {
-            let list = fields.list(name)?.filter(|list| list.len() == 2);
-            Ok(list.map(|list| [fields.values.double(list[0]), fields.values.double(list[1])]))
+        let origin = match fields.list("at")? {
+            Some(&[x, y]) => [fields.coordinate(x)?, fields.coordinate(y)?],
+            _ => [0.0; 2],
         };
-        let area = match pair("within")? {
-            Some([Some(width), Some(height)]) if width > 0.0 && height > 0.0 => {
-                Some([width.min(WIDEST), height.min(WIDEST)])
-            }
-            _ => None,
-        };
-        let origin = pair("at")?.map_or([0.0; 2], |at| {
-            at.map(|at| at.filter(|at| at.is_finite()).unwrap_or(0.0))
-        });
         Ok(Some(Self {
             base,
             shine,
@@ -67,8 +64,16 @@ impl Shimmer {
             outside,
             area,
             origin,
-            band: number("band")?.unwrap_or(if vertical { 250.0 } else { 320.0 }).max(1.0),
-            duration: number("duration")?.unwrap_or(if is_static { 0.7 } else { 1.5 }).max(0.05),
+            band: fields
+                .input("band")?
+                .double()
+                .unwrap_or(if vertical { 250.0 } else { 320.0 })
+                .max(1.0),
+            duration: fields
+                .input("duration")?
+                .double()
+                .unwrap_or(if is_static { 0.7 } else { 1.5 })
+                .max(0.05),
             is_static,
             vertical,
         }))
@@ -136,6 +141,14 @@ impl Shimmer {
             return;
         }
         let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
+        let light = [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))];
+        if pen.scene().native_loops {
+            if base[3] <= 0.0 {
+                let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
+                shade(pen, shell, [0.0; 2], to, &light);
+            }
+            return;
+        }
         let (way, until_next) = match moment {
             Moment::Resting(seconds) => return pen.again(seconds),
             Moment::Moving { way, until_next } => (way, until_next),
@@ -172,7 +185,7 @@ impl Shimmer {
             let stops = [(0.0, clear(fill)), (0.0, fill), (1.0, fill), (1.0, clear(fill))];
             shade(pen, shell, [x, y], to, &stops);
         }
-        shade(pen, shell, [x, y], to, &[(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))]);
+        shade(pen, shell, [x, y], to, &light);
         pen.close(above);
     }
 }

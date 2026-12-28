@@ -1,8 +1,11 @@
 use super::scene::{GradientShape, Pen, SceneGradient};
 use super::theme::{from_hsb, hsb};
 use super::{Cap, Effect, Join, Rgba, Shell, Step, Stroke};
-use crate::controls::pickers::{ColorGeometry, Hsv};
+use crate::controls::pickers::{ColorComponents, ColorGeometry, ColorPicker, Hsv};
+use crate::hashing::Map;
+use crate::identity::InstanceId;
 use crate::model::{Frame, TableRange};
+use std::cell::RefCell;
 
 const WHITE: Rgba = [1.; 4];
 const BLACK: Rgba = [0., 0., 0., 1.];
@@ -31,29 +34,36 @@ pub(super) fn read(text: &str) -> Option<u32> {
     known.then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
-pub(super) struct Picker {
-    color: Hsv,
-    shown: Option<u32>,
-    pub drawn: bool,
-}
+pub(crate) struct ColorCodec;
 
-impl Default for Picker {
-    fn default() -> Self {
-        let color = Hsv { hue: 0., saturation: 1., brightness: 1. };
-        Self { color, shown: None, drawn: false }
+impl ColorComponents for ColorCodec {
+    fn unpack(&self, rgb: u32) -> Hsv {
+        unpacked(rgb)
+    }
+
+    fn pack(&self, color: Hsv) -> u32 {
+        packed(color)
     }
 }
 
-impl Picker {
-    pub fn show(&mut self, next: Option<u32>) -> Hsv {
-        self.drawn = true;
-        if next.is_some() && next != self.shown {
-            if let Some(rgb) = next.filter(|&rgb| self.shown.is_none() || rgb != packed(self.color)) {
-                self.color = unpacked(rgb);
-            }
-            self.shown = next;
-        }
-        self.color
+#[derive(Default)]
+pub(crate) struct Pickers(RefCell<Map<InstanceId, ColorPicker>>);
+
+impl Pickers {
+    pub(super) fn show(&self, id: InstanceId, rgb: Option<u32>) -> Hsv {
+        self.0.borrow_mut().entry(id).or_default().show_rgb(rgb, &ColorCodec)
+    }
+
+    pub(crate) fn at(&mut self, id: InstanceId) -> &mut ColorPicker {
+        self.0.get_mut().entry(id).or_default()
+    }
+
+    pub(crate) fn get_mut(&mut self, id: InstanceId) -> Option<&mut ColorPicker> {
+        self.0.get_mut().get_mut(&id)
+    }
+
+    pub(crate) fn forget(&mut self, id: InstanceId) {
+        self.0.get_mut().remove(&id);
     }
 }
 
@@ -73,7 +83,7 @@ fn line(width: f64) -> Stroke {
         dash: TableRange::default(),
         phase: 0.,
         trim: None,
-        cap: Cap::Butt,
+        cap: Cap::Round,
         join: Join::Miter,
     }
 }
@@ -98,9 +108,14 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
         shade(pen, shell(plane, 0.), 180., [(0., clear), (1., gray)]);
     }
     if bar.width > 0. {
-        let whole = shell(bar, 14.5);
-        shade(pen, whole, 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
-        pen.put(Step::Border { shell: whole, stroke: line(1.) });
+        pen.put(Step::Fill { shell: shell(bar, bar.height / 2.), color: WHITE });
+        if bar.width > 2. && bar.height > 2. {
+            let area = Frame { x: bar.x + 1., y: bar.y + 1., width: bar.width - 2., height: bar.height - 2. };
+            let inner = shell(area, area.height / 2.);
+            pen.open(Effect::Clip(inner));
+            shade(pen, shell(bar, 0.), 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
+            pen.close(level);
+        }
     }
     if plane.height > 0. {
         let place = |at: f64, side: f64| (side * at - KNOB / 2.).min(side - KNOB).max(0.);
@@ -110,8 +125,8 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
             shell(Frame { x: x + inset, y: y + inset, width: side, height: side }, side / 2.)
         };
         pen.put(Step::Shadow { shell: disc(4.), offset: [0., 0.75], radius: 1.125, color: [0., 0., 0., 0.25] });
-        pen.put(Step::Fill { shell: disc(3.), color: ink(hue, saturation, brightness) });
-        pen.put(Step::Border { shell: disc(3.), stroke: line(1.) });
+        pen.put(Step::Fill { shell: disc(3.), color: WHITE });
+        pen.put(Step::Fill { shell: disc(4.), color: ink(hue, saturation, brightness) });
     }
     if bar.width > 0. {
         let pointer = shell(geometry.pointer(brightness), 0.);
@@ -144,13 +159,13 @@ mod tests {
 
     #[test]
     fn a_picker_keeps_its_color_for_text_that_is_not_a_color() {
-        let mut picker = Picker::default();
-        assert_eq!(packed(picker.show(read("#"))), 0xff0000);
-        assert_eq!(packed(picker.show(read("#3390ec"))), 0x3390ec);
-        assert_eq!(packed(picker.show(read("3390e"))), 0x3390ec);
+        let mut picker = ColorPicker::default();
+        assert_eq!(packed(picker.show_rgb(read("#"), &ColorCodec)), 0xff0000);
+        assert_eq!(packed(picker.show_rgb(read("#3390ec"), &ColorCodec)), 0x3390ec);
+        assert_eq!(packed(picker.show_rgb(read("3390e"), &ColorCodec)), 0x3390ec);
         let hue = picker.color.hue;
         picker.color.brightness = 0.;
-        assert_eq!(picker.show(read("#000000")).hue, hue);
+        assert_eq!(picker.show_rgb(read("#000000"), &ColorCodec).hue, hue);
         assert_eq!([read("#33\u{e9}0ec"), read("#+12345")], [None; 2]);
     }
 

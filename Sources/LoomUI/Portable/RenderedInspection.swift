@@ -2,16 +2,19 @@ import Foundation
 import LoomCore
 
 public extension LoomView {
-    internal func visualStyle(ofElement id: String) -> ElementStyle? {
+    func visualStyle(ofElement id: String) -> ElementStyle? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let style = rustPage?.style(of: id) { return style }
+        if let page = rustPage, page.isLive, rustDeferredLayout { return page.style(of: id) }
         #endif
-        return element(id: id)?.style
+        return pageElement(id: id)?.style
     }
 
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
-        if LoomSwiftTrial.enabled { prepareInput() } else { wakeSwiftLayout() }
+        if let field = rustPage?.inputField(id: id) { return field }
+        if rustOnly, rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
+        if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
+        if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
         #endif
         return element(id: id, within: runtime.root)
     }
@@ -22,6 +25,15 @@ public extension LoomView {
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, let page = rustPage, page.isLive {
+            guard limit > 0 else { return [] }
+            var elements: [Element] = []
+            page.inspect(false) { element, _, _ in
+                if match(element) { elements.append(element) }
+                return elements.count < limit
+            }
+            return elements
+        }
         wakeSwiftLayout()
         #endif
         return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)

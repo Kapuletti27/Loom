@@ -175,12 +175,10 @@ final class TokenFieldTests: XCTestCase {
         """
         let document = try LoomCompiler.compile(source)
         let frame = CGRect(x: 0, y: 0, width: 520, height: 220)
-        let window = BackingWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
         let titles: [Value] = [.string("Plans"), .string(String(repeating: "Draft for review ", count: 5))]
         let view = LoomView(document: document, theme: .light, initialState: ["toks": .list(titles)], frame: frame)
-        window.contentView = view
+        let window = BackingWindow(view)
+        defer { window.close() }
         view.updateNow()
         let control = try XCTUnwrap(field(view))
         let layers = (control.container.sublayers ?? []).compactMap { $0 as? LoomTokenizedView.TokenLayer }
@@ -299,8 +297,7 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertGreaterThan(f.input.frame.minY, f.frame.maxY - 16)
         XCTAssertNotNil(f.input.layer?.mask)
         func wheel(_ delta: Int32) throws {
-            let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
-            XCTAssertTrue(f.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel))))
+            XCTAssertTrue(f.scrollWheel(with: LoomUITests.wheel(dy: delta)))
         }
         XCTAssertTrue(view.tokenField(at: CGPoint(x: f.frame.minX + 20, y: f.frame.minY + 20)) === f)
         XCTAssertNil(view.tokenField(at: CGPoint(x: f.frame.minX + 20, y: f.frame.maxY + 20)))

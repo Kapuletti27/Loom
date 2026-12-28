@@ -155,6 +155,18 @@ class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
 
+    func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
+
+    func makeMenu(_ entries: [LoomMenuEntry], context: LoomUIContext = LoomUIContext(theme: .light, localize: { $0 }), consumeOutsideClick: Bool = false) throws -> LoomMenuPresenter {
+        let rows = try LoomCompiler.compile("""
+        state items = []
+        VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
+        """)
+        return LoomMenuPresenter(entries: entries, style: .init(backdrop: .veil, dark: false, fill: .white, consumeOutsideClick: consumeOutsideClick)) { items in
+            LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
+        }
+    }
+
     override func tearDown() {
         (window, stage) = (nil, nil)
         super.tearDown()
@@ -182,7 +194,7 @@ final class TestSheet: LoomHostView, PaintedPane {
     var picture: UInt32?
     let cursor: UInt32 = 2
     var text: PaneText?
-    var edits: [PaneEdit] = []
+    var edits: [PaneEdit] = [], scrolls = true
     var log: [String] = [], heard: [UInt32] = []
     func edit(_ change: PaneEdit) { edits.append(change) }
     func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
@@ -193,7 +205,7 @@ final class TestSheet: LoomHostView, PaintedPane {
         heard.append(kind)
         log.append("mouse \(kind) \(Int(p.x)),\(Int(p.y))")
     }
-    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))") }
+    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))"); return scrolls }
 }
 
 class HostedEditorTestCase: OpenStageTestCase {
@@ -252,6 +264,8 @@ final class TestRenderWindow: LoomRenderWindow {
     var redraws = 0
     var offers: [String] = []
     var cursors: [UInt32] = []
+    var keyboards: [Bool?] = []
+    var field: RenderedField?
     var announcements = Announcements()
     var shown: [Screen] { [screen].compactMap { $0 } }
     var stage: DesktopStage?
@@ -271,6 +285,10 @@ final class TestRenderWindow: LoomRenderWindow {
     func show(cursor: UInt32) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     func dragText(_ text: String) { offers.append(text) }
+    func publish(_ field: RenderedField) {
+        keyboards.append(field.opensKeyboard)
+        self.field = field
+    }
 }
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {

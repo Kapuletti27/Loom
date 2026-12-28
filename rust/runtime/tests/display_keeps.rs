@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Step, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Effect, Grid, Scene, Stage, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -474,6 +474,47 @@ fn rows_animate_in_by_their_keys_and_only_among_the_rows_that_were_shown() {
 }
 
 #[test]
+fn a_new_last_row_animates_in_when_the_row_above_it_changes_too() {
+    use loom_runtime::model::SlotId;
+    use loom_runtime::session::ListOp;
+
+    const ROWS: &str = "4c4f4f4d0600080004726f7773026964046e616d650161046d61726b012e08666164652f302e3301020203000201060308000300050408000302050408000304050405050600030101000202000302040200030301010a0200040300030001020b00033c330005070010000227010028010101000d00010100030001010c00000102030000070000";
+    let bytes = page(ROWS);
+    let row = |id| [("id", Input::Int(id)), ("name", Input::Text("a"))];
+    let animates = |count: i64, wheel, changed: Option<i64>| {
+        let mut shown = Shown::open(&bytes);
+        let edit = |shown: &mut Shown<'_>, ops: &[ListOp<'_>]| {
+            shown.session.step(&[Event::ListOps { slot: SlotId(0), field: None, generation: None, ops }]).unwrap();
+        };
+        shown.present(1.0);
+        for id in 3..count {
+            edit(&mut shown, &[ListOp::Insert { at: id, record: Input::Record(&row(id)) }]);
+        }
+        shown.present(1.1);
+        shown.act(Act::Wheel(0, wheel));
+        shown.present(2.0);
+        shown.present(2.1);
+        assert!(!shown.page.has_entrances());
+        let new = row(100);
+        let mut ops = vec![ListOp::Insert { at: count, record: Input::Record(&new) }];
+        if let Some(id) = changed {
+            ops.push(ListOp::Patch { key: Input::Int(id), fields: &[("name", Input::Text("b"))], at: None });
+        }
+        edit(&mut shown, &ops);
+        shown.present(2.2);
+        shown.page.has_entrances()
+    };
+    for count in [3, 4, 5, 9] {
+        for changed in [None, Some(0), Some(1), Some(count - 1)] {
+            assert!(animates(count, 0.0, changed), "{count} rows, {changed:?} changed");
+        }
+    }
+    for changed in [None, Some(0), Some(59)] {
+        assert!(!animates(60, 400.0, changed), "{changed:?} changed");
+    }
+}
+
+#[test]
 fn live_host_attachments_do_not_share_the_static_layer_cache() {
     let bytes = page(PAGE);
     let mut shown = Shown::open(&bytes);
@@ -610,6 +651,56 @@ fn changes_inside_a_clipped_container_invalidate_kept_display_layers() {
     }
 }
 
+fn check_prefetched_pictures(viewport: Size, start: f64, distance: impl Fn(usize) -> f64) {
+    let bytes = page(PINS);
+    let mut shown = Shown::open(&bytes);
+    shown.act(Act::Fit(viewport));
+    shown.show();
+    let scroll = (0..shown.session.instances().len())
+        .filter_map(|i| shown.page.element(i))
+        .find(|&e| shown.page.layout.n(e).kind == Kind::Scroll)
+        .unwrap();
+    let move_by = |shown: &mut Shown<'_>, by| {
+        shown.page.scroll_by(scroll, by);
+        shown.page.look_ahead(scroll, by, 0.);
+        shown.show();
+    };
+    let pictures = |shown: &Shown<'_>| {
+        shown.display.layers.iter().map(|layer| layer.instance).collect::<Vec<_>>()
+    };
+    move_by(&mut shown, start);
+    let initial = pictures(&shown);
+    assert!(!initial.is_empty());
+    let mut previous = initial.clone();
+    let mut added = 0;
+    for step in 0..60 {
+        let before = shown.offset();
+        move_by(&mut shown, distance(step));
+        assert_ne!(shown.offset(), before);
+        let next = pictures(&shown);
+        added += next.iter().filter(|id| !previous.contains(id)).count();
+        previous = next;
+    }
+    assert_eq!(added, 0);
+    assert_eq!(previous, initial);
+    move_by(&mut shown, 700.);
+    assert_ne!(pictures(&shown), initial);
+}
+
+#[test]
+fn a_small_scroll_reversal_keeps_the_pictures_outside_the_viewport() {
+    check_prefetched_pictures(TALL, 420., |step| if step % 6 < 3 { 0.5 } else { -0.5 });
+}
+
+#[test]
+fn fractional_scrolling_keeps_the_same_prefetched_pictures() {
+    let start = 100.;
+    check_prefetched_pictures(Size { width: 380., height: 320. }, start, |step| {
+        let at = |i: usize| start + i as f64 * 0.4;
+        at(step + 1) - at(step)
+    });
+}
+
 #[test]
 fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
     let bytes = page(PINS);
@@ -624,7 +715,7 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
         let steps = [turn as f64 * 11.0 + 40.0, 9.0 * way];
         for by in steps {
             shown.page.scroll_by(scroll, by);
-            shown.page.look_ahead(scroll, by);
+            shown.page.look_ahead(scroll, by, 0.);
             shown.present(turn as f64);
         }
         let Some((pinned, range)) = shown.page.slides_freely(&shown.session, scroll, TALL) else { continue };
@@ -689,4 +780,22 @@ fn a_hosted_view_isnt_asked_for_while_its_entrance_is_unseen() {
         (fills, hosted)
     });
     assert_eq!(seen, [(1, 0), (1, 0), (1, 1)]);
+}
+
+#[test]
+fn what_loops_inside_an_entering_element_starts_when_it_is_first_seen() {
+    let bytes = page(include_str!("fixtures/display-entering-loop.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let moved = [1.0, 1.1, 1.2, 1.3].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let shifts = commands.iter().filter_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(by), .. } => Some(by.tx.abs().round()),
+            _ => None,
+        });
+        shifts.sum::<f64>()
+    });
+    assert_eq!(moved, [0.0, 0.0, 10.0, 20.0]);
 }

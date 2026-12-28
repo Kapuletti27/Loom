@@ -7,8 +7,10 @@ use loom_runtime::{
         box_model::Size,
         engine::TextAnswer,
         page::{PageLayout, TextHost, TextItem},
+        tree::Kind,
     },
     model::Trust,
+    page::hosted::HostedExit,
     session::{Event, Session},
 };
 
@@ -91,7 +93,6 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     let part = page.departure(instance, instance, 0.).unwrap();
     let id = part.element.0;
     assert_eq!(part.element, part.owner);
-    assert!(part.sinks);
     let mut hosted = loom_runtime::page::hosted::HostedExit::start(
         page.departure(instance, instance, 0.).unwrap(), "resource", 3.,
     ).unwrap();
@@ -102,7 +103,7 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     assert!(session.instances().iter().all(|i| i.identity.0 != id));
     page.scene_at(Stage::at(3.5), viewport, Grid::default(), &mut scene);
     let [exit] = scene.exits.samples.as_slice() else { panic!("expected a single departing group") };
-    assert!(exit.sinks);
+    assert_eq!(exit.before, Some(0));
     assert_eq!(exit.id, id);
     assert_eq!((exit.pose.opacity, exit.pose.scale, exit.pose.blur_radius), (1., 1., 0.));
     assert!(scene.wake.is_some());
@@ -553,4 +554,32 @@ fn a_leaving_element_fades_in_the_time_of_its_update_and_else_in_that_of_the_str
         });
         assert_eq!(opacities, [Some(100.), Some(50.), Some(1.), None], "{handler}");
     }
+}
+
+#[test]
+fn a_view_and_a_picture_fade_in_the_time_of_the_structure_on_a_page_without_animations() {
+    let bytes = bytes("4c4f4f4d060007000573686f776e0723666638383030046661646501610468696465137374727563747572616c416e696d6174696f6e010106000101020002010100010001010100000105110004110005020a0003500b00032833000503001700031d0005040a0003500b000328001300000200010f000126010001020000010100030001030401050000000800049a9999999999c93f00");
+    let size = Size { width: 40., height: 40. };
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    let picture = scene.commands.iter().find(|c| matches!(c.step, Step::Control { kind: Kind::Media, .. })).unwrap();
+    let picture = page.media_departure(picture.instance as usize);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+    let mut picture = picture.and_then(|(departure, _)| HostedExit::start(departure.during(&page), (), 1.));
+    let opacities = [0., 0.5, 0.99, 1.01].map(|part| {
+        let now = 1. + part * 0.2;
+        page.scene_at(Stage::at(now), size, Grid::default(), &mut scene);
+        let view = scene.exits.samples.first().map(|exit| exit.pose.opacity);
+        let mut shown = None;
+        if let Some(picture) = &mut picture {
+            picture.sample(now, |_, pose| shown = Some(pose.opacity));
+        }
+        [view, shown].map(|opacity| opacity.map(|opacity| (opacity * 100.).round()))
+    });
+    assert_eq!(opacities, [[Some(100.); 2], [Some(50.); 2], [Some(1.); 2], [None; 2]]);
 }

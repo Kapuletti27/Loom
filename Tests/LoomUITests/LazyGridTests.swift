@@ -14,8 +14,7 @@ final class LazyGridTests: LoomUITestCase {
         if windowed {
             keepWindow(view, deferred: true)
         }
-        view.runtime.set("items", items(keys))
-        view.updateNow()
+        set(view, "items", items(keys))
         return view
     }
 
@@ -199,12 +198,16 @@ final class LazyGridTests: LoomUITestCase {
         let pin = try XCTUnwrap(grid.pinnedRow)
         let offsets = grid.rowOffsets
         let height = scroll.contentSize.height
+        #if !LOOM_NO_SWIFT_ENGINE
         let walks = view.layoutEngine.listWalks
+        #endif
         XCTAssertEqual(grid.gridGeometry?.columns, 6)
         XCTAssertEqual(offsets[7], 144)
         view.setFrameSize(CGSize(width: 848, height: 400))
         view.updateNow()
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.layoutEngine.listWalks, walks)
+        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
         XCTAssertEqual(scroll.contentSize.height, height)
         XCTAssertTrue(grid.pinnedRow?.row === pin.row)
@@ -213,7 +216,9 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(frame(view, 7)?.width, grid.gridGeometry?.cellWidth)
         view.setFrameSize(CGSize(width: 918, height: 400))
         view.updateNow()
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
+        #endif
         XCTAssertEqual(grid.gridGeometry?.columns, 7)
         XCTAssertEqual(grid.rowOffsets[7], 40)
         XCTAssertLessThan(scroll.contentSize.height, height)
@@ -254,20 +259,29 @@ final class LazyGridTests: LoomUITestCase {
         let view = try make(source, keys: keys, width: 776, window: false)
         let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let offsets = grid.rowOffsets
+        #if !LOOM_NO_SWIFT_ENGINE
         let beforeEdit = view.layoutEngine.listWalks
+        #endif
         keys[100] = 1001
-        view.runtime.set("items", items(keys))
-        view.updateNow()
+        set(view, "items", items(keys))
+        #if !LOOM_NO_SWIFT_ENGINE
         let walks = view.layoutEngine.listWalks
         XCTAssertGreaterThan(walks, beforeEdit)
+        #endif
         view.setFrameSize(CGSize(width: 848, height: 400))
         view.updateNow()
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(view.layoutEngine.listWalks, walks)
+        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
+        #if !LOOM_NO_SWIFT_ENGINE
         let rebuilt = view.layoutEngine.listWalks
+        #endif
         view.setFrameSize(CGSize(width: 776, height: 400))
         view.updateNow()
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.layoutEngine.listWalks, rebuilt)
+        #endif
         XCTAssertEqual(grid.rowOffsets, offsets)
     }
 
@@ -293,8 +307,7 @@ final class LazyGridTests: LoomUITestCase {
             guard case let .record(r) = item, let id = r["id"]?.asInt else { return nil }
             return id < 3 ? 50 : 100
         }
-        view.runtime.set("items", items(Array(0..<900)))
-        view.updateNow()
+        set(view, "items", items(Array(0..<900)))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertEqual(fe.rowOffsets[3], 60)
         XCTAssertEqual(fe.rowOffsets[897], 60 + 298 * 110)
@@ -306,8 +319,7 @@ final class LazyGridTests: LoomUITestCase {
         let b = try XCTUnwrap(view.element(id: "c1")?.renderObject as? LoomLayer)
         let d = try XCTUnwrap(view.element(id: "c3")?.renderObject as? LoomLayer)
         let dStart = d.position
-        view.runtime.set("items", items(Array(1..<9)))
-        view.updateNow()
+        set(view, "items", items(Array(1..<9)))
         XCTAssertTrue(view.element(id: "c1")?.renderObject === b)
         XCTAssertTrue(view.element(id: "c3")?.renderObject === d)
         XCTAssertEqual(frame(view, 1)?.origin, CGPoint(x: 0, y: 0))
@@ -321,8 +333,7 @@ final class LazyGridTests: LoomUITestCase {
     func testDeletedCellShrinksAndInsertedCellGrows() throws {
         let view = try make(moving, keys: Array(0..<9), window: false)
         let a = try XCTUnwrap(view.element(id: "c0")?.renderObject as? LoomLayer)
-        view.runtime.set("items", items([100] + Array(1..<9)))
-        view.updateNow()
+        set(view, "items", items([100] + Array(1..<9)))
         XCTAssertNotNil(a.animation(forKey: "retireScale"))
         XCTAssertNotNil(a.animation(forKey: "retire"))
         let n = try XCTUnwrap(view.element(id: "c100")?.renderObject as? LoomLayer)
@@ -343,11 +354,9 @@ final class LazyGridTests: LoomUITestCase {
     func testSecondUpdateRetargetsFromThePresentedPosition() throws {
         let view = try make(moving, keys: Array(0..<9), window: false)
         let d = try XCTUnwrap(view.element(id: "c4")?.renderObject as? LoomLayer)
-        view.runtime.set("items", items(Array(1..<9)))
-        view.updateNow()
+        set(view, "items", items(Array(1..<9)))
         let mid = d.presentation()?.position ?? d.position
-        view.runtime.set("items", items(Array(2..<9)))
-        view.updateNow()
+        set(view, "items", items(Array(2..<9)))
         let move = try XCTUnwrap(d.animation(forKey: "position"))
         let from = try XCTUnwrap((move.value(forKey: "fromValue") as? NSValue)?.pointValue)
         XCTAssertEqual(from.x, mid.x, accuracy: 0.5)
@@ -362,8 +371,7 @@ final class LazyGridTests: LoomUITestCase {
         view.updateNow()
         let anchor = Int(2200 / 110) * 3 + 3
         let before = try XCTUnwrap(frame(view, anchor)).minY - scroll.scrollOffset.y
-        view.runtime.set("items", items([-3, -2, -1] + Array(0..<600)))
-        view.updateNow()
+        set(view, "items", items([-3, -2, -1] + Array(0..<600)))
         let after = try XCTUnwrap(frame(view, anchor)).minY - scroll.scrollOffset.y
         XCTAssertEqual(before, after, accuracy: 0.5)
     }
@@ -372,25 +380,14 @@ final class LazyGridTests: LoomUITestCase {
         let view = try make(plain, keys: Array(0..<30000))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let created = view.runtime.liveElements
-        view.runtime.set("items", items(Array(1..<30000)))
-        view.updateNow()
+        set(view, "items", items(Array(1..<30000)))
         XCTAssertLessThan(abs(view.runtime.liveElements - created), 10)
         XCTAssertLessThan(fe.children.count, 80)
         XCTAssertEqual(fe.rowOffsets[3], 110)
     }
 
     func testFixedWidthGridInsideAListKeepsItsColumns() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                Rect().frame(height: 20).fillWidth()
-                LazyGrid(columns: 3, spacing: 10) {
-                    for item in items key item.id { Rect().fill("#3366cc").frame(height: 50).id("c\\(item.id)") }
-                }.frame(width: 320).margin(leading: 16)
-            }
-        }
-        """, keys: Array(0..<6), width: 400)
+        let view = try make(Self.fixture("platform-scroll-grid"), keys: Array(0..<6), width: 400)
         XCTAssertEqual(view.element(id: "c1").map { view.rect(of: $0) }?.minX, 16 + 110)
         XCTAssertEqual(frame(view, 4)?.size.width, 100)
     }
@@ -421,9 +418,7 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(view.element(id: "c")?.frame, CGRect(x: 0, y: 36, width: 100, height: 30))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
+    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent { event(view, type, p, at: 0) }
 
     private func center(_ view: LoomView, _ id: Int) throws -> NSPoint {
         let r = view.rect(of: try XCTUnwrap(view.element(id: "c\(id)")))
@@ -540,16 +535,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testDraggingARowReordersAPlainLazyList() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)")
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-reorder"), keys: Array(0..<500))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertTrue(fe.isLazy)
         XCTAssertLessThan(fe.children.count, 100)
@@ -570,16 +556,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     private func makeListWithFixedEnds() throws -> LoomView {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)").moveDisabled(item.id == 0 || item.id == 499)
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-fixed-ends"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
         view.updateNow()
@@ -618,16 +595,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testAccessibilityMoveUsesTheDataIndexOfALazyRow() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)")
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-data-index"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
         view.updateNow()
@@ -639,20 +607,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testRevealFindsAnUnrealisedRow() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    if item.id % 2 == 0 {
-                        HStack { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)") }
-                    } else {
-                        Rect().fill("#cc6633").frame(height: 40).fillWidth().id("c\\(item.id)")
-                    }
-                }
-            }
-        }
-        """, keys: Array(0..<2000))
+        let view = try make(Self.fixture("platform-scroll-unrealized"), keys: Array(0..<2000))
         XCTAssertNil(view.element(id: "c1500"))
         XCTAssertTrue(view.reveal(id: "c1500", animated: false, flash: false))
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -667,23 +622,13 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testHorizontalRevealRealisesAnUnrealisedColumn() throws {
-        let view = try loomView("""
-        state items = []
-        state selected = "c250"
-        ScrollView(.horizontal, reveal: selected) {
-            List(.horizontal, spacing: 0) {
-                for item in items key item.id { Rect().fill("#3366cc").frame(width: 50, height: 30).id("c\\(item.id)") }
-            }
-        }.frame(height: 30)
-        """, width: 300, height: 30)
-        view.runtime.set("items", items(Array(0..<300)))
-        view.updateNow()
+        let view = try loomView(Self.fixture("platform-scroll-column"), width: 300, height: 30)
+        set(view, "items", items(Array(0..<300)))
         let cell = try XCTUnwrap(view.element(id: "c250"))
         let r = view.rect(of: cell)
         XCTAssertGreaterThanOrEqual(r.minX, -0.5)
         XCTAssertLessThanOrEqual(r.maxX, 300.5)
-        view.runtime.set("selected", .string("c20"))
-        view.updateNow()
+        set(view, "selected", .string("c20"))
         let r2 = view.rect(of: try XCTUnwrap(view.element(id: "c20")))
         XCTAssertGreaterThanOrEqual(r2.minX, -0.5)
         XCTAssertLessThanOrEqual(r2.maxX, 300.5)

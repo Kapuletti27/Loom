@@ -59,11 +59,11 @@ private struct ElementInspectionWalk {
         }
     }
 
-    private mutating func add(_ e: Element, depth: Int, path: String) -> Bool {
+    fileprivate mutating func add(_ e: Element, depth: Int, path: String) -> Bool {
         let frame = inspector.drawnFrameInRoot(e)
         var item = summary(e, depth: depth, frame: frame)
         if query.details {
-            inspector.inspect(e, frame: frame, path: path, question: query.question, item: &item)
+            inspector.inspect(e, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
             if let text = item["text"] as? String { item["text"] = String(text.prefix(256)) }
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return false }
             remaining -= data.count + 1
@@ -108,6 +108,28 @@ extension LoomElementInspector {
 }
 
 extension ElementInspectionHost {
+    package func projectedTree(_ query: ElementInspectionQuery, visit: (Bool, (Element, Int, String) -> Bool) -> Void) -> [[String: Any]] {
+        var walk = ElementInspectionWalk(inspector: elementInspector, query: query, redactor: runtime.redactor(), remaining: query.budget)
+        var root: (path: String, depth: Int)?
+        visit(query.details) { element, depth, path in
+            guard !walk.isFull else { return false }
+            if let filter = query.element {
+                if let root {
+                    guard path.hasPrefix(root.path) else { return false }
+                } else {
+                    guard filter == element.style.id || filter == path else { return true }
+                    root = (path + ".", depth)
+                }
+            }
+            if element.kind.isTransparent { return true }
+            return walk.add(element, depth: depth - (root?.depth ?? 0), path: path) && query.question == nil && !walk.isFull
+        }
+        if query.analysis && query.limit == ElementInspectionQuery.everything.limit {
+            ElementInspectionLimits.markTruncated(&walk.rows, limit: query.limit)
+        }
+        return walk.rows
+    }
+
     public func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
         elementInspector.inspectionTree(query)
     }

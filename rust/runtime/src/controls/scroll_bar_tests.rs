@@ -80,7 +80,7 @@ fn scroll_bar_presses_and_drags_match_swift() {
             ..Default::default()
         };
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
-        for (step, expected) in steps.split(';').zip(expected.split(';')) {
+        for (step, expected) in steps.split(';').zip(super::edge_tests::answer(expected).split(';')) {
             surface.now += 0.016;
             let words: Vec<_> = step.split(' ').collect();
             if words[0] == "wait" {
@@ -103,10 +103,10 @@ fn scroll_bar_presses_and_drags_match_swift() {
                     x: across * 100. + n(2),
                     y: (n(1) / 4.).floor() * 150. + n(3),
                 };
-                let swipe = |phase, dx: f64| Input::Wheel {
+                let wheel = |phase, dx: f64, dy| Input::Wheel {
                     point,
                     dx: if right_to_left { -dx } else { dx },
-                    dy: 0.,
+                    dy,
                     phase,
                     momentum: Phase::None,
                     precise: true,
@@ -115,8 +115,10 @@ fn scroll_bar_presses_and_drags_match_swift() {
                 };
                 page.step(&[], &[], surface, &mut Host).unwrap();
                 let events = match words[0] {
-                    "swipe" => vec![swipe(Phase::Changed, -20.)],
-                    "lift" => vec![swipe(Phase::Ended, 0.)],
+                    "swipe" => vec![wheel(Phase::Changed, -20., 0.)],
+                    "lift" => vec![wheel(Phase::Ended, 0., 0.)],
+                    "end" => vec![wheel(Phase::Ended, 0., n(4))],
+                    "pull" => vec![wheel(Phase::Changed, 0., n(4))],
                     "press" => vec![
                         Input::PressHandlerBegin {
                             point,

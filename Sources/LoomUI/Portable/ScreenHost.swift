@@ -349,13 +349,18 @@ public extension LoomView {
 
     func frame(ofElement id: String) -> CGRect? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let frame = rustPage?.frame(of: id) { return viewRect(fromProjection: frame) }
+        if rustDeferredLayout, let page = rustPage, page.isLive, !id.isEmpty {
+            if let frame = page.frame(of: id) { return viewRect(fromProjection: frame) }
+            guard runtime.hasPendingChanges else { return nil }
+            updateNow()
+            return page.rowFrame(of: id).map(viewRect(fromProjection:))
+        }
         #endif
         return element(id: id).map { rect(of: $0) }
     }
 
     var actionsLeadingEdge: CGFloat? {
-        NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { frame(ofElement: $0) }
+        NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { pageRect(id: $0) }
     }
 }
 
@@ -545,7 +550,7 @@ public extension LoomScreenHost {
     internal func backLabel(_ text: (String) -> String) -> String {
         guard let stack = navigationController?.stack, let index = stack.firstIndex(of: self), let previous = stack[..<index].last,
               let title = NavigationBarPlan.backTitle((previous.isLoaded() ? previous.barTitle : nil) ?? previous.defaultBarTitle, identity: previous.className),
-              let label = VM.fill(text("VoiceOver.Common.BackTo"), [title]) else { return text("VoiceOver.Common.Back") }
+              let label = LoomText.fill(text("VoiceOver.Common.BackTo"), [title]) else { return text("VoiceOver.Common.Back") }
         return label
     }
 }

@@ -126,12 +126,12 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var autoresizesSubviews = false
     public var autoresizingMask: AutoresizingMask = []
     public var userInteractionEnabled = true
-    public var masksToBounds = true { didSet { LoomHostMotion.requestFrame(in: window) } }
-    public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame(in: window) } }
+    public var masksToBounds = true { didSet { if masksToBounds != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    public var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
-    public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame(in: window) } }
-    open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame(in: window) } }
+    public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     private let motion = LoomHostMotion.timeline.makeLayer()
     package var hasMotion: Bool { isSliding || isGrowing || isFading }
     package var movesIn: LoomHostWindow? { window }
@@ -707,6 +707,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     package weak var dragTarget: LoomHostView?
     public let windowNumber: Int
     public var origin = CGPoint.zero
+    public var coveredHeight: CGFloat = 0
     public var backingScaleFactor: CGFloat = 1 { didSet { if backingScaleFactor != oldValue { root.backingChanged() } } }
     public var isVisible = true {
         didSet {
@@ -751,7 +752,6 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
 
     package func pointerLeft(at point: CGPoint) { pointer = point }
     open func setFrameOrigin(_ origin: CGPoint) { self.origin = origin }
-    open func applyKeyboardContentInset(bottom: CGFloat) {}
     public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
     public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
     open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }

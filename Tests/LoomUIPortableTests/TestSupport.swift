@@ -84,6 +84,11 @@ func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -
 
 class Item {}
 
+func pixel(_ image: LoomPixelImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
+    let grid = try XCTUnwrap(XCTUnwrap(image).bgraPixels(space: LoomRasterSpace.sRGB)), start = y * grid.bytesPerRow + x * 4
+    return Array(grid.pixels[start ..< start + 4])
+}
+
 #if LOOM_PORTABLE
 func view(_ source: String) throws -> LoomView {
     LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
@@ -184,12 +189,10 @@ final class TestModalContent: LoomDocumentModalContent {
 
     func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { self.modal = modal; isDetached = modal == nil; events.append(modal == nil ? "detach" : "attach") }
     func modalLoad() { events.append("load") }
-    func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
     func modalWillAppear() { events.append("willAppear") }
     func modalDidAppear(_ animated: Bool) { events.append("didAppear") }
     func modalWillDisappear() { events.append("willDisappear") }
     func modalDidDisappear() { events.append("didDisappear") }
-    func modalMeasure(_ size: CGSize) {}
     func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { view.frame = frame }
     func modalDidResize(_ size: CGSize, animated: Bool) { modalSize = size }
 

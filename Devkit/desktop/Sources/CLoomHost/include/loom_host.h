@@ -24,6 +24,9 @@ void loom_android_chrome(uint32_t color);
 void loom_android_observe_system(void (*_Nonnull changed)(void));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
+void loom_host_keyboard(uint32_t session, bool waits, bool asked);
+#else
+static inline void loom_host_keyboard(uint32_t session, bool waits, bool asked) {}
 #endif
 
 typedef struct {
@@ -86,6 +89,7 @@ void loom_text_base(const char *_Nonnull family, float size, float weight, uint3
 void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
 uint32_t loom_text_end(void);
 void loom_text_free(uint32_t id);
+bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
@@ -430,6 +434,7 @@ void loom_host_on_work_area(void (*_Nonnull told)(uint32_t id, LoomWindowPlace a
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
 void loom_host_bare_window(uint32_t id);
+bool loom_host_can_stay_on_top(void);
 void loom_host_stay_on_top(uint32_t id, bool on_top);
 void loom_host_on_hold(void (*_Nonnull changed)(bool is_held, bool is_pulled));
 void loom_host_takes_mouse(bool takes);
@@ -466,6 +471,8 @@ void loom_host_on_stage(void (*_Nonnull enter)(uint32_t stage));
 void loom_host_stage(uint32_t stage);
 void loom_host_stage_end(void);
 void loom_host_graphics(void (*_Nonnull report)(const char *_Nonnull device, const char *_Nonnull driver, const char *_Nonnull version, const char *_Nonnull windows, bool software));
+void loom_host_on_frame_picture(void (*_Nonnull done)(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nullable pixels));
+bool loom_host_ask_frame_picture(void);
 void loom_host_cut(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary, uint32_t clicks);
 void loom_host_send_scroll(float x, float y, float dx, float dy);
@@ -489,6 +496,25 @@ void loom_access_character(uint8_t bytes, bool starts_word, float x, float width
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 void loom_host_drawing(void);
+typedef struct LoomTokens LoomTokens;
+typedef struct {
+    int64_t id;
+    uint32_t part, block;
+    double x, y, width, label, baseline, clear;
+    bool failed;
+} LoomChip;
+typedef struct { const LoomChip *_Nonnull data; size_t length; } LoomChips;
+typedef struct { uint32_t accent, selected, red, selected_red, text, clear; } LoomChipColors;
+LoomTokens *_Nullable loom_tokens_open(void);
+void loom_tokens_close(LoomTokens *_Nonnull field);
+void loom_tokens_update(LoomTokens *_Nonnull field, LoomChips chips, double width, double time, bool reduced);
+static inline void loom_tokens_set(LoomTokens *_Nonnull field, const LoomChip *_Nonnull chips, size_t count, double width, double time, bool reduced) {
+    loom_tokens_update(field, (LoomChips){chips, count}, width, time, reduced);
+}
+void loom_tokens_clip(LoomTokens *_Nonnull field, double left, double top, double right, double bottom,
+                      double tl, double tr, double br, double bl, bool smooth);
+bool loom_tokens_paint(LoomTokens *_Nonnull field, double x, double y, double width, double height, double left, double top,
+                       double zoom, double opacity, double time, bool reduced, uint32_t selected, LoomChipColors colors, uint32_t icon);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
 typedef struct LoomImageSamples LoomImageSamples;
 LoomImageSamples *_Nullable loom_samples_open(void);
@@ -504,8 +530,9 @@ void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);
 LoomPageImage loom_host_fixture_animation(const char *_Nonnull name, double edge, double seconds);
 void loom_host_page_begin(void);
-bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, uint32_t background);
+bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
+bool loom_host_page_clip(double left, double top, double right, double bottom, double a, double b, double c, double d, bool smooth);
 bool loom_host_page_draw(uint64_t handle, float width, float height, float scale);
 double loom_host_refresh(void);
 void loom_host_redraw_window(uint32_t id);
@@ -516,6 +543,7 @@ bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_low_memory(void (*_Nonnull low)(void));
 void loom_host_activate(void);
+void loom_host_activate_window(uint32_t id);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);
@@ -769,7 +797,9 @@ static inline size_t loom_spelling_guess_read(const char *_Nonnull language, con
     return loom_spelling_guess(language, word, limit, (LoomSpellingText){data, length});
 }
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
+typedef struct { const LoomWebArea *_Nonnull data; size_t length; } LoomWebAreas;
 uint64_t loom_window_handle(uint32_t id);
+bool loom_window_in_front(void);
 bool loom_web_available(void);
 void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
                       bool (*_Nonnull takes)(uint32_t id, uint32_t key, uint32_t modifiers),
@@ -781,7 +811,10 @@ void loom_web_reload(uint32_t id);
 void loom_web_stop(uint32_t id);
 void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, const char *_Nonnull parameters);
 void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
-void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale);
+void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, LoomWebAreas covers, bool reachable);
+static inline void loom_web_place_under(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, const LoomWebArea *_Nonnull covers, size_t count, bool reachable) {
+    loom_web_place(id, window, area, clip, scale, (LoomWebAreas){covers, count}, reachable);
+}
 void loom_web_hide(uint32_t id);
 void loom_web_focus(uint32_t id, int32_t step);
 void loom_web_unfocus(uint32_t id);
@@ -1041,15 +1074,18 @@ static inline bool loom_host_drop_picture(uint8_t *_Nonnull data, size_t length)
     return length > 0 && loom_host_drop_picture_read((LoomMaskBuffer){data, length});
 }
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
+uint32_t loom_host_letter_key(void);
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));
 void loom_host_on_finger(bool (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_wheel_press(bool (*_Nonnull scrolls)(float x, float y));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
-void loom_host_on_paste(void (*_Nonnull paste)(void));
+void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
+void loom_host_on_fonts(void (*_Nonnull changed)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_select(const char *_Nonnull text);

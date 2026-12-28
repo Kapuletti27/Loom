@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::builtins;
 use crate::document::{Document, Instruction};
+use crate::journal::Moment;
 use crate::model::{ExprId, SlotId, Trust, Value};
 use crate::operations::binary;
 use crate::values::{Arena, Error, Result, Values};
@@ -19,6 +20,7 @@ mod fast;
 pub(crate) use fast::{ExprPlan, try_eval};
 #[cfg(test)]
 mod limit_tests;
+mod search;
 
 pub(crate) struct Budget {
     calls: calls::Calls,
@@ -27,9 +29,14 @@ pub(crate) struct Budget {
     enforced: bool,
     action_floor: Option<usize>,
     expression: usize,
+    copies_searched_text: bool,
 }
 
 impl Budget {
+    pub(crate) fn expression_limit(trust: Trust) -> usize {
+        if trust == Trust::App { 4_000_000 } else { 100_000 }
+    }
+
     pub(crate) fn frame() -> Self {
         Self {
             calls: Default::default(),
@@ -38,6 +45,7 @@ impl Budget {
             enforced: true,
             action_floor: None,
             expression: 0,
+            copies_searched_text: false,
         }
     }
 
@@ -50,6 +58,7 @@ impl Budget {
                 enforced: false,
                 action_floor: None,
                 expression: 0,
+                copies_searched_text: false,
             }
         } else {
             Self::frame()
@@ -203,14 +212,17 @@ impl Machine<'_, '_> {
     }
 
     pub(crate) fn eval_slow(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
+        let most = Budget::expression_limit(self.trust);
+        self.budget.expression = most;
+        self.stack.clear();
+        let result = match self.budget.calls.texts.find(expr) {
+            Some(call) => self.costly_call(call, locals),
+            None => self.run(expr, locals, 0),
         };
         self.stack.clear();
-        let result = self.run(expr, locals, 0);
-        self.stack.clear();
+        if most - self.budget.expression >= calls::TEXT_WORK {
+            self.learn_costly(expr, &result);
+        }
         result
     }
 
@@ -290,6 +302,8 @@ impl Machine<'_, '_> {
             .collect();
         if requests.iter().any(|r| !env.local_translation(r.opcode)) {
             self.budget.calls.external += 1;
+        } else {
+            self.budget.calls.translated += 1;
         }
         let mut output = Vec::new();
         evaluate(
@@ -399,11 +413,7 @@ impl Machine<'_, '_> {
         locals: &[Value],
         stop: usize,
     ) -> Result<()> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
-        };
+        self.budget.expression = Budget::expression_limit(self.trust);
         self.stack.clear();
         self.stack.extend_from_slice(locals);
         self.run_from(expr, 0, &[], 0, 0, stop, 0, false).map(|_| ())
@@ -416,11 +426,7 @@ impl Machine<'_, '_> {
         start: usize,
         held: &[Value],
     ) -> Result<Value> {
-        self.budget.expression = if self.trust == Trust::App {
-            4_000_000
-        } else {
-            100_000
-        };
+        self.budget.expression = Budget::expression_limit(self.trust);
         self.stack.clear();
         self.stack.extend_from_slice(locals);
         self.stack.extend_from_slice(held);
@@ -611,10 +617,23 @@ impl Machine<'_, '_> {
                     v
                 }
                 Call(op, n) => {
-                    if matches!(op, 40 | IMAGE_SIZE) {
-                        self.budget.calls.external += 1;
-                    }
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
+                    if matches!(op, 3 | 40 | IMAGE_SIZE) {
+                        if op != 3 {
+                            self.budget.calls.external += 1;
+                        } else if !self.budget.copies_searched_text
+                            && matches!(code.get(pc + 1), Some(Call(11 | 74, 2)))
+                        {
+                            self.budget.consume(slice - left);
+                            let found =
+                                self.search_lowered(code, &mut pc, first..base, outer, start)?;
+                            slice = self.budget.slice();
+                            left = slice;
+                            if found {
+                                continue;
+                            }
+                        }
+                    }
                     let args = &self.stack[start..];
                     let cost = builtins::cost(self.values(), op, args)?;
                     if cost <= left {
@@ -706,9 +725,17 @@ impl Machine<'_, '_> {
                 Host(f, n) => {
                     self.budget.calls.asked += 1;
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
+                    let started = crate::journal::started();
                     let reply =
                         self.hosts
                             .pure(doc, self.arena, f, &self.stack[start..], self.trust)?;
+                    if let Some(started) = started {
+                        let nanos = started.elapsed().as_nanos() as u64;
+                        let name = doc.functions.get(f as usize).and_then(|id| doc.constants.string(*id)).ok_or(Error::InvalidReference)?;
+                        let arguments = &self.stack[start..];
+                        let values = Values { constants: &doc.constants, arena: self.arena };
+                        crate::journal::record(values, self.slots, Moment::Asked { name, arguments, value: reply, nanos })
+                    }
                     self.stack.truncate(start);
                     reply
                 }
@@ -864,7 +891,22 @@ impl Machine<'_, '_> {
         } else {
             Vec::new()
         };
-        let mut best = None;
+        let mut best = Null;
+        let mut improves = |values: Values<'_>, key: Value| -> Result<bool> {
+            if matches!(key, Null) {
+                return Ok(false);
+            }
+            let order = if op == 9 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+            if matches!(best, Null) || values.compare(key, best)? == Some(order) {
+                best = key;
+                return Ok(true);
+            }
+            Ok(false)
+        };
         if count > 0 {
             let List(range) = source else {
                 return Err(Error::InvalidReference);
@@ -973,15 +1015,7 @@ impl Machine<'_, '_> {
                             }
                         }
                         9 | 10 => {
-                            let order = if op == 9 {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                            if best.is_none()
-                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
-                            {
-                                best = Some(result);
+                            if improves(v, result)? {
                                 acc = item;
                             }
                         }
@@ -1048,15 +1082,7 @@ impl Machine<'_, '_> {
                             }
                         }
                         9 | 10 => {
-                            let order = if op == 9 {
-                                std::cmp::Ordering::Less
-                            } else {
-                                std::cmp::Ordering::Greater
-                            };
-                            if best.is_none()
-                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
-                            {
-                                best = Some(result);
+                            if improves(v, result)? {
                                 acc = item;
                             }
                         }

@@ -1,5 +1,5 @@
 mod exit_groups;
-pub use exit_groups::{ExitGroups, ExitPlacementSample, ExitShadowSample, Sample as ExitSample, Source as ExitSource};
+pub use exit_groups::{ExitGroups, Exits, ExitPlacementSample, ExitShadowSample, Sample as ExitSample, Source as ExitSource};
 pub(crate) use exit_groups::Partings;
 use super::{Grid, Stage, keyframes::Channel, motion::FRAME};
 use crate::{
@@ -17,19 +17,74 @@ use loom_motion::{
 };
 
 #[derive(Default)]
+pub(super) struct Members {
+    words: Vec<u64>,
+    count: usize,
+}
+
+impl Members {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    #[inline]
+    fn contains(&self, e: u32) -> bool {
+        self.words
+            .get(e as usize / 64)
+            .is_some_and(|word| word & (1 << (e % 64)) != 0)
+    }
+
+    fn insert(&mut self, e: u32) -> bool {
+        let is_new = !self.contains(e);
+        if is_new {
+            let word = e as usize / 64;
+            if word >= self.words.len() {
+                self.words.resize(word + 1, 0);
+            }
+            self.words[word] |= 1 << (e % 64);
+            self.count += 1;
+        }
+        is_new
+    }
+
+    pub(super) fn insert_way(&mut self, tree: &crate::layout::tree::Tree, mut e: u32) {
+        while e != NIL && self.insert(e) {
+            e = tree.n(e).parent;
+        }
+    }
+
+    fn remove(&mut self, e: u32) {
+        if self.contains(e) {
+            self.words[e as usize / 64] &= !(1 << (e % 64));
+            self.count -= 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.words.clear();
+        self.count = 0;
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Entrances {
-    realized: std::collections::HashSet<u32>,
-    gained: std::collections::HashSet<u32>,
-    paths: std::collections::HashSet<u32>,
+    realized: Members,
+    gained: Members,
+    pub(super) paths: Members,
     edits: Map<InstanceId, std::ops::Range<usize>>,
+    moved: Vec<(InstanceId, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
-    styled: Vec<u64>,
-    time: f64,
+    styled: Members,
+    pub(super) time: f64,
     pub(crate) update_duration: f64,
+    pub(crate) timer_pending: bool,
     running: f64,
     active: Map<u32, Moving>,
+    names: Option<Map<u32, Box<str>>>,
+    pub(super) slides: Map<u32, super::row_slides::Slide>,
 }
 
 impl Entrances {
@@ -38,12 +93,12 @@ impl Entrances {
     }
 
     fn has_style(&self, e: u32) -> bool {
-        self.styled.get(e as usize / 64).is_some_and(|word| word & (1 << (e % 64)) != 0)
+        self.styled.contains(e)
     }
 
     fn remove_style(&mut self, e: u32) {
         if self.has_style(e) {
-            self.styled[e as usize / 64] &= !(1 << (e % 64));
+            self.styled.remove(e);
             self.styles.remove(&e);
         }
     }
@@ -52,13 +107,31 @@ impl Entrances {
         if text.is_empty() || (!matches!(text, "fade" | "opacity") && sides(text).1.is_none()) {
             self.remove_style(e);
         } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
-            let word = e as usize / 64;
-            if word >= self.styled.len() {
-                self.styled.resize(word + 1, 0);
-            }
-            self.styled[word] |= 1 << (e % 64);
+            self.styled.insert(e);
             self.styles.insert(e, text.into());
         }
+    }
+
+    pub(crate) fn set_names_views(&mut self, names_views: bool) {
+        self.names = names_views.then(Map::default);
+    }
+
+    #[inline(always)]
+    pub(crate) fn names_views(&self) -> bool {
+        self.names.is_some()
+    }
+
+    pub(crate) fn name(&mut self, e: u32, id: &str) {
+        let Some(names) = &mut self.names else { return };
+        if id.is_empty() {
+            names.remove(&e);
+        } else if names.get(&e).is_none_or(|old| old.as_ref() != id) {
+            names.insert(e, id.into());
+        }
+    }
+
+    fn name_of(&self, e: u32) -> &str {
+        self.names.as_ref().and_then(|names| names.get(&e)).map_or("", |name| name)
     }
 
     pub(crate) fn edited(&mut self, list: InstanceId, rows: std::ops::Range<usize>) {
@@ -67,8 +140,14 @@ impl Entrances {
         }
     }
 
+    pub(crate) fn moved(&mut self, rows: &[(InstanceId, u32)]) {
+        if !self.edits.is_empty() {
+            self.moved.extend_from_slice(rows);
+        }
+    }
+
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
-        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) {
+        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) && !self.moved.contains(&(list, index as u32)) {
             self.gained.insert(element);
         } else {
             self.realized.insert(element);
@@ -84,17 +163,19 @@ impl Entrances {
 
     pub(crate) fn forget(&mut self, e: u32) {
         self.remove_style(e);
-        if !self.realized.is_empty() {
-            self.realized.remove(&e);
-        }
-        if !self.gained.is_empty() {
-            self.gained.remove(&e);
-        }
+        self.realized.remove(e);
+        self.gained.remove(e);
         if !self.active.is_empty() {
             self.active.remove(&e);
         }
         if !self.pending.is_empty() {
             self.pending.remove(&e);
+        }
+        if let Some(names) = &mut self.names {
+            names.remove(&e);
+        }
+        if !self.slides.is_empty() {
+            self.slides.remove(&e);
         }
     }
 
@@ -104,20 +185,24 @@ impl Entrances {
 
     #[inline(always)]
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {
-        if self.active.is_empty() {
+        if self.active.is_empty() && self.slides.is_empty() {
             return None;
         }
-        self.active.get(&e).map(|moving| moving.pose(self.time))
+        let own = self.active.get(&e).map(|moving| moving.pose(self.time));
+        match self.slides.get(&e) {
+            Some(slide) => slide.pose(own, self.time),
+            None => own,
+        }
     }
 
     #[inline(always)]
     pub(crate) fn moves(&self) -> bool {
-        !self.active.is_empty() || !self.paths.is_empty()
+        !self.active.is_empty() || !self.paths.is_empty() || !self.slides.is_empty()
     }
 
     #[inline(always)]
     pub(crate) fn affects_reach(&self, e: u32) -> bool {
-        !self.paths.is_empty() && self.paths.contains(&e)
+        self.paths.contains(e)
     }
 }
 
@@ -131,7 +216,7 @@ impl PageLayout {
                 return false;
             }
             if tree.is_lazy(parent) {
-                return !self.entrances.gained.contains(&row);
+                return !self.entrances.gained.contains(row);
             }
             if !tree.n(parent).kind.transparent() {
                 return false;
@@ -140,10 +225,18 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn keeps_entrance(&self, e: u32) -> bool {
+        self.entrances.styles.get(&e)
+            .and_then(|style| sides(style).1)
+            .map_or(self.entrances.timer_pending && self.animates, |exit| {
+                !Side::read(exit, crate::number::parse_double).immediate
+            })
+    }
+
     pub(super) fn returns_while_leaving(&self, e: u32) -> bool {
         self.layout.tree.n(e).kind != Kind::Media
             && (self.entrances.has_style(e) || self.leaves_alone(e))
-            && self.movers.channel_track(e, Channel::Opacity).is_some()
+            && self.movers.channel_track(&self.layout.tree, e, Channel::Opacity).is_some()
     }
 
     fn entrance_silenced(&self, e: u32) -> bool {
@@ -160,13 +253,44 @@ impl PageLayout {
         false
     }
 
+    pub fn is_in_shown_rows(&self, e: u32, viewport: Size) -> bool {
+        let mut rows = Map::default();
+        std::iter::successors(Some(e).filter(|&e| e != NIL), |&e| Some(self.layout.tree.n(e).parent).filter(|&e| e != NIL))
+            .all(|e| self.shows_row(e, viewport, &mut rows))
+    }
+
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
+
+    fn fade_moved_rows(&mut self, time: f64) {
+        let (coming, seconds) = self.start_row_moves(time);
+        self.row_moves.start_ghosts(time);
+        for e in coming {
+            let f = self.layout.tree.n(e).frame;
+            let context = Context {
+                frame: Rect::new(f.x, f.y, f.width, f.height),
+                container_width: None,
+                mirrored: false,
+                own: Some(loom_motion::Curve::named("easeOut", seconds, 0.)),
+                animation: 0.,
+                update_duration: seconds,
+                blur_limit: self.limits.blur,
+            };
+            self.entrances.active.insert(e, Moving::entering(Side::read("fade", crate::number::parse_double), context, time));
+            self.repaint(e);
+        }
+    }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
         let duration = std::mem::take(&mut self.entrances.update_duration);
         self.entrances.running = duration;
         self.entrances.edits.clear();
+        self.entrances.moved.clear();
         self.entrances.paths.clear();
+        if let Some(stage) = stage
+            && self.begin_slides(stage.time)
+        {
+            *wake = Some(FRAME);
+        }
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
         if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion) {
@@ -174,6 +298,10 @@ impl PageLayout {
             self.entrances.realized.clear();
             self.entrances.gained.clear();
             self.entrances.active.clear();
+            self.clear_row_moves();
+            if let Some(stage) = stage {
+                self.row_moves.start_ghosts(stage.time);
+            }
             self.entrances.screen = screen;
             return;
         }
@@ -193,7 +321,7 @@ impl PageLayout {
                 let n = tree.n(id);
                 let parent = n.parent;
                 if tree.style(id).has(crate::layout::style::flag::HIDDEN)
-                    || self.entrances.realized.contains(&id)
+                    || self.entrances.realized.contains(id)
                     || !self.shows_row(id, size, &mut rows)
                     || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id
                 {
@@ -222,17 +350,15 @@ impl PageLayout {
                 self.repaint(e);
             }
         }
+        self.fade_moved_rows(stage.time);
         self.entrances.realized.clear();
         self.entrances.gained.clear();
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
-            let mut at = e;
-            while at != NIL && self.entrances.paths.insert(at) {
-                at = self.layout.tree.n(at).parent;
-            }
+            self.entrances.paths.insert_way(&self.layout.tree, e);
         }
-        if !self.entrances.active.is_empty() {
-            *wake = Some(FRAME);
-        }
+        *wake = self.entrances.active.iter().map(|(&e, moving)| {
+            if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
+        }).reduce(f64::min).or(*wake);
     }
 }
 
@@ -240,13 +366,13 @@ impl PageLayout {
 enum ExitStyle {
     Side(std::sync::Arc<str>, Context),
     Fade(Option<loom_motion::Curve>),
+    OnlyMoved,
 }
 
 #[derive(Clone)]
 pub struct Departure {
     pub element: InstanceId,
     pub owner: InstanceId,
-    pub sinks: bool,
     pub lifts: bool,
     motion: Moving,
     settled: bool,
@@ -261,6 +387,7 @@ impl Departure {
         let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
         self.settled && !page.entrances.active.contains_key(&e) && self.element == page.identity(e) && match &self.style {
             ExitStyle::Fade(_) => false,
+            ExitStyle::OnlyMoved => page.is_dropped_row(e),
             ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
                 && c.own == m.and_then(|m| m.curve)
                 && c.animation == m.map_or(0., |m| m.duration)
@@ -282,6 +409,12 @@ impl Departure {
         self
     }
 
+    fn fading(mut self, curve: loom_motion::Curve) -> Self {
+        (self.style, self.branch) = (ExitStyle::Fade(Some(curve)), None);
+        self.lifts = false;
+        self
+    }
+
     pub fn retain<T>(self, visual: T, now: f64) -> Option<loom_motion::retiring::Retired<T>> {
         use loom_motion::retiring::Retired;
         match self.style {
@@ -293,6 +426,7 @@ impl Departure {
                 now,
             ),
             ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve?, now),
+            ExitStyle::OnlyMoved => None,
         }
     }
 }
@@ -322,6 +456,28 @@ impl PageLayout {
             .map(|departure| (departure, None))
     }
 
+    fn is_dropped_row(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        self.watches_leaving(e) || self.fades_moved_rows() && self.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some("none"))
+            && std::iter::successors(Some(tree.n(e).parent), |&at| Some(tree.n(at).parent))
+                .take_while(|&at| at != NIL)
+                .find(|&at| !tree.n(at).kind.transparent() || tree.is_lazy(at))
+                .is_some_and(|at| tree.is_lazy(at))
+    }
+
+    fn move_departure(&self, e: u32) -> Option<Departure> {
+        let id = self.identity(e);
+        self.is_dropped_row(e).then(|| Departure {
+            element: id,
+            owner: id,
+            motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
+            settled: !self.entrances.active.contains_key(&e),
+            style: ExitStyle::OnlyMoved,
+            lifts: false,
+            branch: None,
+        })
+    }
+
     pub fn departure(&self, instance: usize, removed_root: usize, animation: f64) -> Option<Departure> {
         let (e, root) = (self.element(instance)?, self.element(removed_root)?);
         let mut explicit = None;
@@ -342,7 +498,7 @@ impl PageLayout {
             at = self.layout.tree.n(at).parent;
         }
         let mut branch = None;
-        let (owner, style, sinks, lifts) = if let Some((owner, text)) = explicit {
+        let (owner, style, lifts) = if let Some((owner, text)) = explicit {
             let side = Side::read(text, crate::number::parse_double);
             if side.immediate {
                 return None;
@@ -359,7 +515,7 @@ impl PageLayout {
                 update_duration: animation,
                 blur_limit: self.limits.blur,
             };
-            (owner, ExitStyle::Side(text.into(), c), side.sinks, side.lifts)
+            (owner, ExitStyle::Side(text.into(), c), side.lifts)
         } else {
             let explicit_fade = self
                 .entrances
@@ -376,10 +532,10 @@ impl PageLayout {
             if own.is_some() && parent != NIL && self.layout.tree.n(parent).kind.transparent() {
                 branch = Some((parent, self.identity(parent).0));
             }
-            if own.is_none() && animation <= 0. && !self.animates {
+            if own.is_none() && self.structural_animation <= 0. && !self.animates {
                 return None;
             }
-            (root, ExitStyle::Fade(own), false, false)
+            (root, ExitStyle::Fade(own), false)
         };
         Some(Departure {
             element: self.identity(e),
@@ -387,7 +543,6 @@ impl PageLayout {
             motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
             settled: !self.entrances.active.contains_key(&e),
             style,
-            sinks,
             lifts,
             branch,
         })
@@ -415,6 +570,32 @@ fn exit_style_membership_follows_reused_elements() {
 }
 
 #[test]
+fn members_answer_like_a_hash_set() {
+    let (mut members, mut expected) = (Members::default(), std::collections::HashSet::new());
+    let mut seed = 7u32;
+    for step in 0..20_000 {
+        seed = seed.wrapping_mul(0x915f_77f5).wrapping_add(1);
+        let e = (seed >> 16) % if step % 4000 < 2000 { 130 } else { 5000 };
+        match seed >> 8 & 7 {
+            0..=3 => assert_eq!(members.insert(e), expected.insert(e)),
+            4..=6 => {
+                members.remove(e);
+                expected.remove(&e);
+            }
+            _ if step % 97 == 0 => {
+                members.clear();
+                expected.clear();
+            }
+            _ => {}
+        }
+        assert_eq!(members.contains(e), expected.contains(&e));
+        assert_eq!(members.count, expected.len());
+        assert_eq!(members.is_empty(), expected.is_empty());
+    }
+    assert!((0..6000).all(|e| members.contains(e) == expected.contains(&e)));
+}
+
+#[test]
 fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
     let mut entrances = Entrances::default();
     let list = InstanceId(4);
@@ -423,8 +604,8 @@ fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
     entrances.row(7, list, 0);
     entrances.row(8, list, 1);
     entrances.row(9, list, 2);
-    assert!(entrances.realized.contains(&7));
-    assert!(!entrances.realized.contains(&8) && !entrances.realized.contains(&9));
-    assert!(!entrances.gained.contains(&7));
-    assert!(entrances.gained.contains(&8) && entrances.gained.contains(&9));
+    assert!(entrances.realized.contains(7));
+    assert!(!entrances.realized.contains(8) && !entrances.realized.contains(9));
+    assert!(!entrances.gained.contains(7));
+    assert!(entrances.gained.contains(8) && entrances.gained.contains(9));
 }

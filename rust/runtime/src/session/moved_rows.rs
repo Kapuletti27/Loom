@@ -7,6 +7,7 @@ pub(super) struct MovedRows {
     edited: Vec<(SlotId, Option<Box<str>>)>,
     places: Vec<(SlotId, Option<Box<str>>, usize)>,
     rows: Vec<(SlotId, InstanceId)>,
+    indexes: Vec<(SlotId, InstanceId, u32)>,
 }
 
 impl MovedRows {
@@ -14,6 +15,7 @@ impl MovedRows {
         self.places.retain(|place| place.0 != slot);
         self.edited.retain(|list| list.0 != slot);
         self.rows.retain(|row| row.0 != slot);
+        self.indexes.retain(|row| row.0 != slot);
         if !self.replaced.contains(&slot) {
             self.replaced.push(slot);
         }
@@ -65,10 +67,12 @@ impl FrameState {
             let known: HashSet<_> = self.instances.iter().map(|instance| instance.identity).collect();
             rows.retain(|row| known.contains(&row.1));
         }
+        let mut indexes = Vec::new();
         for (slot, field, at) in &self.moved.places {
             let items = self.list_of(values, *slot, field.as_deref())?;
             let lists = self.lists.iter().filter(|(id, list)| Some(list.items) == items && !self.orders.contains_key(id));
-            for (_, list) in lists {
+            for (&id, list) in lists {
+                indexes.push((*slot, id, *at as u32));
                 let row = self.instances[list.instance as usize..]
                     .iter()
                     .find(|row| row.parent == Some(list.instance) && row.row_index == Some(*at as u32));
@@ -76,13 +80,23 @@ impl FrameState {
             }
         }
         self.moved.rows = rows;
+        self.moved.indexes = indexes;
         self.moved.places.clear();
         Ok(())
     }
 }
 
 impl Session<'_> {
-    pub(crate) fn take_moved_rows(&mut self) -> Vec<InstanceId> {
-        std::mem::take(&mut self.frame.moved).rows.into_iter().map(|row| row.1).collect()
+    pub(crate) fn take_moved_rows(&mut self) -> (Vec<InstanceId>, Vec<(InstanceId, u32)>) {
+        let MovedRows { rows, indexes, .. } = std::mem::take(&mut self.frame.moved);
+        (rows.into_iter().map(|row| row.1).collect(), indexes.into_iter().map(|(_, list, at)| (list, at)).collect())
+    }
+}
+
+impl Session<'_> {
+    pub fn bound_lists(&self, slot: SlotId, field: Option<&str>) -> Result<Vec<u32>> {
+        self.state().get(slot.0 as usize).ok_or(Error::InvalidReference)?;
+        let value = self.frame.list_of(self.values(), slot, field)?;
+        Ok(self.frame.lists.iter().filter(|(id, list)| Some(list.items) == value && !self.frame.orders.contains_key(id)).map(|(_, list)| list.instance).collect())
     }
 }

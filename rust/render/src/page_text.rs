@@ -1,15 +1,16 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{field, field_display, field_geometry, tokens};
+pub use loom_runtime::controls::{caret_places, field, field_display, field_drag, field_geometry, field_speech, input_keys, keyboard, tokens, typing};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
     field_view::FieldView,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
-    runtime::{Align, DisplayLayer, Op, Rgba},
+    runtime::{Align, DisplayLayer, Op, Rgba, Size},
     search_icon::IconMark,
     search_slide::SearchSlides,
 };
 use loom_runtime::{
+    display::{Command, KeptRange, Step},
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
@@ -67,6 +68,9 @@ pub struct TextRequest<'a> {
     pub alignment: Align,
     pub natural: bool,
     pub indents_from_right: bool,
+    pub is_keyframed: bool,
+    pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
 }
 
 #[derive(Clone, Copy)]
@@ -77,10 +81,20 @@ pub struct TextPlace {
     pub alignment: Align,
     pub natural: bool,
     pub indents_from_right: bool,
+    pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
+}
+
+#[derive(Clone, Copy)]
+pub struct KeptText {
+    pub identity: InstanceId,
+    pub before: u32,
+    pub command: u32,
 }
 
 #[derive(Clone, Copy)]
 pub struct TextFastKey {
+    pub command: u32,
     pub identity: InstanceId,
     pub element: u32,
     pub instance: u32,
@@ -94,6 +108,8 @@ pub struct TextFastKey {
     pub alignment: Align,
     pub natural: bool,
     pub indents_from_right: bool,
+    pub uncovered: f64,
+    pub reveal: Option<crate::runtime::TextReveal>,
 }
 
 pub struct TextLayerKey<'a> {
@@ -116,7 +132,14 @@ pub fn requested<T>(
     requested_with_font(session, instance, properties, font, text, spans, place, visit)
 }
 
-fn requested_with_font<T>(
+fn smooth_fonts(values: Values<'_>, properties: &[EvaluatedProperty]) -> Result<bool, Error> {
+    let smooth = properties.iter().rev()
+        .find(|p| p.key == 145 && p.action.is_none())
+        .map(|p| values.truth(p.value));
+    Ok(smooth.transpose().map_err(|_| Error::Index)?.unwrap_or(false))
+}
+
+pub fn requested_with_font<T>(
     session: &Session<'_>,
     instance: u32,
     properties: &[EvaluatedProperty],
@@ -127,21 +150,44 @@ fn requested_with_font<T>(
     visit: impl FnOnce(TextRequest<'_>) -> T,
 ) -> Result<T, Error> {
     let item = session.instances().get(instance as usize).ok_or(Error::Index)?;
+    let owner = (item.kind, item.identity, instance);
+    owned(owner, session.values(), properties, font, text, spans, place, visit)
+}
+
+pub fn requested_alone<T>(
+    values: Values<'_>,
+    properties: &[EvaluatedProperty],
+    font: crate::page_font::PageFont<'_>,
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
+    let owner = (crate::Kind::Text as u8, InstanceId(0), 0);
+    owned(owner, values, properties, font, text, spans, place, visit)
+}
+
+fn owned<T>(
+    (kind, identity, instance): (u8, InstanceId, u32),
+    values: Values<'_>,
+    properties: &[EvaluatedProperty],
+    font: crate::page_font::PageFont<'_>,
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
     let style = properties
         .iter()
         .rev()
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
-    let smooth_fonts = properties.iter().rev()
-        .find(|p| p.key == 145 && p.action.is_none())
-        .map(|p| session.values().truth(p.value))
-        .transpose().map_err(|_| Error::Index)?.unwrap_or(false);
-    session
-        .values()
+    let smooth_fonts = smooth_fonts(values, properties)?;
+    values
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
-                kind: item.kind,
-                identity: item.identity,
+                kind,
+                identity,
                 instance,
                 text,
                 spans,
@@ -149,13 +195,16 @@ fn requested_with_font<T>(
                 font,
                 smooth_fonts,
                 span_values,
-                values: session.values(),
+                values,
                 inner: place.inner,
                 color: place.color,
                 suffix: place.suffix,
                 alignment: place.alignment,
                 natural: place.natural,
                 indents_from_right: place.indents_from_right,
+                is_keyframed: false,
+                uncovered: place.uncovered,
+                reveal: place.reveal,
             })
         })
         .map_err(|_| Error::Resource)
@@ -171,6 +220,17 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn changes_content(&self) -> bool {
+        self.properties.iter().any(|p| p.key == 149 && p.action.is_none())
+    }
+
+    pub fn content_transition(&self) -> &str {
+        match self.properties.iter().rev().find(|p| p.key == 149 && p.action.is_none()).map(|p| p.value) {
+            Some(Value::String(id)) => self.values.string(id).unwrap_or_default(),
+            _ => "",
+        }
+    }
+
     pub fn block_shift(&self, width: f64) -> f64 {
         block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
     }
@@ -194,25 +254,39 @@ impl TextRequest<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BlockPart {
+    Rect { radii: [f32; 4], group: u32 },
+    Fillet { left: bool, top: bool, group: u32 },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TextBackground {
     pub frame: Frame,
     pub radius: f32,
     pub color: u32,
+    pub covers_text: bool,
+    pub block: Option<BlockPart>,
 }
 
 impl TextBackground {
     pub fn valid(self) -> bool {
-        crate::list::frame_ok(self.frame) && self.radius.is_finite() && self.radius >= 0.
+        crate::list::frame_ok(self.frame)
+            && self.radius.is_finite()
+            && self.radius >= 0.
+            && match self.block {
+                Some(BlockPart::Rect { radii, .. }) => radii.iter().all(|r| r.is_finite() && *r >= 0.),
+                _ => true,
+            }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct QuoteBox {
     pub frame: Frame,
-    pub fill: u32,
+    pub fill: crate::runtime::Rgba,
     pub bar: crate::quote_bar::QuoteBar,
-    pub header: Option<u32>,
+    pub header: Option<crate::runtime::Rgba>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -228,6 +302,77 @@ pub struct TextBody {
     pub rows: Vec<[f64; 2]>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextBands {
+    sides: [f64; 2],
+    cuts: Vec<f64>,
+}
+
+impl TextBands {
+    const OUTSET: f64 = 64.;
+
+    pub fn new(text: Frame, rows: &[crate::inline::Band]) -> Self {
+        let cut = |pair: &[crate::inline::Band]| {
+            (pair[0].origin[1] + pair[0].descent + pair[1].origin[1] - pair[1].ascent) / 2.
+        };
+        Self {
+            sides: [text.x - Self::OUTSET, text.x + text.width + Self::OUTSET],
+            cuts: std::iter::once(text.y - Self::OUTSET)
+                .chain(rows.windows(2).map(cut))
+                .chain([text.y + text.height + Self::OUTSET])
+                .collect(),
+        }
+    }
+
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        self.sides = self.sides.map(|side| side + x);
+        self.cuts.iter_mut().for_each(|cut| *cut += y);
+    }
+
+    pub fn frame(&self, lines: &std::ops::Range<usize>) -> Option<Frame> {
+        let [left, right] = self.sides;
+        let (top, bottom) = self.cuts.get(lines.start).zip(self.cuts.get(lines.end))?;
+        Some(Frame { x: left, y: *top, width: right - left, height: (bottom - top).max(0.) })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Decorations {
+    quotes: Vec<QuoteBox>,
+    backgrounds: Vec<TextBackground>,
+    spoilers: Vec<Frame>,
+}
+
+impl Decorations {
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        let quotes = self.quotes.iter_mut().map(|quote| &mut quote.frame);
+        let backgrounds = self.backgrounds.iter_mut().map(|background| &mut background.frame);
+        for frame in quotes.chain(backgrounds).chain(&mut self.spoilers) {
+            frame.x += x;
+            frame.y += y;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextPart {
+    pub lines: TableRange,
+    pub quotes: TableRange,
+    pub backgrounds: TableRange,
+    pub spoilers: TableRange,
+    pub band: Option<Frame>,
+    pub clip: Option<Frame>,
+    pub opacity: f64,
+    pub uncovered: f64,
+    pub turned: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextParts<'a> {
+    pub parts: &'a [TextPart],
+    pub dissolved: Option<f32>,
+}
+
 pub struct TextOutput<'a> {
     first_line: usize,
     view: Frame,
@@ -235,6 +380,7 @@ pub struct TextOutput<'a> {
     first_background: usize,
     first_spoiler: usize,
     first_picture: usize,
+    emoji: &'a mut usize,
     first_icon: usize,
     first_quote: usize,
     quotes: &'a mut Vec<QuoteBox>,
@@ -243,39 +389,135 @@ pub struct TextOutput<'a> {
     lines: &'a mut Vec<TextLine>,
     turns: &'a mut Vec<TurnedLine>,
     body: TextBody,
+    bands: TextBands,
+    first_part: usize,
+    parts: &'a mut Vec<TextPart>,
     pictures: &'a mut Vec<Picture>,
     icons: &'a mut Vec<IconMark>,
     slides: &'a mut SearchSlides,
     active: Option<&'a field_display::ActiveField>,
     view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
+    dissolved: &'a mut Option<f32>,
+    outset: f64,
+    reveal_bands: &'a mut Option<Vec<Frame>>,
+}
+
+pub const OUTSET: [f64; 2] = [2., 3.];
+
+fn text_outset(bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> f64 {
+    let figures = backgrounds.iter().map(|b| (b.frame.y, b.frame.y + b.frame.height));
+    lines.chain(figures).fold(OUTSET[1], |pad, (top, bottom)| {
+        pad.max(bounds.y - top).max(bottom - (bounds.y + bounds.height))
+    }).ceil()
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
     if view.width <= 0. || view.height <= 0. {
         return Some(Frame::default());
     }
-    if bounds.x >= view.x - 2. && bounds.y >= view.y - 3.
-        && bounds.x + bounds.width <= view.x + view.width + 2.
-        && bounds.y + bounds.height <= view.y + view.height + 3.
+    if bounds.x >= view.x - OUTSET[0] && bounds.y >= view.y - OUTSET[1]
+        && bounds.x + bounds.width <= view.x + view.width + OUTSET[0]
+        && bounds.y + bounds.height <= view.y + view.height + OUTSET[1]
     {
         return None;
     }
-    let figures = backgrounds.iter().map(|b| (b.frame.y, b.frame.y + b.frame.height));
-    let pad = lines.chain(figures).fold(3_f64, |pad, (top, bottom)| {
-        pad.max(bounds.y - top).max(bottom - (bounds.y + bounds.height))
-    }).ceil();
+    let pad = text_outset(bounds, lines, backgrounds);
     Some(Frame {
-        x: view.x - 2.,
+        x: view.x - OUTSET[0],
         y: view.y - pad,
-        width: view.width + 4.,
+        width: view.width + 2. * OUTSET[0],
         height: view.height + 2. * pad,
     })
 }
 
-impl TextOutput<'_> {
+impl<'a> TextOutput<'a> {
+    pub fn view(&self) -> Frame {
+        self.view
+    }
+
+    pub fn place_reveal_bands(&mut self, bands: Option<Vec<Frame>>) {
+        *self.reveal_bands = bands;
+    }
+
+    pub fn current_reveal_bands(&self) -> Option<&[Frame]> {
+        self.reveal_bands.as_deref()
+    }
+
+    pub fn active_field(&self) -> Option<&'a field_display::ActiveField> {
+        self.active
+    }
+
     pub fn take_lines(&mut self) -> Vec<TextLine> {
         self.lines.split_off(self.first_line)
+    }
+
+    pub fn take_decorations(&mut self) -> Decorations {
+        Decorations {
+            quotes: self.quotes.split_off(self.first_quote),
+            backgrounds: self.backgrounds.split_off(self.first_background),
+            spoilers: self.spoilers.split_off(self.first_spoiler),
+        }
+    }
+
+    pub fn decorate(&mut self, decorations: &Decorations, [x, y]: [f64; 2]) -> Result<(), Error> {
+        let moved = |frame: Frame| Frame { x: frame.x + x, y: frame.y + y, ..frame };
+        for &quote in &decorations.quotes {
+            self.quote(QuoteBox { frame: moved(quote.frame), ..quote })?;
+        }
+        for &background in &decorations.backgrounds {
+            self.background(TextBackground { frame: moved(background.frame), ..background })?;
+        }
+        decorations.spoilers.iter().try_for_each(|&spoiler| self.spoiler(moved(spoiler)))
+    }
+
+    fn written(&self) -> [usize; 4] {
+        [
+            self.written_lines().len(),
+            self.written_quotes().len(),
+            self.written_backgrounds().len(),
+            self.written_spoilers().len(),
+        ]
+    }
+
+    pub fn part(&mut self, look: TextPart, write: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
+        if self.parts.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        let before = self.written();
+        write(self)?;
+        let after = self.written();
+        let [lines, quotes, backgrounds, spoilers] = std::array::from_fn(|table| TableRange {
+            start: before[table] as u32,
+            count: (after[table] - before[table]) as u32,
+        });
+        self.parts.push(TextPart { lines, quotes, backgrounds, spoilers, ..look });
+        Ok(())
+    }
+
+    pub fn same_part(&mut self, look: TextPart) -> Result<(), Error> {
+        let &TextPart { lines, quotes, backgrounds, spoilers, .. } = self.parts[self.first_part..].last().ok_or(Error::Index)?;
+        if self.parts.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.parts.push(TextPart { lines, quotes, backgrounds, spoilers, ..look });
+        Ok(())
+    }
+
+    pub fn dissolve(&mut self, progress: f32) {
+        *self.dissolved = Some(progress);
+    }
+
+    pub fn take_parts(&mut self) -> (Vec<TextPart>, Option<f32>) {
+        (self.parts.split_off(self.first_part), self.dissolved.take())
+    }
+
+    pub fn place_bands(&mut self, bands: TextBands) {
+        self.bands = bands;
+    }
+
+    pub fn take_bands(&mut self) -> TextBands {
+        std::mem::take(&mut self.bands)
     }
 
     pub fn place_body(&mut self, body: TextBody) {
@@ -323,8 +565,16 @@ impl TextOutput<'_> {
         *self.clip = clip;
     }
 
-    pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
-        *self.clip = text_clip(self.view, bounds, lines, &self.backgrounds[self.first_background..]);
+    pub fn fit<L: Iterator<Item = (f64, f64)>>(&mut self, bounds: Frame, lines: impl Fn() -> L, streams: bool) {
+        let backgrounds = &self.backgrounds[self.first_background..];
+        if streams {
+            self.outset = text_outset(bounds, lines(), backgrounds);
+        }
+        *self.clip = text_clip(self.view, bounds, lines(), backgrounds);
+    }
+
+    pub fn outset(&self) -> f64 {
+        self.outset
     }
 
     pub fn quote(&mut self, quote: QuoteBox) -> Result<(), Error> {
@@ -377,6 +627,12 @@ impl TextOutput<'_> {
         Ok(())
     }
 
+    pub fn emoji(&mut self, picture: Picture) -> Result<(), Error> {
+        self.attachment(picture)?;
+        *self.emoji += 1;
+        Ok(())
+    }
+
     pub fn slide_search(&mut self, id: InstanceId, x: f64, focused: bool) -> f64 {
         self.slides.offset(id, x, focused)
     }
@@ -384,14 +640,13 @@ impl TextOutput<'_> {
     pub fn field_shift(
         &mut self,
         area: Frame,
-        size: [f64; 2],
+        size: Size,
         shape: &impl field_geometry::ShapedField,
-        end: usize,
+        lines: &[field_geometry::Line],
+        height: [f64; 2],
         has_suffix: bool,
-    ) -> f64 {
-        self.active
-            .filter(|active| !active.edit.multiline)
-            .map_or(0., |active| self.view_of_field.shift(active, area, size, shape, end, has_suffix))
+    ) -> Option<field_drag::FieldRoom> {
+        Some(self.view_of_field.shift(self.active?, area, size, shape, lines, height, has_suffix))
     }
 
     pub fn written_icons(&self) -> &[IconMark] {
@@ -420,25 +675,50 @@ struct Entry {
     lines: TableRange,
     turns: TableRange,
     pictures: TableRange,
+    emoji: usize,
     icons: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
     quotes: TableRange,
     clip: Option<Frame>,
     shift: f64,
+    parts: TableRange,
+    dissolved: Option<f32>,
+    reveal_bands: Option<TableRange>,
+}
+
+#[derive(Clone, Copy)]
+struct Letters {
+    instance: u32,
+    copy: u8,
+    lines: TableRange,
+    offset: f64,
+    tint: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ShownLetters<'a> {
+    pub lines: &'a [TextLine],
+    pub offset: f64,
+    pub tint: Option<u32>,
 }
 
 #[derive(Default)]
 pub struct PageText {
+    fresh: Vec<u32>,
+    keeps: bool,
     revision: Option<Revision>,
+    letters: Vec<Letters>,
     backgrounds: Vec<TextBackground>,
     spoilers: Vec<Frame>,
     quotes: Vec<QuoteBox>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     turns: Vec<TurnedLine>,
+    parts: Vec<TextPart>,
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
+    reveal_bands: Vec<Frame>,
     slides: SearchSlides,
     field: FieldView,
     font_slots: Vec<u16>,
@@ -454,11 +734,19 @@ fn appended(start: usize, end: usize) -> Result<TableRange, Error> {
     })
 }
 
+fn push_reveal_bands(into: &mut Vec<Frame>, bands: Option<Vec<Frame>>) -> Result<Option<TableRange>, Error> {
+    let Some(bands) = bands else { return Ok(None) };
+    let start = into.len();
+    into.extend(bands);
+    appended(start, into.len()).map(Some)
+}
+
 #[derive(Clone, Copy)]
 pub struct TextLayer<'a> {
     pub lines: &'a [TextLine],
     pub turns: &'a [TurnedLine],
     pub attachments: &'a [Picture],
+    pub emoji: usize,
     pub icons: &'a [IconMark],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
@@ -482,7 +770,9 @@ impl PageText {
     ) -> Result<bool, Error> {
         self.prepare_layers_cached(
             s,
+            &[],
             &mut (),
+            |_, _, _, _| Ok(false),
             |_, _, _, _| Ok(false),
             |_, _, _| Ok(false),
             |_, layer, field_lines, request, _, output| shape(layer, field_lines, request, output),
@@ -492,7 +782,9 @@ impl PageText {
     pub fn prepare_layers_cached<C>(
         &mut self,
         s: &Snapshot<'_, '_>,
+        kept: &[KeptRange],
         cache: &mut C,
+        mut reuse_kept: impl FnMut(&mut C, &DisplayLayer, KeptText, &mut TextOutput<'_>) -> Result<bool, Error>,
         mut reuse_fast: impl FnMut(
             &mut C,
             &DisplayLayer,
@@ -509,20 +801,27 @@ impl PageText {
             &mut TextOutput<'_>,
         ) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.keeps = false;
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
         }
         self.revision = None;
         self.entries.clear();
+        self.keeps = !kept.is_empty();
+        self.fresh.clear();
+        self.letters.clear();
+        self.quotes.clear();
         self.backgrounds.clear();
         self.spoilers.clear();
         self.lines.clear();
         self.turns.clear();
+        self.parts.clear();
         self.pictures.clear();
         self.icons.clear();
+        self.reveal_bands.clear();
         self.font_slots.clear();
-        self.slides.begin(s.layout);
+        self.slides.begin(s.session_id, s.layout);
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
         let reused = if s.session.rearranged().is_some() {
@@ -530,7 +829,7 @@ impl PageText {
         } else {
             &[]
         };
-        crate::scene_content::visit_text(s.display, |layer, op| {
+        crate::scene_content::visit_text(s.display, kept, |layer, op, command, before| {
             let Op::Text {
                 frame,
                 color,
@@ -544,6 +843,63 @@ impl PageText {
                 .instances()
                 .get(layer.instance as usize)
                 .ok_or(Error::Index)?;
+            let reveal = s.display.drawing().and_then(|scene| scene.reveal(layer.instance));
+            if let Some(before) = before.filter(|_| reveal.is_none()) {
+                let (lines, backgrounds, spoilers) = (self.lines.len(), self.backgrounds.len(), self.spoilers.len());
+                let quotes = self.quotes.len();
+                let (mut clip, mut shift) = (None, 0.);
+                let mut reveal_bands = None;
+                let mut output = TextOutput {
+                    first_line: lines,
+                    view: layer.frame,
+                    first_background: backgrounds,
+                    first_spoiler: spoilers,
+                    first_picture: self.pictures.len(),
+                    emoji: &mut 0,
+                    first_icon: self.icons.len(),
+                    clip: &mut clip,
+                    backgrounds: &mut self.backgrounds,
+                    spoilers: &mut self.spoilers,
+                    first_quote: quotes,
+                    quotes: &mut self.quotes,
+                    lines: &mut self.lines,
+                    turns: &mut self.turns,
+                    body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: self.parts.len(),
+                    parts: &mut self.parts,
+                    pictures: &mut self.pictures,
+                    icons: &mut self.icons,
+                    slides: &mut self.slides,
+                    shift: &mut shift,
+                    dissolved: &mut None,
+                    outset: OUTSET[1],
+                    reveal_bands: &mut reveal_bands,
+                    active: None,
+                    view_of_field: &mut self.field,
+                };
+                if reuse_kept(cache, layer, KeptText { identity: item.identity, before, command }, &mut output)? {
+                    let empty = TableRange { start: 0, count: 0 };
+                    self.entries.push(Entry {
+                        instance: layer.instance,
+                        lines: appended(lines, self.lines.len())?,
+                        turns: empty,
+                        pictures: empty,
+                        emoji: 0,
+                        icons: empty,
+                        backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                        spoilers: appended(spoilers, self.spoilers.len())?,
+                        quotes: appended(quotes, self.quotes.len())?,
+                        clip,
+                        shift,
+                        parts: empty,
+                        dissolved: None,
+                        reveal_bands: None,
+                    });
+                    return Ok(());
+                }
+                self.fresh.push(command);
+            }
             if s.layout.element(layer.instance as usize) != Some(layer.element) {
                 return Err(Error::Index);
             }
@@ -564,12 +920,16 @@ impl PageText {
                     lines: empty,
                     turns: empty,
                     pictures: empty,
+                    emoji: 0,
                     icons: empty,
                     backgrounds: empty,
                     spoilers: empty,
                     quotes: empty,
                     clip: None,
                     shift: 0.,
+                    parts: empty,
+                    dissolved: None,
+                    reveal_bands: None,
                 });
                 return Ok(());
             }
@@ -586,10 +946,15 @@ impl PageText {
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
             let quotes = self.quotes.len();
+            let mut emoji = 0;
             let mut clip = None;
             let mut shift = 0.;
+            let parts = self.parts.len();
+            let mut dissolved = None;
+            let mut reveal_bands = None;
             let natural = s.layout.paint(layer.element).natural;
             let indents_from_right = s.layout.indents_from_right(layer.element);
+            let uncovered = s.layout.uncovered(layer.element);
             let is_field = matches!(
                 node.kind,
                 loom_runtime::layout::tree::Kind::TextField
@@ -617,6 +982,7 @@ impl PageText {
                         })
                         .is_ok();
                 let fast = TextFastKey {
+                    command,
                     identity: item.identity,
                     element: layer.element,
                     instance: layer.instance,
@@ -624,12 +990,14 @@ impl PageText {
                     session_revision,
                     reused_row,
                     frame,
-                    local: node.frame,
+                    local: s.layout.shifted_frame(layer.element),
                     inner,
                     color,
                     alignment: align,
                     natural,
                     indents_from_right,
+                    uncovered,
+                    reveal,
                 };
                 let mut output = TextOutput {
                     first_line: lines,
@@ -637,6 +1005,7 @@ impl PageText {
                     first_background: backgrounds,
                     first_spoiler: spoilers,
                     first_picture: pictures,
+                    emoji: &mut emoji,
                     first_icon: icons,
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
@@ -646,24 +1015,34 @@ impl PageText {
                     lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: parts,
+                    parts: &mut self.parts,
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
                     slides: &mut self.slides,
                     active: None,
                     view_of_field: &mut self.field,
                     shift: &mut shift,
+                    dissolved: &mut dissolved,
+                    outset: OUTSET[1],
+                    reveal_bands: &mut reveal_bands,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?, turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        emoji,
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
+                        parts: appended(parts, self.parts.len())?,
+                        dissolved,
+                        reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
                     });
                     return Ok(());
                 }
@@ -688,12 +1067,16 @@ impl PageText {
                         lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        emoji,
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
                         quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
+                        parts: appended(parts, self.parts.len())?,
+                        dissolved,
+                        reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
                     });
                     return Ok(());
                 }
@@ -708,6 +1091,8 @@ impl PageText {
                     alignment: align,
                     natural,
                     indents_from_right,
+                    uncovered,
+                    reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(cache, layer, None, request, Some(&key), &mut output)
@@ -759,6 +1144,8 @@ impl PageText {
                     alignment: align,
                     natural,
                     indents_from_right,
+                    uncovered,
+                    reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(
@@ -773,6 +1160,7 @@ impl PageText {
                             first_background: backgrounds,
                             first_spoiler: spoilers,
                             first_picture: pictures,
+                            emoji: &mut emoji,
                             first_icon: icons,
                             clip: &mut clip,
                             backgrounds: &mut self.backgrounds,
@@ -782,12 +1170,18 @@ impl PageText {
                             lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
+                    bands: TextBands::default(),
+                    first_part: parts,
+                    parts: &mut self.parts,
                             pictures: &mut self.pictures,
                             icons: &mut self.icons,
                             slides: &mut self.slides,
                             active,
                             view_of_field: &mut self.field,
                             shift: &mut shift,
+                            dissolved: &mut dissolved,
+                            outset: OUTSET[1],
+                            reveal_bands: &mut reveal_bands,
                         },
                     )
                 })??;
@@ -797,12 +1191,16 @@ impl PageText {
                 lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
+                emoji,
                 icons: appended(icons, self.icons.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
                 quotes: appended(quotes, self.quotes.len())?,
                 clip,
                 shift,
+                parts: appended(parts, self.parts.len())?,
+                dissolved,
+                reveal_bands: push_reveal_bands(&mut self.reveal_bands, reveal_bands)?,
             });
             Ok(())
         })?;
@@ -810,11 +1208,130 @@ impl PageText {
         if self.entries.windows(2).any(|pair| pair[0].instance == pair[1].instance) {
             return Err(Error::Index);
         }
+        self.prepare_letters(s, |layer, request, output| shape(cache, layer, None, request, None, output))?;
         self.revision = Some(stamp);
         Ok(true)
     }
+
+    fn prepare_letters(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        mut shape: impl FnMut(&DisplayLayer, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Some(scene) = s.display.drawing().filter(|scene| !scene.letters.is_empty()) else { return Ok(()) };
+        let mut last: Option<(u32, TableRange, Rgba)> = None;
+        for &Command { element, instance, step } in &scene.commands {
+            let Step::Letters { text, copy, frame, color, align } = step else { continue };
+            let offset = match copy {
+                0 => 0.,
+                _ => {
+                    let copies = &s.layout.letters(element).ok_or(Error::Index)?.copies;
+                    copies.get(usize::from(copy) - 1).ok_or(Error::Index)?[0]
+                }
+            };
+            let (lines, ink) = match last {
+                Some((known, lines, ink)) if known == text => (lines, ink),
+                _ => {
+                    let frame = Frame { y: frame.y - offset, ..frame };
+                    let item = s.session.instances().get(instance as usize).ok_or(Error::Index)?;
+                    if s.layout.element(instance as usize) != Some(element) {
+                        return Err(Error::Index);
+                    }
+                    let properties = item.properties.slice(s.session.properties()).ok_or(Error::Index)?;
+                    let own = s.layout.layout.tree.n(element).frame;
+                    let layer = DisplayLayer { element, instance, frame, clip: frame, opacity: 1., ops: 0 };
+                    let padding = s.layout.insets(element);
+                    let request = TextRequest {
+                        kind: item.kind,
+                        identity: item.identity,
+                        instance,
+                        text: scene.letters.get(text as usize).ok_or(Error::Index)?.to_string(),
+                        spans: Value::Null,
+                        properties,
+                        font: crate::page_font::PageFont::read(s.session, instance)?,
+                        smooth_fonts: smooth_fonts(s.session.values(), properties)?,
+                        span_values: s.session.values(),
+                        values: s.session.values(),
+                        inner: Frame {
+                            x: frame.x + padding.leading,
+                            y: frame.y + padding.top,
+                            width: (own.width - padding.horizontal()).max(0.),
+                            height: (own.height - padding.vertical()).max(0.),
+                        },
+                        color,
+                        suffix: None,
+                        alignment: align,
+                        natural: s.layout.paint(element).natural,
+                        indents_from_right: s.layout.indents_from_right(element),
+                        is_keyframed: true,
+                        uncovered: 0.,
+                        reveal: None,
+                    };
+                    let first = self.lines.len();
+                    shape(&layer, request, &mut TextOutput {
+                        first_line: first,
+                        view: frame,
+                        clip: &mut None,
+                        first_background: self.backgrounds.len(),
+                        first_spoiler: self.spoilers.len(),
+                        first_picture: self.pictures.len(),
+                        emoji: &mut 0,
+                        first_icon: self.icons.len(),
+                        first_quote: 0,
+                        quotes: &mut Vec::new(),
+                        backgrounds: &mut self.backgrounds,
+                        spoilers: &mut self.spoilers,
+                        lines: &mut self.lines,
+                        turns: &mut self.turns,
+                        body: TextBody::default(),
+                        bands: TextBands::default(),
+                        first_part: self.parts.len(),
+                        parts: &mut self.parts,
+                        pictures: &mut self.pictures,
+                        icons: &mut self.icons,
+                        slides: &mut self.slides,
+                        active: None,
+                        view_of_field: &mut FieldView::default(),
+                        shift: &mut 0.,
+                        dissolved: &mut None,
+                        outset: OUTSET[1],
+                        reveal_bands: &mut None,
+                    })?;
+                    let lines = appended(first, self.lines.len())?;
+                    last = Some((text, lines, color));
+                    (lines, color)
+                }
+            };
+            let tint = (color != ink).then(|| crate::runtime::packed(color, 1.));
+            self.letters.push(Letters { instance, copy, lines, offset, tint });
+        }
+        self.letters.sort_unstable_by_key(|item| (item.instance, item.copy));
+        if self.letters.windows(2).any(|pair| (pair[0].instance, pair[0].copy) == (pair[1].instance, pair[1].copy)) {
+            return Err(Error::Index);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn keeps(&self, commands: &std::ops::Range<u32>) -> bool {
+        self.keeps && self.fresh.get(self.fresh.partition_point(|&at| at < commands.start)).is_none_or(|&at| at >= commands.end)
+    }
+
+    pub fn letters(&self, instance: u32, copy: u8) -> Result<ShownLetters<'_>, Error> {
+        self.revision.ok_or(Error::Resource)?;
+        let found = self.letters.binary_search_by_key(&(instance, copy), |item| (item.instance, item.copy));
+        let letters = self.letters[found.map_err(|_| Error::Resource)?];
+        Ok(ShownLetters {
+            lines: letters.lines.slice(&self.lines).ok_or(Error::Index)?,
+            offset: letters.offset,
+            tint: letters.tint,
+        })
+    }
+
     pub fn revision(&self) -> Option<Revision> {
         self.revision
+    }
+    pub fn forget(&mut self) {
+        self.revision = None;
     }
     fn entry(&self, layer: &DisplayLayer) -> Result<Entry, Error> {
         self.revision.ok_or(Error::Resource)?;
@@ -823,12 +1340,23 @@ impl PageText {
             .map(|n| self.entries[n])
             .map_err(|_| Error::Resource)
     }
+    pub fn reveal_bands(&self, instance: u32) -> Result<Option<&[Frame]>, Error> {
+        self.revision.ok_or(Error::Resource)?;
+        let Ok(index) = self.entries.binary_search_by_key(&instance, |item| item.instance) else {
+            return Ok(None);
+        };
+        let Some(range) = self.entries[index].reveal_bands else {
+            return Ok(None);
+        };
+        range.slice(&self.reveal_bands).ok_or(Error::Index).map(Some)
+    }
     pub fn layer(&self, layer: &DisplayLayer) -> Result<TextLayer<'_>, Error> {
         let entry = self.entry(layer)?;
         Ok(TextLayer {
             lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
             turns: entry.turns.slice(&self.turns).ok_or(Error::Index)?,
             attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
+            emoji: entry.emoji,
             icons: entry.icons.slice(&self.icons).ok_or(Error::Index)?,
             backgrounds: entry
                 .backgrounds
@@ -854,6 +1382,9 @@ impl PageText {
     pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
         self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
     }
+    pub fn emoji(&self, layer: &DisplayLayer) -> Result<usize, Error> {
+        Ok(self.entry(layer)?.emoji)
+    }
     pub fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         self.entry(layer)?
             .pictures
@@ -862,6 +1393,11 @@ impl PageText {
     }
     pub fn shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
         Ok(self.entry(layer)?.shift)
+    }
+    pub fn parts(&self, layer: &DisplayLayer) -> Result<TextParts<'_>, Error> {
+        let entry = self.entry(layer)?;
+        let parts = entry.parts.slice(&self.parts).ok_or(Error::Index)?;
+        Ok(TextParts { parts, dissolved: entry.dissolved })
     }
     pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
         self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)
@@ -892,6 +1428,8 @@ mod text_clipping_tests {
             frame: Frame { y: 13.5, ..view },
             color: 0xff,
             radius: 2.,
+            covers_text: false,
+            block: None,
         };
         let cut = text_clip(view, bounds, std::iter::empty(), &[mark]);
         assert_eq!(cut, Some(Frame { x: 8., y: 13., width: 84., height: 30. }));

@@ -2,7 +2,9 @@ use super::{page::PageLayout, style::flag, tree::Kind as Element};
 use crate::controls::{
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
+    field_label::mask,
     pickers::{TimeKey, TimePicker, TimeValue, time_key_name},
+    token_input::{TokenKey, token_keys},
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
@@ -30,6 +32,12 @@ pub(crate) enum FocusOutline {
         instance: u32,
         identity: InstanceId,
         entry: TimePicker,
+    },
+    Code {
+        instance: u32,
+        identity: InstanceId,
+        text: String,
+        caret: usize,
     },
 }
 
@@ -68,11 +76,54 @@ impl PageLayout {
         }
     }
 
+    pub fn focused_field(&self) -> Option<(u32, &ActiveField)> {
+        match self.outline.as_ref()? {
+            FocusOutline::Field { instance, active } => Some((*instance, active)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn place_token(&mut self, index: u32, token: Option<TokenKey>) -> bool {
+        match &mut self.outline {
+            Some(FocusOutline::Field { instance, active }) if *instance == index => {
+                active.put_token(token);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn drop_token(&mut self, index: u32) {
+        if let Some(FocusOutline::Field { instance, active }) = &mut self.outline
+            && *instance == index
+        {
+            active.token = None;
+            self.redraw();
+        }
+    }
+
     pub fn time_field(&self, index: u32) -> Option<usize> {
         match self.outline.as_ref()? {
             FocusOutline::Time { instance, entry, .. } if *instance == index => entry.focused,
             _ => None,
         }
+    }
+
+    pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {
+        match self.outline.as_ref()? {
+            FocusOutline::Code { instance, text, caret, .. } if *instance == index => Some((text, *caret)),
+            _ => None,
+        }
+    }
+
+    pub fn closes_field(&self, controls: &ControlPage, instance: u32) -> bool {
+        controls.targets().get(instance as usize).is_some_and(|target| target.control.disabled)
+            && self.element(instance as usize).is_some_and(|e| {
+                matches!(
+                    self.layout.tree.n(e).kind,
+                    Element::TextField | Element::SearchField | Element::TokenField | Element::TimePicker
+                )
+            })
     }
 
     pub fn move_time_field(&mut self, key: &str, busy: bool, enabled: bool) -> bool {
@@ -87,7 +138,6 @@ impl PageLayout {
         }
         moved
     }
-
     pub fn search_is_open(&self, instance: u32, identity: InstanceId) -> bool {
         self.active_field(instance).is_some() || self.open_searches.contains(&identity)
     }
@@ -203,7 +253,7 @@ impl PageLayout {
                     return self.focus_field(session, instance, time, update, window);
                 }
                 if let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
-                    scene.focus_frame(id)
+                    scene.placed_focus_frame(id, true)
                 }) {
                     next = Some(FocusOutline::Ring {
                         instance,
@@ -245,18 +295,51 @@ impl PageLayout {
             return Ok(());
         }
         let values = session.values();
+        if Element::from_code(node.kind) == Some(Element::CodeField) {
+            let identity = node.identity;
+            let secret = props.iter().any(|p| p.action.is_none() && p.key == 241 && values.truth(p.value).unwrap_or(true));
+            let update = update.filter(|u| u.identity == identity);
+            let old = match self.outline.as_ref() {
+                Some(FocusOutline::Code { identity: old_id, text, caret, .. }) if *old_id == identity => Some((text.as_str(), *caret)),
+                _ => None,
+            };
+            let text = if let Some(u) = update {
+                u.edit.committed_text().to_owned()
+            } else if secret && let Some((old_text, _)) = old {
+                old_text.to_owned()
+            } else {
+                self.content(session, instance)?.0
+            };
+            let caret = if let Some(u) = update {
+                u.edit.selection().start
+            } else if let Some((old_text, old_caret)) = old && old_text == text {
+                old_caret
+            } else {
+                text.encode_utf16().count()
+            };
+            if self.active_code(instance).is_some_and(|(t, c)| t == text && c == caret) {
+                return Ok(());
+            }
+            self.set_outline(Some(FocusOutline::Code { instance, identity, text, caret }));
+            return Ok(());
+        }
         if !matches!(
             Element::from_code(node.kind),
             Some(Element::TextField | Element::SearchField | Element::TokenField)
         ) || props.iter().any(|p| {
             p.action.is_none()
-                && matches!(p.key, 63 | 241 | 244)
+                && matches!(p.key, 241 | 244)
                 && values.truth(p.value).unwrap_or(true)
         }) {
             self.set_outline(None);
             return Ok(());
         }
-        let text = self.content(session, instance)?.0;
+        let secure = props
+            .iter()
+            .rev()
+            .find(|p| p.key == 63 && p.action.is_none())
+            .is_some_and(|p| values.truth(p.value).unwrap_or(true));
+        let typed = self.content(session, instance)?.0;
         let identity = node.identity;
         let old = match self.outline.as_ref() {
             Some(FocusOutline::Field { active, .. }) if active.identity == identity => Some(active),
@@ -264,21 +347,41 @@ impl PageLayout {
         };
         let update = update.filter(|u| u.identity == identity);
         let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
-        let source = update.filter(|u| u.edit.committed_text() == text);
-        let edit = if let Some(source) = source {
-            source.edit.for_display()
-        } else if let Some(previous) = old.filter(|f| f.edit.committed_text() == text) {
-            previous.edit.for_display()
+        let holds = |edit: &TextEdit| edit.committed_text() == typed || edit.text() == typed;
+        let source = update.map(|u| u.edit).filter(|edit| holds(edit));
+        let shown = old.map(|f| &f.edit);
+        let known = source.or(shown.filter(|edit| holds(edit)));
+        let hidden = shown.filter(|edit| {
+            let dots = edit.committed_text();
+            known.is_none() && dots.starts_with('•') && mask(&typed).is_ok_and(|mask| mask == dots)
+        });
+        let mut edit = if let Some(edit) = known {
+            if secure { edit.masked()? } else { edit.for_display() }
+        } else if let Some(edit) = hidden {
+            if secure { edit.for_display() } else { edit.unmasked(&typed) }
         } else {
             let multiline = props
                 .iter()
                 .any(|p| p.key == 27 && values.integer(p.value).unwrap_or(1) > 1);
+            let text = if secure { mask(&typed)? } else { typed };
             TextEdit::new(&text, 0, multiline)
         };
-        let mut blink = Blink::new(time);
-        if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
-            blink = old.blink;
+        let waiting = self.tokens.waiting.take_if(|(field, _)| *field == identity).map(|(_, token)| token);
+        let held = old.filter(|old| old.edit.stands_as(&edit)).and_then(|old| old.token);
+        let token = match waiting.or(held) {
+            Some(token) => token_keys(session, instance)?.contains(&token).then_some(token),
+            None => None,
+        };
+        if waiting.is_some() {
+            edit.select(0, 0);
         }
+        self.field_hold.take_if(|(field, _)| *field != identity);
+        let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();
+        let blink = match old {
+            Some(old) if old.key_window != key_window => Blink::new(time),
+            Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
+            _ => Blink::new(hold.pressed.unwrap_or(time)),
+        };
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
                 Value::String(id) if p.key == key && p.action.is_none() => {
@@ -287,10 +390,9 @@ impl PageLayout {
                 _ => None,
             })
         };
-        let prefix = if Element::from_code(node.kind) == Some(Element::TextField) {
-            crate::controls::field_label::affix(string(166).unwrap_or(""), edit.multiline).len()
-        } else {
-            0
+        let prefix = match Element::from_code(node.kind) {
+            Some(kind) if !secure => crate::controls::field_label::field_prefix(values, props, kind, edit.multiline),
+            _ => "".into(),
         };
         let caret = string(285).and_then(|name| self.theme.resolve_color(name));
         if self.active_field(instance).is_some_and(|f| {
@@ -299,8 +401,16 @@ impl PageLayout {
                 && f.key_window == key_window
                 && f.prefix == prefix
                 && f.caret == caret
+                && f.token == token
+                && f.hold == hold
         }) {
             return Ok(());
+        }
+        let is_pressed = self.tokens.pressed.take_if(|field| *field == identity).is_some();
+        let is_edited = self.active_field(instance).is_some_and(|f| f.identity == identity && f.edit != edit);
+        if (is_pressed || is_edited) && self.has_tokens(session, instance) {
+            let keys = token_keys(session, instance)?;
+            self.reveal_token(session, instance, token.and_then(|token| keys.iter().position(|key| *key == token)));
         }
         self.set_outline(Some(FocusOutline::Field {
             instance,
@@ -309,8 +419,10 @@ impl PageLayout {
                 edit,
                 key_window,
                 blink,
-                prefix,
+                prefix: prefix.into_owned(),
                 caret,
+                token,
+                hold,
             }),
         }));
         Ok(())

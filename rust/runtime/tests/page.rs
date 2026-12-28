@@ -190,6 +190,13 @@ fn an_accessibility_adjust_handler_receives_the_direction_before_the_default_ste
             );
         }
         let normal = row(&page, "Plain slider");
+        {
+            use loom_runtime::access::{ControlAction::Slider, control_actions};
+            let snapshot = page.snapshot().unwrap();
+            let slider = snapshot.access[normal.1 as usize].instance;
+            let offered = control_actions(snapshot.session, snapshot.layout, slider).unwrap();
+            assert!(matches!(offered.as_slice(), [Slider(true), Slider(false)]));
+        }
         assert!(adjust(&mut page, &mut host, normal, up));
         assert_eq!(
             page.snapshot().unwrap().session.state()[..4],
@@ -615,12 +622,11 @@ fn page_scroll_uses_the_frame_clock_and_stops_on_manual_scroll_or_reduced_motion
             &mut host,
         )
         .unwrap();
-    assert!(!stopped.moves_on);
     let offset = scroll_place(&stopped).1;
-    assert_eq!(
-        scroll_place(&page.step(&[], &[], time(2.), &mut host).unwrap()).1,
-        offset
-    );
+    assert!(!page.motion_schedule().0);
+    let later = page.step(&[], &[], time(2.5), &mut host).unwrap();
+    assert!(!later.moves_on);
+    assert_eq!(scroll_place(&later).1, offset);
     assert!(
         page.step(&[glide()], &[], time(3.), &mut host)
             .unwrap()
@@ -987,6 +993,84 @@ fn a_view_of_the_host_decides_the_height_of_its_place() {
 }
 
 #[test]
+fn a_zoomed_window_stands_its_views_on_pixels() {
+    use loom_runtime::display::Grid;
+    let hex = "4c4f4f4d0400020008696e66696e6974790000000000061100020b0003500d000501001100020b0003500d00050100010002010003000d0005010200011100020a0003280b000328000200020b0003660d0005010103000002010003000d0005010202040500000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let window = |factor, backing| Surface {
+        viewport: Size { width: 301., height: 200. },
+        grid: Grid { factor, backing },
+        ..Surface::default()
+    };
+    let places = |page: &Page| {
+        let shown = page.snapshot().unwrap().layout;
+        let [row, share, middle] = [1, 3, 5].map(|at| shown.layout.n(shown.element(at).unwrap()).frame);
+        [row.y, share.x, share.width, middle.x, middle.y]
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], window(1., 1.), &mut host).unwrap();
+    for (factor, backing, expected) in [
+        (1., 2., [54., 150., 151., 140., 15.]),
+        (1.25, 1., [54.4, 150.4, 150.4, 140., 15.2]),
+        (1.5, 1., [54., 150., 226. / 1.5, 140., 23. / 1.5]),
+        (1.25, 2., [54.4, 150.4, 150.4, 140.4, 15.2]),
+        (1., 1., [54., 150., 151., 140., 15.]),
+    ] {
+        let next = window(factor, backing);
+        page.step(&[], &[], next, &mut host).unwrap();
+        let opened = Page::open_bytes(&data, Trust::App, &[], &[], next, &mut host).unwrap();
+        assert_eq!([places(&page), places(&opened)], [expected; 2], "{factor} {backing}");
+    }
+}
+
+#[test]
+fn a_legend_is_as_high_as_the_rows_of_its_chips() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input};
+
+    struct Letters;
+    impl AccessHost for Letters {}
+    impl TextHost for Letters {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn segment_width(&mut self, title: &str, _: f32) -> Option<f64> {
+            let width = |letter| match letter {
+                'W' | 'M' => 13.,
+                'i' | 'l' | ' ' => 4.,
+                _ => 7.,
+            };
+            Some(title.chars().map(width).sum())
+        }
+    }
+    let hex = include_str!("fixtures/chart-legend.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = Surface { viewport: Size { width: 300., height: 480. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Letters).unwrap();
+    let heights = |page: &Page| {
+        let nodes = &page.snapshot().unwrap().layout.layout.tree.nodes;
+        let charts = nodes.iter().filter(|n| matches!(n.kind, Kind::Chart | Kind::ChartLegend));
+        charts.map(|n| n.frame.height).collect::<Vec<_>>()
+    };
+    assert_eq!(heights(&page), [68., 30., 338.]);
+    for (names, height) in [
+        (["iiiiiiiiii", "llllllllll"], 30.),
+        (["WWWWWWWWWW", "llllllllll"], 30.),
+        (["WWWWWWWWWW   ", "llllllllll"], 30.),
+        (["WWWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+        (["😀WWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+    ] {
+        let names = names.map(|name| [("name", Input::Text(name))]);
+        let series = names.each_ref().map(|name| Input::Record(name));
+        let named = Event::Set(SlotId(0), Input::List(&series));
+        page.step(&[named], &[], surface, &mut Letters).unwrap();
+        assert_eq!(heights(&page), [height, 30., 338.]);
+    }
+}
+
+#[test]
 fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     use loom_runtime::layout::tree::Kind;
     let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
@@ -1140,6 +1224,29 @@ fn open_hosted_applies_insets_wallpaper_and_native_loops_in_one_present() {
 }
 
 #[test]
+fn rows_move_when_no_table_shows_the_page() {
+    use loom_runtime::{display::Step, model::SlotId, session::Input};
+
+    let hex = include_str!("fixtures/table-rows.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let at = |now| Surface { now, ..surface() };
+    let opened =
+        Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), at(0.), &mut host);
+    let mut page = opened.unwrap();
+    let items = [9, 1, 2, 3].map(Input::Int);
+    page.step(&[Event::Set(SlotId(0), Input::List(&items))], &[], at(1.), &mut host).unwrap();
+    page.step(&[], &[], at(1.5), &mut host).unwrap();
+    let scene = page.snapshot().unwrap().display.drawing().unwrap();
+    let rows = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, .. } => Some(shell.frame.y),
+        _ => None,
+    });
+    let pushed = 20. * loom_motion::Curve::named("easeOut", 1., 0.).progress(0.5);
+    assert_eq!(rows.collect::<Vec<_>>(), [0., pushed, 20. + pushed, 40. + pushed]);
+}
+
+#[test]
 fn host_rows_controls_lazy_realization_and_retirement() {
     use loom_runtime::{model::SlotId, session::Input};
     let hex = "4c4f4f4d0900070004726f7773016b0168072363633333323208696e66696e69747906626f74746f6d0000010106000003010100020200030202020003030004110003110005040b01020d0005050010000327010028010122050201000d00010100030001010c0003550005060d0005050f0005050102030000070000";
@@ -1174,4 +1281,302 @@ fn host_rows_controls_lazy_realization_and_retirement() {
     page.step(&[], &[], surface(), &mut host).unwrap();
     assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 0..0)));
     assert_eq!(page.snapshot().unwrap().session.retained_rows(list_id), Some(&[][..]));
+}
+
+#[test]
+fn what_stands_with_its_clock_asks_for_no_frames() {
+    use loom_runtime::session::Input;
+    let hex = include_str!("fixtures/clocks-apart.txt").trim_end();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let time = |now| Surface { now, ..surface() };
+    for name in ["roll", "travel"] {
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], time(1.), &mut host).unwrap();
+        page.step(&[Event::Handler("still", &[])], &[], time(1.1), &mut host).unwrap();
+        page.step(&[Event::Handler(name, &[])], &[], time(1.2), &mut host).unwrap();
+        assert!(page.step(&[], &[], time(3.), &mut host).unwrap().moves_on, "{name}");
+        page.step(&[Event::Handler("run", &[Input::Int(0)])], &[], time(3.1), &mut host).unwrap();
+        assert!(!page.step(&[], &[], time(4.), &mut host).unwrap().moves_on, "{name}");
+        let runs = page.step(&[Event::Handler("run", &[Input::Int(100)])], &[], time(4.1), &mut host).unwrap();
+        assert!(runs.moves_on, "{name}");
+        page.step(&[Event::Handler("run", &[Input::Int(0)])], &[], time(4.2), &mut host).unwrap();
+        for (at, handler) in ["rest", "clock"].into_iter().enumerate() {
+            let rests = page.step(&[Event::Handler(handler, &[])], &[], time(4.3 + at as f64), &mut host).unwrap();
+            assert!(!rests.moves_on, "{name} {at}");
+        }
+    }
+}
+
+#[test]
+fn a_secure_field_with_the_focus_holds_dots_and_never_the_letters() {
+    use loom_runtime::{
+        controls::{
+            batch::{Input, TimedInput},
+            field::TextEdit,
+            field_display::FieldUpdate,
+            field_label::FieldLabel,
+        },
+        layout::tree::Kind,
+        model::SlotId,
+        session::Input as State,
+    };
+    let hex = include_str!("fixtures/secure-field.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let field = |page: &Page<'_>| {
+        let view = page.snapshot().unwrap();
+        let at = view.session.instances().iter().position(|i| i.kind == Kind::TextField as u8).unwrap();
+        (at as u32, view.session.instances()[at].identity)
+    };
+    let (instance, identity) = field(&page);
+    let mut typed = TextEdit::new("q\u{301}👩‍👧Zж", 0, false);
+    let length = typed.length();
+    let mut composed = typed.clone();
+    composed.mark("語", None);
+    let mut shown = |edit: Option<&TextEdit>, text: &str| {
+        let field = edit.map(|edit| Input::Field(FieldUpdate { identity, edit, key_window: true }));
+        let inputs: Vec<_> = [Input::Focus(Some(instance))].into_iter().chain(field).map(|event| TimedInput { time: 0., event }).collect();
+        let state = [Event::Set(SlotId(0), State::Text(text))];
+        let (view, _) = page.step_inputs(&state, &inputs, surface(), &mut host, |_, _, _| unreachable!()).unwrap();
+        let active = &view.layout.active_field(instance).expect("a secure field shows its caret").edit;
+        let layer = view.display.layers.iter().find(|layer| layer.instance == instance).unwrap();
+        let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap().text;
+        let steps: Vec<_> = view.display.drawing().unwrap().commands.iter().map(|command| command.step).collect();
+        let told = format!("{:?} {:?} {steps:?} {:?}", view.display.layers, view.display.ops, view.access);
+        for letters in [label.as_str(), active.text(), active.committed_text(), &told] {
+            assert!(!letters.contains(['q', '👩', '👧', 'Z', 'ж', '語']), "{letters}");
+        }
+        assert!(view.access.iter().any(|node| node.label == "Password" && node.value.is_none()));
+        assert_eq!(label, if text.is_empty() { "Password" } else { active.text() });
+        (label, active.anchor(), active.caret(), active.marked())
+    };
+    let text = typed.text().to_owned();
+    assert_eq!(shown(None, &text), ("••••".into(), 4, 4, None));
+    let places: Vec<_> = (0..=length).map(|unit| {
+        typed.select(length, unit);
+        shown(Some(&typed), &text).2
+    }).collect();
+    assert_eq!(places, [0, 0, 1, 1, 1, 1, 1, 2, 3, 4]);
+    typed.select(2, length);
+    assert_eq!(shown(Some(&typed), &text), ("••••".into(), 1, 4, None));
+    assert_eq!(shown(None, &text), ("••••".into(), 1, 4, None));
+    assert_eq!(shown(Some(&composed), &text), ("•••••".into(), 5, 5, Some(4..5)));
+    assert_eq!(shown(None, "Zж"), ("••".into(), 2, 2, None));
+    assert_eq!(shown(None, "").0, "Password");
+    typed.select(2, length);
+    shown(Some(&typed), &text);
+    let mut switched = |hidden| {
+        let state = [Event::Set(SlotId(1), State::Bool(hidden))];
+        let view = page.step(&state, &[], surface(), &mut host).unwrap();
+        let edit = &view.layout.active_field(instance).unwrap().edit;
+        (edit.text().to_owned(), edit.anchor(), edit.caret())
+    };
+    assert_eq!(switched(false), (text, 2, length));
+    assert_eq!(switched(true), ("••••".into(), 1, 4));
+}
+
+#[test]
+fn only_a_readable_field_with_several_lines_keeps_marks_and_only_for_its_own_text() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input as State};
+    let open = |hex: &str| -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    };
+    let lines = open(include_str!("fixtures/field-lines.txt").trim_end());
+    let secure = open(include_str!("fixtures/secure-field.txt").trim_end());
+    for (data, takes_marks) in [(&lines, true), (&secure, false)] {
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+        let mut shown = |events: &[Event<'_>], marks: Option<&[std::ops::Range<usize>]>| {
+            let instances = page.snapshot().unwrap().session.instances();
+            let at = instances.iter().position(|i| i.kind == Kind::TextField as u8).unwrap();
+            let identity = instances[at].identity;
+            if let Some(marks) = marks {
+                page.mark_misspelled(identity, "the wrold", marks).unwrap();
+            }
+            let before = page.snapshot().unwrap().revision;
+            let snapshot = page.step(events, &[], surface(), &mut host).unwrap();
+            let layout = snapshot.layout;
+            let field = layout.misspelled(layout.element(at).unwrap());
+            (field.map(|field| (field.edit.text().to_owned(), field.marks.clone())), snapshot.revision != before)
+        };
+        let text = |text| [Event::Set(SlotId(0), State::Text(text))];
+        let kept = takes_marks.then(|| ("the wrold".to_owned(), vec![4..9]));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), takes_marks));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), false));
+        assert_eq!(shown(&[], None), (kept.clone(), false));
+        assert_eq!(shown(&text("the world"), None), (None, true));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, false));
+    }
+}
+
+#[test]
+fn keys_and_text_reach_the_focused_field() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        input_keys::System,
+        typing::{Rows, Segmented, Typed},
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.now = 1.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let view = page.snapshot().unwrap();
+    let instance = view.session.instances().iter().position(|i| i.kind == 9).unwrap() as u32;
+    let started = view.layout.content(view.session, instance).unwrap().0;
+    page.step_inputs(
+        &[],
+        &[TimedInput { time: surface.now, event: Input::Focus(Some(instance)) }],
+        surface,
+        &mut host,
+        |_, _, _| unreachable!(),
+    )
+    .unwrap();
+    let rules = Segmented(|text| {
+        let mut ends: Vec<usize> = text.char_indices().skip(1).map(|c| c.0).collect();
+        ends.push(text.len());
+        ends
+    });
+    let rows = Rows::default();
+    let key = |code| Typed::Key { code, letter: None, flags: 0 };
+    for (input, text, caret) in [
+        (Typed::Text("é"), format!("{started}é"), 1),
+        (Typed::Text("Я"), format!("{started}éЯ"), 2),
+        (key(123), format!("{started}éЯ"), 1),
+        (key(51), format!("{started}Я"), 0),
+        (Typed::Marked { text: "ni", start: 2, end: 2 }, format!("{started}niЯ"), 2),
+        (Typed::Text("你"), format!("{started}你Я"), 1),
+    ] {
+        let outcome = page.type_into(input, &rules, &rows, System::Linux, surface, &mut host).unwrap();
+        assert!(outcome.handled, "{input:?}");
+        let view = page.snapshot().unwrap();
+        assert_eq!(view.layout.content(view.session, instance).unwrap().0, text, "{input:?}");
+        let edit = &view.layout.active_field(instance).unwrap().edit;
+        assert_eq!(edit.caret(), started.encode_utf16().count() + caret, "{input:?}");
+    }
+    let mut press = |code| {
+        let outcome = page.type_into(key(code), &rules, &rows, System::Linux, surface, &mut host).unwrap();
+        let caret = page.snapshot().unwrap().layout.active_field(instance).is_some();
+        (outcome.handled, outcome.returned, outcome.left, caret)
+    };
+    assert_eq!(press(36), (true, true, false, true));
+    assert_eq!(press(53), (true, false, true, false));
+    assert_eq!(press(123), (false, false, false, false));
+}
+
+#[test]
+fn a_press_starts_the_blinking_again_and_a_window_behind_shows_no_caret() {
+    use loom_runtime::{
+        controls::{
+            characters::AsciiCharacters,
+            field_display::Blink,
+            field_drag::{FieldHold, FieldRoom},
+            field_geometry::Placement,
+            input_keys::System,
+            keyboard::COMMAND,
+            typing::{Rows, Typed},
+        },
+        model::Frame,
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let at = |now, inactive| Surface { now, inactive, ..surface() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], at(1., false), &mut host).unwrap();
+    let area = Frame { x: 0., y: 0., width: 100., height: 28. };
+    let placement = Placement { area, clip: area, left: 0., top: 6., hang: 0., text_width: 300., overflow: 0. };
+    let room = Some(FieldRoom { view: [24., 0.], asked: None, placement });
+    let mut look = |page: &mut Page<'_>, input, surface| {
+        assert!(page.type_into(input, &AsciiCharacters, &Rows::default(), System::Linux, surface, &mut host).unwrap().handled);
+        page.step(&[], &[], surface, &mut host).unwrap();
+        let view = page.snapshot().unwrap();
+        let field = view.layout.focused_field().unwrap().1;
+        (field.blink == Blink::new(surface.now), field.key_window, field.hold, field.edit.selection())
+    };
+    let end = look(&mut page, Typed::Focus(Some(0), None), at(1., false)).3.end;
+    let identity = page.focused_identity();
+    let click = Typed::Caret { offset: 0, word: false };
+    let held = |now| FieldHold { view: Some([24., 0.]), pressed: Some(now) };
+    page.press_field(room, None, true, 2.);
+    assert_eq!(look(&mut page, click, at(2., false)), (true, true, FieldHold { view: None, ..held(2.) }, 0..0));
+    assert_eq!(look(&mut page, click, at(2.2, false)), (false, true, FieldHold { view: None, ..held(2.) }, 0..0));
+    page.press_field(room, identity, true, 3.);
+    assert_eq!(look(&mut page, click, at(3., false)), (true, true, held(3.), 0..0));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(3.2, false)), (false, true, held(3.), 0..end));
+    let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+    assert_eq!(look(&mut page, copy, at(3.3, false)), (false, true, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(4., true)), (true, false, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(5., true)), (false, false, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(6., false)), (true, true, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Text("a"), at(7., false)), (true, true, FieldHold::default(), 1..1));
+}
+
+#[test]
+fn tab_and_backtab_select_the_text_to_replace_even_in_a_single_field() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        characters::AsciiCharacters,
+        input_keys::System,
+        keyboard::COMMAND,
+        typing::{Rows, Typed},
+    };
+    let pair = concat!(
+        "4c4f4f4d0400070005666972737403416461046c617374084c6f76656c616365054669727374044c617374",
+        "000201050203050400000003090004210005052502000a000390030b00034800090004210005062502010a",
+        "000390030b000348000000000200010200000700",
+    );
+    let single = include_str!("fixtures/field-lines.txt").trim_end();
+    for system in [System::Linux, System::Windows] {
+        for (hex, [next, previous]) in [(pair, ["Lovelace", "Ada"]), (single, ["Ada", "By"])] {
+            let data: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            let mut host = Host::default();
+            let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+            let type_into = |page: &mut Page<'_>, host: &mut Host, input| {
+                let out = page.type_into(input, &AsciiCharacters, &Rows::default(), system, surface(), host).unwrap();
+                assert!(out.handled, "{input:?}");
+                out
+            };
+            type_into(&mut page, &mut host, Typed::Focus(Some(0), None));
+            if hex == single {
+                type_into(&mut page, &mut host, Typed::Text("Ada"));
+            }
+            type_into(&mut page, &mut host, Typed::Caret { offset: 1, word: false });
+            let steps = [(true, next, ["B", "y"], "By"), (false, previous, ["E", "l"], "El")];
+            for (forward, expected, letters, result) in steps {
+                let tab = TimedInput { time: 0., event: Input::Traverse { forward } };
+                let (view, _) = page.step_inputs(&[], &[tab], surface(), &mut host, |_, _, _| unreachable!()).unwrap();
+                let (instance, edit) = (0..view.session.instances().len() as u32)
+                    .find_map(|id| view.layout.active_field(id).map(|field| (id, &field.edit)))
+                    .unwrap();
+                assert_eq!(edit.text(), expected);
+                assert_eq!(edit.selection(), 0..expected.len(), "{system:?}, {forward}, {expected}");
+                let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+                assert_eq!(type_into(&mut page, &mut host, copy).copied.as_deref(), Some(expected));
+                for letter in letters {
+                    type_into(&mut page, &mut host, Typed::Text(letter));
+                }
+                let view = page.snapshot().unwrap();
+                assert_eq!(view.layout.content(view.session, instance).unwrap().0, result);
+                assert_eq!(view.layout.active_field(instance).unwrap().edit.selection(), 2..2);
+            }
+            let undo = Typed::Key { code: 6, letter: Some("z"), flags: COMMAND };
+            let restored = type_into(&mut page, &mut host, undo).stored.unwrap();
+            assert_eq!(restored.1, previous);
+        }
+    }
 }

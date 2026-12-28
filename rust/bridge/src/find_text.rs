@@ -570,6 +570,7 @@ pub fn marks(kind: u8, rects: &[ControlRect], a: f64, b: f64) -> Vec<Mark> {
         0 => groups(rects, a),
         1 => outline(rects),
         2 => outline_segments(rects, a, b),
+        3 => block_corners(rects, a, b),
         _ => Vec::new(),
     }
 }
@@ -750,4 +751,586 @@ mod walk_tests {
         assert_eq!(within(4, 6, 3, 2, 12), -1);
         assert_eq!(within(isize::MIN, 6, 3, 2, 12), -1);
     }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Release {
+    pub multiple: bool,
+    pub compare: bool,
+    pub extend: bool,
+    pub seek: bool,
+    pub handled: bool,
+}
+pub fn release(
+    clicks: isize,
+    shift: bool,
+    native: bool,
+    anchored: bool,
+    pressed: bool,
+    same: bool,
+    length: isize,
+    selected: bool,
+) -> Release {
+    let press = selection(clicks, shift, native, false, false);
+    Release {
+        multiple: press.multiple,
+        compare: press.words && pressed && same && length > 0,
+        extend: press.extend && selected,
+        seek: native && !anchored,
+        handled: selected || anchored,
+    }
+}
+pub fn copy_source(hosted: bool, paragraph: bool, original: bool, matching: bool) -> u8 {
+    if original && matching {
+        1
+    } else if hosted && paragraph {
+        2
+    } else {
+        0
+    }
+}
+pub fn copy_links(library: bool, markdown: bool) -> u8 {
+    if library {
+        1
+    } else if markdown {
+        2
+    } else {
+        0
+    }
+}
+pub fn menu_passive(text: bool, selectable: bool, disabled: bool, direct: bool) -> bool {
+    text && !selectable && !disabled && direct
+}
+#[cfg(test)]
+mod copying_tests {
+    use super::*;
+    #[test]
+    fn original_formatting_requires_the_exact_displayed_text() {
+        assert_eq!(copy_source(true, true, true, true), 1);
+        assert_eq!(copy_source(true, true, true, false), 2);
+        assert_eq!(copy_source(false, true, true, false), 0);
+        assert_eq!(copy_links(false, true), 2);
+        assert_eq!(copy_links(true, true), 1);
+    }
+    #[test]
+    fn release_distinguishes_dragged_words_from_extension() {
+        let words = release(2, false, true, true, true, true, 4, true);
+        assert!(words.compare && words.handled && !words.extend);
+        let shift = release(1, true, true, false, false, true, 2, true);
+        assert!(shift.extend && shift.seek && !shift.compare);
+        assert!(!release(1, true, false, false, false, false, 0, false).handled);
+    }
+}
+
+pub fn simple_text(page: u64) -> bool {
+    use loom_runtime::layout::tree::Kind::{self, *};
+    crate::with_page_snapshot(page, |s| {
+        let tree = &s.session.document().tree;
+        tree.nodes.iter().all(|n| {
+            matches!(
+                Kind::from_code(n.kind),
+                Some(Text | VStack | HStack | ZStack | Spacer | Rect)
+            )
+        }) && !tree.properties.iter().any(|p| {
+            matches!(
+                p.key,
+                241 | 125 | 79 | 42 | 47 | 46 | 146 | 147 | 135 | 84 | 72 | 173 | 149
+            )
+        })
+    })
+    .unwrap_or(false)
+}
+pub fn ready(
+    live: bool,
+    deferred: bool,
+    simple: bool,
+    rows: bool,
+    pending: bool,
+    working: bool,
+) -> bool {
+    live && deferred && simple && !rows && !pending && !working
+}
+pub fn plane(
+    hidden: bool,
+    opacity: f64,
+    mask: bool,
+    shader: bool,
+    filters: bool,
+    affine: bool,
+    identity: bool,
+) -> bool {
+    !hidden && opacity > 0. && !mask && !shader && !filters && affine && identity
+}
+pub fn supported_node(
+    count: usize,
+    kind: u8,
+    pager: bool,
+    width: f64,
+    height: f64,
+    plain: bool,
+    has_runs: bool,
+) -> u8 {
+    use loom_runtime::layout::tree::Kind;
+    if count > 2048 || !plain || !supports(kind, pager, width, height) {
+        0
+    } else if Kind::from_code(kind) == Some(Kind::Text) && has_runs {
+        2
+    } else {
+        1
+    }
+}
+#[cfg(test)]
+mod displayed_tests {
+    use super::*;
+    #[test]
+    fn pending_rows_cannot_be_searched_as_the_previous_display() {
+        assert!(ready(true, true, true, false, false, false));
+        assert!(!ready(true, true, true, true, false, false));
+        assert!(!ready(true, true, true, false, true, false));
+        assert!(plane(false, 1., false, false, false, true, true));
+        assert!(!plane(false, 1., true, false, false, true, true));
+        assert!(!plane(true, 1., false, false, false, true, true));
+    }
+    #[test]
+    fn rich_text_checks_every_image_and_rejects_host_content() {
+        let check = |n, runs| {
+            supported_node(
+                n,
+                loom_runtime::layout::tree::Kind::Text as u8,
+                false,
+                0.,
+                0.,
+                true,
+                runs,
+            )
+        };
+        assert_eq!(check(2048, true), 2);
+        assert_eq!(check(2048, false), 1);
+        assert_eq!(check(2049, false), 0);
+    }
+}
+
+pub fn copier(after: u8, rich: bool, plain: bool) -> u8 {
+    if after == 0 && rich {
+        1
+    } else if after <= 1 && plain {
+        2
+    } else {
+        0
+    }
+}
+
+#[test]
+fn copying_tries_the_rich_handler_before_plain_text_and_then_the_host() {
+    assert_eq!(copier(0, true, true), 1);
+    assert_eq!(copier(0, false, true), 2);
+    assert_eq!(copier(1, true, true), 2);
+    assert_eq!(copier(1, true, false), 0);
+    assert_eq!(copier(2, true, true), 0);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Match {
+    generation: [u8; 16],
+    index: isize,
+    start: isize,
+    length: isize,
+}
+
+pub fn accepts(hits: &[Match], current: Match, lengths: &[i64]) -> bool {
+    let mut found = current.index < 0;
+    for hit in hits {
+        let Some(&limit) = lengths.get(hit.index as usize) else {
+            return false;
+        };
+        if hit.generation != current.generation
+            || hit.length <= 0
+            || !loom_runtime::controls::shown_text::holds(hit.start, hit.length, limit as isize)
+        {
+            return false;
+        }
+        found |= *hit == current;
+    }
+    found
+}
+
+pub fn runs(hits: &[Match], ends: &mut [i64]) -> usize {
+    let mut used = 0;
+    for (i, hit) in hits.iter().enumerate() {
+        if hits
+            .get(i + 1)
+            .is_none_or(|next| next.index != hit.index || next.generation != hit.generation)
+        {
+            ends[used] = (i + 1) as i64;
+            used += 1;
+        }
+    }
+    used
+}
+
+#[test]
+fn runs_keep_search_order_and_refuse_stale_generations() {
+    let a = Match {
+        length: 1,
+        ..Default::default()
+    };
+    let b = Match { index: 1, ..a };
+    let c = Match {
+        generation: [1; 16],
+        ..a
+    };
+    let mut ends = [0; 5];
+    assert_eq!(runs(&[a, a, b, a, c], &mut ends), 4);
+    assert_eq!(ends, [2, 3, 4, 5, 0]);
+    assert!(accepts(&[a, b], b, &[1, 2]));
+    assert!(!accepts(&[a, b], c, &[1, 2]));
+    assert!(!accepts(&[a, c], a, &[1]));
+    assert!(!accepts(&[a, b], b, &[1]));
+    assert!(!accepts(&[a, b], Match { start: 1, ..b }, &[1, 2]));
+    assert!(!accepts(&[a, b], a, &[0, 2]));
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Line {
+    rect: ControlRect,
+    flush: f64,
+}
+
+pub fn line_rects(
+    lines: &[Line],
+    out: &mut [ControlRect],
+    width: f64,
+    join: f64,
+    side: f64,
+    top: f64,
+    bottom: f64,
+) {
+    let mut order: Vec<_> = (0..lines.len()).collect();
+    order.sort_by(|&i, &j| lines[j].rect.width.total_cmp(&lines[i].rect.width));
+    for (r, line) in out.iter_mut().zip(lines) {
+        *r = line.rect;
+    }
+    for i in order {
+        let span = out[i].width;
+        for j in [i.wrapping_sub(1), i + 1] {
+            if let Some(r) = out.get_mut(j)
+                && span > r.width
+                && span - r.width < join
+            {
+                r.width = span;
+            }
+        }
+    }
+    for (r, line) in out.iter_mut().zip(lines) {
+        if line.flush == 0.5 {
+            r.x = ((width - r.width) / 2.).floor();
+            r.width += 4. * side;
+        } else {
+            r.x = if line.flush == 1. {
+                width - r.width
+            } else {
+                r.x
+            } - side;
+            r.width += 2. * side;
+        }
+        r.y -= top;
+        r.height = r.height + top + bottom;
+    }
+}
+
+fn block_corners(rects: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark> {
+    let mut result = Vec::new();
+    for (i, r) in rects.iter().enumerate() {
+        let before = rects.get(i.wrapping_sub(1));
+        let after = rects.get(i + 1);
+        let gap = match (before, after) {
+            (Some(a), Some(b)) => inner.min(((b.y - (a.y + a.height)) / 2.).floor()),
+            _ => inner,
+        };
+        for corner in 0..4 {
+            let left = corner % 2 == 0;
+            let top = corner < 2;
+            let x = if left { r.x } else { r.x + r.width };
+            let y = if top { r.y } else { r.y + r.height };
+            let dx = if left { 1. } else { -1. };
+            let dy = if top { 1. } else { -1. };
+            let adjacent = if top { before } else { after };
+            let probe = if left { x } else { x - 1. };
+            let (inside, point_y, center_x, center_y) = if let Some(n) = adjacent
+                .filter(|n| probe >= n.x && probe < n.x + n.width && y >= n.y && y < n.y + n.height)
+            {
+                let difference = if left && top {
+                    r.x - n.x
+                } else {
+                    r.x + r.width - (n.x + n.width)
+                };
+                if difference.abs() < inner || gap <= 0. {
+                    continue;
+                }
+                let y = if top { n.y + n.height } else { n.y };
+                (true, y, x - dx * gap, y + dy * gap)
+            } else if outer > 0. {
+                (false, y, x + dx * outer, y + dy * outer)
+            } else {
+                continue;
+            };
+            result.push(Mark {
+                rect: ControlRect {
+                    x,
+                    y: point_y,
+                    width: center_x,
+                    height: center_y,
+                },
+                radius: (center_x - x).abs(),
+                kind: (i as u64) << 3
+                    | u64::from(left)
+                    | u64::from(top) << 1
+                    | u64::from(inside) << 2,
+            });
+        }
+    }
+    result
+}
+
+#[test]
+fn adjoining_selection_lines_share_width_before_alignment_and_padding() {
+    let line = |width, flush| Line {
+        rect: ControlRect {
+            x: 2.,
+            y: 4.,
+            width,
+            height: 13.,
+        },
+        flush,
+    };
+    let mut out = [ControlRect::default(); 3];
+    line_rects(
+        &[line(20., 0.), line(18., 0.5), line(9., 1.)],
+        &mut out,
+        41.,
+        4.,
+        1.,
+        2.,
+        3.,
+    );
+    assert_eq!(
+        out.map(|r| (r.x, r.y, r.width, r.height)),
+        [(1., 2., 22., 18.), (10., 2., 24., 18.), (31., 2., 11., 18.)]
+    );
+}
+
+#[test]
+fn selection_block_uses_neighbor_for_the_inside_turn() {
+    let rows = [
+        ControlRect {
+            x: 0.,
+            y: 0.,
+            width: 80.,
+            height: 20.,
+        },
+        ControlRect {
+            x: 10.,
+            y: 16.,
+            width: 50.,
+            height: 20.,
+        },
+    ];
+    let marks = block_corners(&rows, 8., 4.);
+    let left = marks.iter().find(|m| m.kind == 15).unwrap();
+    assert_eq!(
+        (left.rect.x, left.rect.y, left.rect.width, left.rect.height),
+        (10., 20., 6., 24.)
+    );
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SelectionContext {
+    pub enabled: bool,
+    pub reset: bool,
+    pub inactive: bool,
+    pub use_host: bool,
+}
+
+pub fn selection_context(
+    permission: i8,
+    key: i8,
+    hosted: bool,
+    selected: bool,
+) -> SelectionContext {
+    SelectionContext {
+        enabled: permission != 0,
+        reset: selected && permission == 0,
+        inactive: key == 0,
+        use_host: hosted,
+    }
+}
+
+#[test]
+fn selection_uses_the_window_and_keeps_an_absent_permission_provider_enabled() {
+    let active = selection_context(-1, -1, false, true);
+    assert!(active.enabled && !active.inactive && !active.reset && !active.use_host);
+    let hidden = selection_context(0, 0, true, true);
+    assert!(!hidden.enabled && hidden.inactive && hidden.reset && hidden.use_host);
+    assert!(!selection_context(0, 1, false, false).reset);
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Ink {
+    start: isize,
+    x: f64,
+    y: f64,
+    advance: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Run {
+    count: usize,
+    upper: isize,
+    line: isize,
+    x: f64,
+    y: f64,
+    ascent: f64,
+    descent: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct Exclusion {
+    start: isize,
+    end: isize,
+}
+
+pub fn ink(
+    text: &[u16],
+    hidden: &[Exclusion],
+    runs: &[Run],
+    mut ink: &[Ink],
+    output: &mut [Glyph],
+) -> Option<usize> {
+    let mut gaps: Vec<_> = hidden
+        .iter()
+        .filter_map(|range| {
+            let start = usize::try_from(range.start.max(0)).ok()?;
+            let end = usize::try_from(range.end).ok()?.min(text.len());
+            (start < end).then_some((start, end))
+        })
+        .collect();
+    gaps.sort_unstable();
+    let mut last = 0;
+    for (_, end) in &mut gaps {
+        last = last.max(*end);
+        *end = last;
+    }
+    let mut boundaries = Vec::new();
+    let mut original = std::collections::BTreeMap::new();
+    let mut count = 0;
+    for run in runs {
+        let (letters, tail) = ink.split_at_checked(run.count)?;
+        ink = tail;
+        boundaries.clear();
+        boundaries.extend(letters.iter().map(|g| g.start));
+        boundaries.push(run.upper);
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        if run.line < 0 {
+            original.extend(boundaries.windows(2).map(|p| (p[0], p[1])));
+            continue;
+        }
+        for g in letters {
+            let end = original
+                .get(&g.start)
+                .or_else(|| boundaries.get(boundaries.partition_point(|v| *v <= g.start)));
+            let (Ok(start), Some(end)) = (
+                usize::try_from(g.start),
+                end.and_then(|v| usize::try_from(*v).ok()),
+            ) else {
+                continue;
+            };
+            if start >= end
+                || end > text.len()
+                || text[start..end].contains(&0xfffc)
+                || gaps
+                    .get(gaps.partition_point(|gap| gap.1 <= start))
+                    .is_some_and(|gap| gap.0 < end)
+            {
+                continue;
+            }
+            let rect = ControlRect {
+                x: run.x + g.x.min(g.x + g.advance),
+                y: run.y - g.y - run.ascent,
+                width: g.advance.abs(),
+                height: run.ascent + run.descent,
+            };
+            if ![rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v.is_finite())
+                || rect.height <= 0.
+            {
+                continue;
+            }
+            *output.get_mut(count)? = Glyph {
+                start: g.start,
+                length: (end - start) as isize,
+                rect,
+                line: run.line,
+            };
+            count += 1;
+        }
+    }
+    ink.is_empty().then_some(count)
+}
+
+#[test]
+fn search_keeps_the_original_clusters_and_skips_hidden_or_replaced_glyphs() {
+    let text = [97, 98, 99, 100, 0xfffc, 101, 102];
+    let runs = [
+        Run {
+            count: 4,
+            upper: 7,
+            line: -1,
+            ..Run::default()
+        },
+        Run {
+            count: 5,
+            upper: 7,
+            line: 3,
+            ascent: 10.,
+            descent: 2.,
+            y: 20.,
+            ..Run::default()
+        },
+    ];
+    let letters = [0, 2, 4, 5, 5, 4, 2, 0, 0].map(|start| Ink {
+        start,
+        x: 15.,
+        advance: -6.,
+        ..Ink::default()
+    });
+    let mut out = [Glyph::default(); 9];
+    let hidden = [Exclusion { start: 3, end: 4 }];
+    assert_eq!(ink(&text, &hidden, &runs, &letters, &mut out), Some(3));
+    assert_eq!(
+        out[..3]
+            .iter()
+            .map(|g| (g.start, g.length, g.line))
+            .collect::<Vec<_>>(),
+        [(5, 2, 3), (0, 2, 3), (0, 2, 3)]
+    );
+    assert_eq!(
+        (
+            out[0].rect.x,
+            out[0].rect.y,
+            out[0].rect.width,
+            out[0].rect.height
+        ),
+        (9., 10., 6., 12.)
+    );
+    assert_eq!(ink(&text, &hidden, &runs, &letters[..7], &mut out), None);
+    assert_eq!(ink(&text, &hidden, &runs, &letters, &mut out[..2]), None);
 }
