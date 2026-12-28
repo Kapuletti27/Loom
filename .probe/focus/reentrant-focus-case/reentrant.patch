@@ -1,0 +1,37 @@
+diff --git a/Tests/LoomUITests/FocusableOptOutTests.swift b/Tests/LoomUITests/FocusableOptOutTests.swift
+--- a/Tests/LoomUITests/FocusableOptOutTests.swift
++++ b/Tests/LoomUITests/FocusableOptOutTests.swift
+@@ -20,6 +20,33 @@ final class FocusableOptOutTests: LoomUITestCase {
+         view.keyDown(with: e)
+     }
+ 
++    private final class OtherResponder: NSView {
++        override var acceptsFirstResponder: Bool { true }
++    }
++
++    func testClearingFocusOnKeyboardEntryWinsOverThePendingButton() throws {
++        let view = try makeView(#"Button("Send") {}.id("send")"#)
++        let button = try XCTUnwrap(view.element(id: "send"))
++        let window = try XCTUnwrap(view.window)
++        let other = OtherResponder(frame: .zero)
++        view.addSubview(other)
++        XCTAssertTrue(window.makeFirstResponder(other))
++        XCTAssertTrue(window.firstResponder === other)
++        XCTAssertNil(view.focused)
++        var entries = 0
++        view.onKeyboardFocus = { gained in
++            guard gained else { return }
++            entries += 1
++            view.focus(nil)
++        }
++        defer { view.onKeyboardFocus = nil }
++        view.focus(button)
++        XCTAssertEqual(entries, 1)
++        XCTAssertTrue(window.firstResponder === view)
++        XCTAssertNil(view.focused)
++        XCTAssertTrue(view.focusRing.isHidden)
++    }
++
+     private func tab(_ view: LoomView) { press(view, 48, "\t") }
+ 
+     private let picker = """
