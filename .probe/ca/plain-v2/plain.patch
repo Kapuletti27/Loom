@@ -1,0 +1,352 @@
+diff --git a/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift b/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
+index ce714817bddb31e2556c44133cb6d9d942050beb..7313f68e3226d3b16d4cf7c61de5732756f83495 100644
+--- a/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
++++ b/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
+@@ -22,7 +22,7 @@
+     func apply(_ slot: String, _ operations: [LoomListOp]) { apply(slot, operations, animation: 0) }
+     func wheel(_ dy: Double, phase: Int64, at point: CGPoint) { wheel(dy, dx: 0, phase: phase, at: point) }
+ 
+-    func fling(_ frame: Int, every cycle: Int = 60, speed: Double = 150, pattern: [Double] = [1, 1, -1, 1], horizontal: Bool = false, at point: CGPoint) {
++    package func fling(_ frame: Int, every cycle: Int = 60, speed: Double = 150, pattern: [Double] = [1, 1, -1, 1], horizontal: Bool = false, at point: CGPoint) {
+         let step = frame % cycle
+         guard step <= 10 else { return }
+         let delta = pattern[frame / cycle % pattern.count] * speed * min(1, Double(step + 1) / 4)
+diff --git a/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift b/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
+index 42ee04a60d782291d30e3f693ff2a3943e669549..49eec496d7fc7578b651f1c7e85b359f10dd35d9 100644
+--- a/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
++++ b/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
+@@ -43,6 +43,7 @@
+         let backend = value("--backend") ?? "ca"
+         guard ["ca", "gpui"].contains(backend) else { Self.complain(Self.usage); return 2 }
+         do {
++            if arguments.first == "--plain4312" { return try Plain4312.run(arguments) }
+             if let fling = value("--present") { return try presentTimes(fling, backend: backend) }
+             let scenarios = try value("--scenario").map { try $0.split(separator: ",").map { try Scenario.named(String($0)) } } ?? Scenario.all
+             if arguments.contains("--child") { return try measureChild(scenarios) }
+diff --git a/Benchmarks/LoomLayoutBench/Sources/Stage.swift b/Benchmarks/LoomLayoutBench/Sources/Stage.swift
+index 4cbb7b00e374eec1a49b837fcf68b0e9e77490fc..e97b629df376e3d1d40f51199f5053bfa323cab9 100644
+--- a/Benchmarks/LoomLayoutBench/Sources/Stage.swift
++++ b/Benchmarks/LoomLayoutBench/Sources/Stage.swift
+@@ -27,7 +27,7 @@
+     private let stickers = StickerPlayer()
+     private var pointer = CGPoint.zero
+ 
+-    init(document: Document, scenario: Scenario, start: CFTimeInterval) {
++    init(document: Document, scenario: Scenario, start: CFTimeInterval, visible: Bool = true) {
+         data = SeededData(seed: scenario.seed)
+         now = start
+         let bounds = CGRect(origin: .zero, size: scenario.size)
+@@ -43,7 +43,7 @@
+         WindowColorSpace.apply(to: window)
+         window.contentView = view
+         driver = LoomBenchDriver(view: view, framesPerSecond: Self.framesPerSecond, from: start)
+-        window.orderFrontRegardless()
++        if visible { window.orderFrontRegardless() }
+         view.setGlideReplayClock { [weak self] in self?.now ?? start }
+         view.updateNow()
+         CATransaction.flush()
+diff --git a/Sources/LoomUI/Mac/RustPage.swift b/Sources/LoomUI/Mac/RustPage.swift
+index 29eb75bb8f552e7de4272c00fed46fa4fe1213a6..e022ab372a451f88b8bcbdbd94308bae1fa6875c 100644
+--- a/Sources/LoomUI/Mac/RustPage.swift
++++ b/Sources/LoomUI/Mac/RustPage.swift
+@@ -3,6 +3,53 @@
+ import CLoomBridge
+ import LoomBridge
+ import LoomCore
++
++#if DEBUG || LOOM_BENCH
++// Only for a separate rows run: renderedRows may synchronize the controls.
++extension LoomRustPage {
++    fileprivate func plainWindow(_ id: String, firstKey: Int) -> (CGFloat, Range<Int>, Set<Int>)? {
++        guard isLive, !isWorking, waiting == nil, let place = places.first(where: { $0.element?.style.id == id }) else { return nil }
++        let slide = slid == place.instance ? shown : 0
++        guard var window = observe([.string("rows"), .int(place.instance), .double(slide)]),
++              let node = window.count(), let lo = window.count(), let hi = window.count(), lo < hi,
++              var contents = observe([.string("renderedRows")]) else { return nil }
++        var active = Set<Int>()
++        while let list = contents.count() {
++            guard let index = contents.count(), let key = contents.value(), contents.rect() != nil else { return nil }
++            if list == node {
++                guard key == .int(firstKey + index), active.insert(index).inserted else { return nil }
++            }
++        }
++        return (place.offset.y + slide, lo..<hi, active)
++    }
++}
++
++extension LoomView {
++    @_spi(LoomBench) public var plainDeferred: Bool { rustDeferredLayout }
++
++    @_spi(LoomBench) public func plainWindow(_ id: String, firstKey: Int) -> (CGFloat, Range<Int>, Set<Int>)? {
++        if showsRustRows { return rustPage?.plainWindow(id, firstKey: firstKey) }
++        // Read existing children only. Avoid list accessors that prune, realize or lay out rows.
++        func locate(_ e: Element) -> Element? {
++            if e.isLazy { return e.verticalListPlace?.scroll.style.id == id ? e : nil }
++            for child in e.children { if let match = locate(child) { return match } }
++            return nil
++        }
++        guard let list = locate(runtime.root), let place = list.verticalListPlace, let rows = list.lazyRows else { return nil }
++        let y = place.scroll.scrollPosition, top = y - place.top, bottom = top + place.scroll.frame.height
++        let offsets = list.rowOffsets, heights = list.rowHeightList
++        var active = Set<Int>(), visible: [Int] = []
++        for i in list.renderedRange where rows.indices.contains(i) {
++            guard let row = rows[i] else { continue }
++            guard row.key == .int(firstKey + i), offsets.indices.contains(i), heights.indices.contains(i) else { return nil }
++            active.insert(i)
++            if offsets[i] < bottom, offsets[i] + heights[i] > top { visible.append(i) }
++        }
++        guard let lo = visible.first, let hi = visible.last, hi - lo + 1 == visible.count else { return nil }
++        return (y, lo..<(hi + 1), active)
++    }
++}
++#endif
+ 
+ final class LoomRustHandle {
+     let id: UInt64
+diff --git a/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift b/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e054b667979f48399c44132689f40081ca4e195
+--- /dev/null
++++ b/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift
+@@ -0,0 +1,241 @@
++import AppKit
++import LoomBenchScenes
++import LoomBenchSupport
++import LoomCore
++@_spi(LoomBench) import LoomUI
++
++private struct PlainWindow {
++    let y: CGFloat, visible: Range<Int>, active: Set<Int>, layers: [ObjectIdentifier]
++
++    init(_ view: LoomView, chats: Bool, tick: Int) throws {
++        guard let (offset, range, rows) = view.plainWindow(chats ? "chats" : "thread", firstKey: chats ? 0 : 1),
++              let root = view.layer, offset.isFinite, !range.isEmpty, range.lowerBound >= 0,
++              range.upperBound <= (chats ? 3000 : 10000), range.allSatisfy(rows.contains) else {
++            throw LayoutBenchError.unavailable("missing or inconsistent rows at tick \(tick)")
++        }
++        var order: [ObjectIdentifier] = []
++        func visit(_ layer: CALayer) {
++            guard layer.opacity > 0 else { return }
++            order.append(ObjectIdentifier(layer))
++            layer.sublayers?.forEach(visit)
++        }
++        visit(root)
++        y = offset; visible = range; active = rows; layers = order
++    }
++}
++
++private struct PlainFrame: Encodable {
++    let tick: Int, rust: Bool, deferred: Bool, elapsedMS: Double, cpuMS: Double, instructions: UInt64?
++    var offset: CGFloat?, lower: Int?, upper: Int?, active: Int?, added: Int?, entered: Int?
++    var viewport: String?, ca: String?
++
++    mutating func classify(_ current: PlainWindow, after prior: PlainWindow) {
++        offset = current.y; lower = current.visible.lowerBound; upper = current.visible.upperBound
++        active = current.active.count; added = current.active.subtracting(prior.active).count
++        let arrivals = current.visible.count - current.visible.clamped(to: prior.visible).count
++        entered = arrivals
++        let moved = prior.y != current.y
++        viewport = arrivals > 0 ? "enter" : current.visible != prior.visible ? "leave" : moved ? "offset" : "still"
++        ca = !moved ? "still" : current.layers == prior.layers ? "offset" : "changed"
++    }
++}
++
++private struct PlainResult: Encodable {
++    let scenario: String, engine: String, mode: String, seed: UInt64, warmup: Int, hz: Int
++    let startKB: Double, finishKB: Double, frames: [PlainFrame]
++}
++
++private struct PlainStats: Encodable {
++    let frames: Int
++    let instructions: UInt64
++    let millionInstructionsPerFrame, meanMS, medianMS, p95MS, maxMS: Double
++
++    init(_ samples: [Double], _ retired: UInt64) {
++        let sorted = samples.sorted()
++        frames = sorted.count
++        instructions = retired
++        millionInstructionsPerFrame = Double(retired) / 1e6 / Double(sorted.count)
++        meanMS = samples.reduce(0, +) / Double(sorted.count)
++        medianMS = sorted[sorted.count / 2]
++        p95MS = sorted[sorted.count * 95 / 100]
++        maxMS = sorted[sorted.count - 1]
++    }
++}
++
++private struct PlainMeasurement: Encodable {
++    let scenario, engine, mode: String
++    let seed: UInt64
++    let warmup, hz: Int
++    let beforeKB, startKB, finishKB, openingMS, threadCPUPerFrameMS: Double
++    let total: PlainStats
++    let classes: [String: PlainStats]
++    let elapsedMS: [Double]
++    let allocationsMeasured = false
++}
++
++enum Plain4312 {
++    static func prepare() {
++        NSApplication.shared.setActivationPolicy(.prohibited)
++        HostImages.prepare()
++        StickerPlayer.prepare()
++    }
++
++    static func pump() {
++        while CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
++    }
++
++    static func offset(_ view: LoomView) -> CGFloat {
++        func first(_ element: Element) -> Element? {
++            element.kind == .scroll ? element : element.children.lazy.compactMap(first).first
++        }
++        return first(view.runtime.root)?.scrollOffset.y ?? 0
++    }
++
++    static func shape(_ view: LoomView) -> Int {
++        var hash = Hasher()
++        func visit(_ layer: CALayer) {
++            guard layer.opacity > 0 else { return }
++            hash.combine(ObjectIdentifier(layer))
++            layer.sublayers?.forEach(visit)
++        }
++        view.layer.map(visit)
++        return hash.finalize()
++    }
++
++    private static func instructions() throws -> UInt64 {
++        guard let value = LoomBenchCounters.process()?.instructions, value > 0 else {
++            throw LayoutBenchError.unavailable("process instruction counter unavailable")
++        }
++        return value
++    }
++
++    static func run(_ args: [String]) throws -> Int32 {
++        let env = ProcessInfo.processInfo.environment
++        guard args.count == 5, ["chatlist-live", "chat-fling-live"].contains(args[1]),
++              ["rust", "swift"].contains(args[2]), ["plain", "plainsplit", "rows", "time"].contains(args[3]),
++              env["LOOM_BACKEND"] == "ca", !LayoutBench.usesMirror, LayoutBench.isOptimized,
++              env["TG_RUST_UI"] == (args[2] == "rust" ? "1" : "0"), env["TG_ISOLATED_PROFILE"] == "bench",
++              args[3] == "rows" || (env["LOOM_4312_TRACE"] == nil && env["LOOM_4312_TREE"] == nil) else {
++            throw LayoutBenchError.unavailable("expected release CA --plain4312 SCENE ENGINE MODE NEW_JSON with matching environment")
++        }
++        let output = URL(fileURLWithPath: args[4])
++        guard !FileManager.default.fileExists(atPath: output.path) else { throw LayoutBenchError.unavailable("output exists") }
++        prepare()
++        let scenario = try Scenario.named(args[1])
++        let document = try scenario.document()
++        let chats = args[1] == "chatlist-live", rust = args[2] == "rust", mode = args[3]
++        let pattern: [Double] = chats ? [-1, -1, 1] : [1, 1, -1, 1]
++        let point = CGPoint(x: scenario.size.width / 2, y: 500)
++        let origin = CACurrentMediaTime(), beforeKB = LoomBenchCounters.footprintKB()
++        let opened = CACurrentMediaTime()
++        let stage = Stage(document: document, scenario: scenario, start: origin, visible: false)
++        let openingMS = (CACurrentMediaTime() - opened) * 1000
++        defer { stage.close() }
++
++        func advance(_ tick: Int) {
++            stage.fling(tick, pattern: pattern, at: point)
++            stage.advance(to: origin + Double(tick + 1) * Stage.period)
++            CATransaction.flush()
++        }
++
++        func checkEngine(_ tick: Int) throws {
++            guard stage.view.showsRustRows == rust else {
++                throw LayoutBenchError.unavailable("unexpected engine at tick \(tick)")
++            }
++        }
++
++        let warmup = 60, samples = 500
++        let ticks = warmup..<(warmup + samples)
++        let trace = mode == "rows" && env["LOOM_4312_TRACE"] == "1"
++        func mark(_ tick: Int, _ edge: String) {
++            if trace { FileHandle.standardError.write(Data("plain4312 tick=\(tick) \(edge)\n".utf8)) }
++        }
++        for tick in 0..<warmup {
++            mark(tick, "begin")
++            autoreleasepool {
++                advance(tick)
++                pump()
++            }
++            mark(tick, "end")
++            try checkEngine(tick)
++        }
++        let startKB = LoomBenchCounters.footprintKB()
++        if mode == "rows" || mode == "time" {
++            let rows = mode == "rows"
++            var previous: PlainWindow?
++            if rows { previous = try PlainWindow(stage.view, chats: chats, tick: warmup - 1) }
++            var frames: [PlainFrame] = []
++            for tick in ticks {
++                mark(tick, "begin")
++                let counter = LoomBenchCounters.process()?.instructions
++                let cpu = Recorder.threadMilliseconds(), start = CACurrentMediaTime()
++                autoreleasepool { advance(tick) }
++                let elapsed = (CACurrentMediaTime() - start) * 1000
++                autoreleasepool { pump() }
++                let used = Recorder.threadMilliseconds() - cpu
++                let retired = counter.flatMap { baseline in
++                    LoomBenchCounters.process().flatMap { $0.instructions > baseline ? $0.instructions - baseline : nil }
++                }
++                mark(tick, "end")
++                try checkEngine(tick)
++                var frame = PlainFrame(tick: tick, rust: rust, deferred: stage.view.plainDeferred,
++                                       elapsedMS: elapsed, cpuMS: used, instructions: retired)
++                if let prior = previous {
++                    let current = try PlainWindow(stage.view, chats: chats, tick: tick)
++                    frame.classify(current, after: prior)
++                    previous = current
++                }
++                frames.append(frame)
++            }
++            guard !rows || frames.contains(where: { $0.viewport == "enter" }) else {
++                throw LayoutBenchError.unavailable("no new visible row in the recording")
++            }
++            let result = PlainResult(scenario: scenario.name, engine: args[2], mode: mode, seed: scenario.seed,
++                                     warmup: warmup, hz: Stage.framesPerSecond, startKB: startKB,
++                                     finishKB: LoomBenchCounters.footprintKB(), frames: frames)
++            try JSONEncoder().encode(result).write(to: output, options: .withoutOverwriting)
++            return 0
++        }
++
++        let split = mode == "plainsplit"
++        var times: [Double] = []
++        let cpu = Recorder.threadMilliseconds()
++        var classes: [String: (times: [Double], retired: UInt64)] = [:]
++        var lastOffset = offset(stage.view), lastShape = split ? shape(stage.view) : 0
++        let initial = try instructions()
++        for tick in ticks {
++            let i0 = try instructions()
++            let start = CACurrentMediaTime()
++            autoreleasepool { advance(tick) }
++            times.append((CACurrentMediaTime() - start) * 1000)
++            if split {
++                let y = offset(stage.view), layers = shape(stage.view)
++                let label = y == lastOffset ? "still" : layers == lastShape ? "offset only" : "rows change"
++                lastOffset = y
++                lastShape = layers
++                classes[label, default: ([], 0)].times.append(times[tick - warmup])
++                autoreleasepool { pump() }
++                let i1 = try instructions()
++                guard i1 > i0 else { throw LayoutBenchError.unavailable("non-increasing process instructions") }
++                classes[label]!.retired += i1 - i0
++            } else {
++                autoreleasepool { pump() }
++            }
++            try checkEngine(tick)
++        }
++        let used = Recorder.threadMilliseconds() - cpu
++        let endInstructions = try instructions()
++        let finishKB = LoomBenchCounters.footprintKB()
++        guard endInstructions > initial, times.count == samples, min(beforeKB, startKB, finishKB) > 0,
++              !split || classes.values.reduce(0, { $0 + $1.times.count }) == samples else {
++            throw LayoutBenchError.unavailable("invalid process counters or incomplete sample")
++        }
++        let result = PlainMeasurement(scenario: scenario.name, engine: args[2], mode: mode, seed: scenario.seed,
++                                      warmup: warmup, hz: Stage.framesPerSecond, beforeKB: beforeKB, startKB: startKB,
++                                      finishKB: finishKB, openingMS: openingMS, threadCPUPerFrameMS: used / Double(samples),
++                                      total: PlainStats(times, endInstructions - initial),
++                                      classes: classes.mapValues { PlainStats($0.times, $0.retired) }, elapsedMS: times)
++        try JSONEncoder().encode(result).write(to: output, options: .withoutOverwriting)
++        return 0
++    }
++}

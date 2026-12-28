@@ -1,0 +1,107 @@
+name: Measure Loom Core Animation on Intel
+
+'on':
+  push:
+    branches:
+      - verify/ca-cost-3d6f739d-preflight-28
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ca-cost-3d6f739d-preflight-28
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' &&
+      github.event.repository.private == false && github.event.repository.visibility == 'public' &&
+      github.event.repository.fork == true &&
+      github.actor == 'Kapuletti27' && github.triggering_actor == 'Kapuletti27' &&
+      github.ref == 'refs/heads/verify/ca-cost-3d6f739d-preflight-28' &&
+      github.run_attempt == 1 && github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.deleted == false && github.event.forced == false
+    runs-on: macos-26-intel
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      GIT_NO_REPLACE_OBJECTS: '1'
+    steps:
+      - name: Read the diagnostic commit and its parent
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: driver
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            .probe/ca
+
+      - name: Verify the single revision and four inputs
+        shell: bash
+        working-directory: driver
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == X64 ]]
+          [[ "$GITHUB_REPOSITORY" == Kapuletti27/Loom && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_ACTOR" == Kapuletti27 && "$GITHUB_TRIGGERING_ACTOR" == Kapuletti27 ]]
+          [[ "$GITHUB_REF" == refs/heads/verify/ca-cost-3d6f739d-preflight-28 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          python3 -I -B - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import os
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).splitlines()
+
+          base = "3d6f739dbda5a1d23d6dc9e3397a0869f3f79eb7"
+          if git("rev-parse", "HEAD") != [os.environ["GITHUB_SHA"]] or git("show", "-s", "--format=%P", "HEAD") != [base]:
+              raise SystemExit("Unexpected diagnostic commit or parent")
+          inputs = {
+              ".probe/ca/mac-check/main.swift": "1b735b112237ea46f7e29a21ecae7902b4d986a40965f0af9e4003f84150fe51",
+              ".probe/ca/mac-check/run.py": "13c72dc64fa6e4bfd47e5da9a273d9c02026c462006bee710f962d8437d1f93d",
+              ".probe/ca/memory/memory.patch": "fa8c895b5cd3706599973dc9e9f9530cd35066b53524367fd15b9b688fc9a960",
+              ".probe/ca/plain-v2/plain.patch": "bdd381f415843b2cd19c83a05d858932fbb80830fd6faaf08cdc260a21be4847",
+          }
+          names = sorted([".github/workflows/ca-profile.yml", *inputs])
+          if git("diff", "--no-renames", "--name-status", base, "HEAD") != ["A\t" + name for name in names]:
+              raise SystemExit("Unexpected changes to Loom or the diagnostic tree")
+          for name in names:
+              path = Path(name)
+              entry = git("ls-tree", "HEAD", "--", name)
+              if len(entry) != 1 or not entry[0].startswith("100644 blob ") or not path.is_file() or path.is_symlink():
+                  raise SystemExit("Invalid input type")
+              if name in inputs and hashlib.sha256(path.read_bytes()).hexdigest() != inputs[name]:
+                  raise SystemExit("Input hash mismatch: " + name)
+          PY
+
+      - name: Check out a separate clean Loom baseline
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: Loom
+          ref: 3d6f739dbda5a1d23d6dc9e3397a0869f3f79eb7
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Compare both scenes with Swift and Rust, using only footprint if counters are unavailable
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rc=0
+          err="$RUNNER_TEMP/ca4312-driver-stderr"
+          python3 -I -B "$GITHUB_WORKSPACE/driver/.probe/ca/mac-check/run.py" \
+            "$GITHUB_WORKSPACE/Loom" "$RUNNER_TEMP/ca4312" --footprint-if-no-counters 2>"$err" || rc=$?
+          if (( rc != 0 )); then
+            # Reject tracebacks, multiline diagnostics and unrecognised launcher output.
+            pattern='^mac-check stage=[a-z0-9-]{1,56} code=-?[0-9]{1,4} reason=([a-z0-9-]{1,64}|E[0-9]{4})( file=[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}[.](swift|rs) line=[1-9][0-9]{0,6} column=[1-9][0-9]{0,4})? measurements=(none|partial-[0-9]{1,2})$'
+            if [[ $(wc -c <"$err") -le 300 && $(wc -l <"$err") -eq 1 ]] && IFS= read -r line <"$err" && [[ "$line" =~ $pattern ]]; then
+              printf '%s\n' "$line"
+            else
+              printf 'mac-check stage=launcher code=%d reason=unclassified measurements=unknown\n' "$rc"
+            fi
+            exit "$rc"
+          fi
