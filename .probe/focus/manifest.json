@@ -1,0 +1,140 @@
+{
+  "branch": "verify/focus-appkit-8c351c89-24f5d0d1-36",
+  "runner": "macos-26-intel",
+  "head": "8c351c890ac5a983086e147c1f193f2d594cef47",
+  "format": "[added, removed, net]. Production = Sources/** only. Request includes the three existing test files. Both exclude Package.swift and the two additional test probes.",
+  "lines": {
+    "production": [
+      123,
+      115,
+      8
+    ],
+    "request_tests": [
+      82,
+      92,
+      -10
+    ],
+    "request": [
+      205,
+      207,
+      -2
+    ]
+  },
+  "per_file": {
+    "Sources/LoomCore/FocusTraversal.swift": [
+      49,
+      33
+    ],
+    "Sources/LoomCore/Runtime.swift": [
+      12,
+      0
+    ],
+    "Sources/LoomUI/Focus.swift": [
+      27,
+      28
+    ],
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+      0,
+      10
+    ],
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      16,
+      7
+    ],
+    "Sources/LoomUI/Renderer/DesktopStage.swift": [
+      19,
+      37
+    ],
+    "Tests/LoomTests/FocusTraversalTests.swift": [
+      31,
+      12
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+      38,
+      58
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+      13,
+      22
+    ]
+  },
+  "expected": {
+    "status": "passed",
+    "commit": "8c351c890ac5a983086e147c1f193f2d594cef47",
+    "mode": "candidate",
+    "patch": "a34cc5f36b8eedf9ffb8c2e56c7c9b8279592c52c23603fe304ef2e475cafe1b",
+    "veto": "24f5d0d1e8370ab30600136941950c69e38a3cf776e282d3fd22fbab9d6113c2",
+    "package_patch": "956b3e29006d77e2b39ee913da0a9c8c7c737580f4c69b7c500935198aeccae4",
+    "package_blob": "eded00d2fdc1e503d80bf0424a9583cf0834f657",
+    "fixture": "9c389f0c1ead1afead015616799df548129f8c2a5b332fda888d775a4d8465b0",
+    "probe": "152bc0da2841ae25fa4e774f30f4ec1c33154c0ec899f707719f7d7538f9b25a",
+    "probe_blob": "d6cf48ccab37d7dbf4b20b641b461abee38286ed",
+    "focus_blob": "4e003ed29b41c27e1ccd24b7710995921dc8d46a",
+    "lines": {
+      "production": [
+        123,
+        115,
+        8
+      ],
+      "request_tests": [
+        82,
+        92,
+        -10
+      ],
+      "request": [
+        205,
+        207,
+        -2
+      ]
+    }
+  },
+  "packages": {
+    "removed": [
+      "Loom2DPortableTests",
+      "Loom2DTests",
+      "Loom3DPhysicsTests",
+      "Loom3DPortableTests",
+      "Loom3DTests",
+      "LoomAsepriteImportTests",
+      "LoomAssetTests",
+      "LoomAudioMixerTests",
+      "LoomAudioPayloadTests",
+      "LoomAudioTests",
+      "LoomFuzzTests",
+      "LoomGLTFTests",
+      "LoomGameTests",
+      "LoomLanguageServerTests",
+      "LoomLayoutBenchTests",
+      "LoomNavigationTests",
+      "LoomSpellingTests",
+      "LoomToolsPortableTests",
+      "LoomUIPortableTests"
+    ],
+    "retained": [
+      "LoomTests",
+      "LoomUITests"
+    ]
+  },
+  "group_counts": {
+    "core": 12,
+    "detached": 5,
+    "window": 15,
+    "virtual": 3,
+    "veto": 1
+  },
+  "selector_sha256": "33634d4e7dc9fcfeba4cb6c6660daa87835cc8312c44a733710d0f9fae6c0ee1",
+  "verification": "Local only. Git patch checks, static Python and Bash, synthetic discovery and guard. No native build.",
+  "sha256": {
+    ".github/workflows/focus-appkit.yml": "47033d4b2c55ff9ad26cafa80c4496173148efc989266c1054d07f72779984e9",
+    ".probe/focus/mac-check/SameResponder.swift": "aedd7a5df77707d7017a184189dbd8c682b433878ec9b71bd6eb8f19c01ec646",
+    ".probe/focus/mac-focus-restored/focus.patch": "24f5d0d1e8370ab30600136941950c69e38a3cf776e282d3fd22fbab9d6113c2",
+    ".probe/focus/mac-focused-package/package.patch": "956b3e29006d77e2b39ee913da0a9c8c7c737580f4c69b7c500935198aeccae4",
+    ".probe/focus/mac-native/audit.py": "7f5608adeecfbbefe6a1b6520636e119d52170e1438c311cd0ad57f07fb7b827",
+    ".probe/focus/mac-native/guard.py": "44ea683821ce0124fbc6b1461500bd06b98de622a00a8aecd73f85205a3a185d",
+    ".probe/focus/mac-native/run.sh": "03604e05759f8d7be82d1e8de57fbe45c01d9772971104404dd10b811027db13",
+    ".probe/focus/main-now/direct-buttons.patch": "a34cc5f36b8eedf9ffb8c2e56c7c9b8279592c52c23603fe304ef2e475cafe1b",
+    ".probe/focus/main-now/manifest.json": "eeddc0b78ec689158e450e48e8ef472bdc051f6cdeed684ae0b68b45c1e5c0e6",
+    ".probe/focus/native-parity/VirtualButtonResponderTests.swift": "059aac2460ebc4c0644313e41496d4085006bf5d176d90ac9c4e155a75789582",
+    ".probe/focus/reentrant-focus-case/reentrant.patch": "152bc0da2841ae25fa4e774f30f4ec1c33154c0ec899f707719f7d7538f9b25a"
+  }
+}

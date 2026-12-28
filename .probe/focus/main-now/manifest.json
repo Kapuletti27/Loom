@@ -1,0 +1,55 @@
+{
+  "base": "08c73fd22e2d666ff8fd9e484f55ec50e62da49f",
+  "head": "8c351c890ac5a983086e147c1f193f2d594cef47",
+  "original": "3ddd6e62bcf6780f0666746a7a4f315f65ac8bf278355094fef1f9448c0f2dd4",
+  "rebased": "a34cc5f36b8eedf9ffb8c2e56c7c9b8279592c52c23603fe304ef2e475cafe1b",
+  "delta": {
+    "Sources/LoomCore/FocusTraversal.swift": 16,
+    "Sources/LoomCore/Runtime.swift": 12,
+    "Sources/LoomUI/Focus.swift": 1,
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": -10,
+    "Sources/LoomUI/Renderer/Screen.swift": 9,
+    "Sources/LoomUI/Renderer/DesktopStage.swift": -18,
+    "Tests/LoomTests/FocusTraversalTests.swift": 19,
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": -20,
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": -9
+  },
+  "blobs": {
+    "Sources/LoomCore/FocusTraversal.swift": [
+      "6363cc0b236ebf77225937e002e06112b23ff492",
+      "1a28e7a4615b175bdcd2209316e391677daf07ca"
+    ],
+    "Sources/LoomCore/Runtime.swift": [
+      "3baa900002d38bfb382c96db8cf7de3a2aa80f5f",
+      "21395ff1bd8ccee2393cee263440e0873b4b8669"
+    ],
+    "Sources/LoomUI/Focus.swift": [
+      "07268c337fbd67e449042ed27bd7c0d6765cd72e",
+      "4639432b9ed1749a50fce3b4446fbc965c280ed6"
+    ],
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+      "dcb85a2b2c08046b2a3cbaee0c70ab7d0fceac7d",
+      "7c82f9d0f8d75b6f42b009432bbc91c5500eb799"
+    ],
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      "4a5f3d45ece82e5a5897b545d6daef22e0e8e6c5",
+      "e9a15e5a8796963bcf4489eebcbfe1187fea877b"
+    ],
+    "Sources/LoomUI/Renderer/DesktopStage.swift": [
+      "c65a4b67e86767d6c7f8f44148c4c36d3405be20",
+      "2dca7702feff663a58d9a6d6ad0407cde99d5790"
+    ],
+    "Tests/LoomTests/FocusTraversalTests.swift": [
+      "d5291e33d3c391ff92cb87c8f6abef7d707405cc",
+      "b3c7cdcc8293243cd7123b825f7a6f4d1f22de04"
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+      "232b86d78c58c5cfc0fc32c80dab6844b9db546e",
+      "c649a5f4c59513c5cd6db5a1cd38e81bf97bfecc"
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+      "60b396af24021602d8afe459e622543a32330fda",
+      "528deeea72da644bfd2958a7a1d25b504f41bc38"
+    ]
+  }
+}

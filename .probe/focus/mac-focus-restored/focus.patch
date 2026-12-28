@@ -1,0 +1,72 @@
+diff --git a/Sources/LoomUI/Focus.swift b/Sources/LoomUI/Focus.swift
+index 4639432b9ed1749a50fce3b4446fbc965c280ed6..4e003ed29b41c27e1ccd24b7710995921dc8d46a 100644
+--- a/Sources/LoomUI/Focus.swift
++++ b/Sources/LoomUI/Focus.swift
+@@ -3,8 +3,7 @@
+ 
+ extension LoomView {
+     var isPassivePreview: Bool {
+-        guard let superview else { return false }
+-        return sequence(first: superview, next: \.superview).contains {
++        sequence(first: self as LoomPlatformView, next: \.superview).dropFirst().contains {
+             ($0 as? LoomNativeContainerView)?.surface?.passive == true
+         }
+     }
+@@ -34,17 +33,24 @@
+     }
+ 
+     public func focus(_ e: Element?) {
+-        let request = FocusPlan.request(e, isPassive: isPassivePreview)
+-        if request == .ignore { return }
+-        let announces = focused !== e && window?.firstResponder === self
++        guard FocusPlan.request(e, isPassive: isPassivePreview) != .ignore else { return }
++        let previous = focused
++        let announces = previous !== e && window?.firstResponder === self
+         focused = e
++        let keepsRing = takeFirstResponder(for: e)
++        if keepsRing == nil, focused === e { focused = previous }
++        guard let keepsRing, focused === e else { return }
+         defer { publishFocusedField() }
+-        guard let target = e, takeFirstResponder(for: target) else {
++        guard let e, keepsRing else {
+             focusRing.isHidden = true
+             if e != nil { focusRing.removeFromSuperlayer() }
+             return
+         }
+-        revealFocused()
++        LoomFocusTraversal.reveal(e) { ancestor, delta in
++            if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
++            else { scroll(ancestor, by: delta) }
++        }
++        drawFocusRing(around: e)
+         if announces, window?.firstResponder === self, readsSensitive || !accessibilityElements.isEmpty,
+            let ax = accessibilityFocusedUIElement as? LoomAccessibilityElement { focusAnnouncer(ax) }
+     }
+@@ -53,23 +59,15 @@
+         FocusPlan.holdsResponder(e, input: focusedInputElement, viewResponds: window?.firstResponder === self)
+     }
+ 
+-    func takeFirstResponder(for e: Element) -> Bool {
++    func takeFirstResponder(for e: Element?) -> Bool? {
++        guard let e else { return false }
+         let target = FocusPlan.responder(for: e, control: { keyFieldResponder($0) ?? materializedInput($0)?.responder }, field: textField(for:))
+-        switch target {
++        let accepted = switch target {
+         case let .control(responder): window?.makeFirstResponder(responder)
+         case let .field(field): window?.makeFirstResponder(field)
+         case .view: window?.makeFirstResponder(self)
+         }
+-        return target.keepsRing
+-    }
+-
+-    func revealFocused() {
+-        guard let e = focused else { return }
+-        LoomFocusTraversal.reveal(e) { ancestor, delta in
+-            if ancestor.kind == .hscroll { scroll(ancestor, byX: delta) }
+-            else { scroll(ancestor, by: delta) }
+-        }
+-        drawFocusRing(around: e)
++        return accepted == false ? nil : target.keepsRing
+     }
+ 
+     func drawFocusRing(around e: Element) {
