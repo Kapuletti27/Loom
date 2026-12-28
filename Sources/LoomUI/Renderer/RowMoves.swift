@@ -117,7 +117,9 @@ final class RowMoves {
 
     func paint(on canvas: Canvas, at time: Double, under host: Element? = nil) {
         for ghost in ghosts.values where (ghost.host == nil) == (host == nil) && ghost.host?.element === host {
-            _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: ghost.frame, Radii(), time: 0, tint: nil)
+            var picture = ghost.frame
+            if let height = ghost.picture.unclippedRowHeight { picture.size.height = height }
+            _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: picture, Radii(), time: 0, tint: nil)
         }
     }
 }
@@ -131,7 +133,7 @@ extension Painter {
         again(1.0 / 60)
         if pose.opacity < 1, rowMoves.isLifted(e) { canvas.fill(e.frame.offsetBy(dx: pose.shift.x, dy: pose.shift.y), moveBackdrop) }
         let moved = canvas.moved(Double(pose.shift.x), Double(pose.shift.y), opacity: pose.opacity)
-        if let height = pose.height { moved.clipping(CGRect(x: e.frame.minX - e.frame.width, y: e.frame.minY, width: e.frame.width * 3, height: height), Radii(), draw) } else { draw(moved) }
+        if let height = pose.height { moved.clipping(LoomRowCapture.clipRegion(of: e.frame, height: height, down: 1), Radii(), draw) } else { draw(moved) }
         return true
     }
 }
@@ -158,7 +160,11 @@ extension Screen {
         if !painter.rowMoves.isEmpty { loom_host_redraw() }
     }
 
-    public func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }
+    public func ghost(of row: Element) -> AnyObject? {
+        let picture = FlightPicture.taken(of: row, in: self)
+        if painter.rowMoves.pose(of: row, at: clock.now)?.height != nil { picture?.unclippedRowHeight = row.frame.height }
+        return picture
+    }
     public func removeGhosts(_ ids: Set<AnyHashable>) { painter.rowMoves.removeGhosts(ids) }
     public func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {
         guard let picture = ghost as? FlightPicture else { return }

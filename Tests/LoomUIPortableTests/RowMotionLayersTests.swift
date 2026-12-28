@@ -44,6 +44,21 @@ final class RowMotionLayersTests: XCTestCase {
         }
     }
 
+    func testOnlyAbsentRowsFadeAtTheirCapturedFrameAfterTheOutermostChange() throws {
+        var batch = LoomRowMotionBatch<Int>()
+        let shown = CGRect(x: 3, y: 7, width: 40, height: 12)
+        XCTAssertTrue(batch.begin())
+        batch.captured = [1: capture(shown), 2: capture(.zero)]
+        batch.images = [1: 10, 2: 20]
+        XCTAssertFalse(batch.begin())
+        XCTAssertNil(batch.end(LoomRowMotionPlan(fadeOut: [1])))
+        let change = try XCTUnwrap(batch.end(LoomRowMotionPlan(fadeOut: [2])))
+        var frames: [Int: CGRect] = [:]
+        change.removed(from: [2: true]) { _, image, frame in frames[image] = frame }
+        XCTAssertEqual(frames, [10: shown])
+        XCTAssertTrue(batch.captured.isEmpty && batch.images.isEmpty && !batch.isActive)
+    }
+
     func testAClipCoversTheRowFromItsTopEdge() {
         let row = CGRect(x: 10, y: 100, width: 50, height: 40)
         XCTAssertEqual(LoomRowCapture.clipRegion(of: row, height: 60, down: 1), CGRect(x: -40, y: 100, width: 150, height: 60))

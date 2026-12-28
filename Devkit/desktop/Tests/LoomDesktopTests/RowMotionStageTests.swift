@@ -156,6 +156,13 @@ final class RowMotionStageTests: OpenStageTestCase {
         change(["rows": [0, 1, 3]], motion, LoomRowMotionPlan(slides: true))
         try check([0, 10, 50], at: 1.3)
         try check([0, 25, 50], at: 1.5) { self.change(["rows": [0, 1]], motion, LoomRowMotionPlan(slides: true, fadeOut: [3])) }
+        try check([0, 40], at: 2)
+        let screen = try XCTUnwrap(screen), row = try XCTUnwrap(view.element(id: "row-1"))
+        screen.moveRow(row, by: nil, fades: false, from: 40, duration: 0.4, curve: "linear")
+        try check([0, 40], at: 2.2)
+        XCTAssertEqual(screen.shownFrame(of: row).frame.height, 30, accuracy: 0.01)
+        try check([0, 40], at: 2.3) { self.change(["rows": [0]], motion, LoomRowMotionPlan(fadeOut: [1])) }
+        try check([0], at: 2.7)
     }
 
     func testThePartsOfARowThatChangesItsHeightAreDrawnWhereTheyWereAndSlide() throws {

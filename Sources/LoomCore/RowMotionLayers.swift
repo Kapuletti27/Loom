@@ -1,6 +1,35 @@
 import Foundation
 import LoomGeometry
 
+package struct LoomRowMotionBatch<Image> {
+    package var captured: [AnyHashable: LoomRowCapture] = [:]
+    package var images: [AnyHashable: Image] = [:]
+    package private(set) var plan = LoomRowMotionPlan()
+    private var depth = 0
+
+    package init() {}
+    package var isActive: Bool { depth > 0 }
+
+    package mutating func begin() -> Bool {
+        depth += 1
+        return depth == 1
+    }
+
+    package mutating func end(_ motion: LoomRowMotionPlan) -> Self? {
+        plan.merge(motion)
+        depth -= 1
+        guard depth == 0 else { return nil }
+        defer { self = Self() }
+        return self
+    }
+
+    package func removed<Row>(from rows: [AnyHashable: Row], fade: (AnyHashable, Image, CGRect) -> Void) {
+        for id in plan.fadeOut where rows[id] == nil {
+            if let image = images[id], let frame = captured[id]?.frame { fade(id, image, frame) }
+        }
+    }
+}
+
 package struct LoomRowCapture {
     package let frame: CGRect
     package let wasClipping: Bool

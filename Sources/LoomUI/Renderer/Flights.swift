@@ -7,6 +7,7 @@ import LoomCore
 
 public final class FlightPicture {
     public let id: UInt32
+    var unclippedRowHeight: CGFloat?
     private let session = loom_image_session()
 
     init(_ id: UInt32) { self.id = id }
