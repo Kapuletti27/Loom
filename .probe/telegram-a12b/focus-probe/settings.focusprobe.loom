@@ -1,0 +1,20 @@
+requires account
+title "ShortcutsController.Title"
+meta presentation = "modal"
+meta width = 360
+meta height = 210
+meta autoFocus = false
+
+state probe3433 = "unset"
+
+VStack(spacing: 0) {
+    Button("Before") { probe3433 = "pressed" }.frame(width: 180, height: 32).id("before")
+    ScrollView {
+        List(spacing: 0) {
+            for i in range(200) key i {
+                Button("Pick \(i)") { probe3433 = "pressed" }.frame(width: 180, height: 32).id("r\(i)")
+            }
+        }
+    }.frame(width: 260, height: 64).id("virtual3433")
+    Button("After") { probe3433 = "pressed" }.frame(width: 180, height: 32).id("after")
+}.fillWidth().fillHeight().background("#ffffff")

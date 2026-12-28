@@ -1,0 +1,187 @@
+name: Check caret and focus on a Swift-compatible Linux Telegram client
+
+'on':
+  push:
+    branches: [verify/focus-caret-a12b-e074-28]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: focus-caret-a12b-e074-28
+  cancel-in-progress: false
+
+jobs:
+  once:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' &&
+      github.actor == 'Kapuletti27' && github.triggering_actor == 'Kapuletti27' &&
+      github.event.repository.fork == true && github.event.repository.private == false &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/verify/focus-caret-a12b-e074-28' &&
+      github.run_attempt == 1 && github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.deleted == false && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      BASE: e074c34cb0e608495b3f0fa0d5ba507f043a4760
+      CLIENT: a12b576316b31f77e4b8670e3c0385fdd161de5f
+      IOS: d97259c9d03100d284a1a1fe1da3428795872cfc
+      PLUTIL: 1d24f752ca119132ccc983faaf7006da2af9cde3
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_NO_REPLACE_OBJECTS: '1'
+      CARGO_NET_RETRY: '4'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Read the reviewed diagnostic commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: driver
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            .github/workflows
+            .probe/telegram-a12b
+
+      - name: Verify the only additions and their contents
+        working-directory: driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == X64 && "$RUNNER_OS" == Linux ]]
+          [[ "$GITHUB_ACTOR" == Kapuletti27 && "$GITHUB_TRIGGERING_ACTOR" == Kapuletti27 ]]
+          [[ "$GITHUB_REF" == refs/heads/verify/focus-caret-a12b-e074-28 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$(git rev-list --parents -n 1 HEAD)" == "$GITHUB_SHA $BASE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          files=(.github/workflows/telegram-a12b.yml
+                 .probe/telegram-a12b/3428.diff
+                 .probe/telegram-a12b/3433.diff
+                 .probe/telegram-a12b/caret-probe/Chat.swift.inc
+                 .probe/telegram-a12b/caret-probe/run.py
+                 .probe/telegram-a12b/caret-probe/stage.py
+                 .probe/telegram-a12b/changes.json
+                 .probe/telegram-a12b/controller.py
+                 .probe/telegram-a12b/focus-probe/Host.swift.inc
+                 .probe/telegram-a12b/focus-probe/run.py
+                 .probe/telegram-a12b/focus-probe/settings.focusprobe.loom
+                 .probe/telegram-a12b/focus-probe/stage.py
+                 .probe/telegram-a12b/projected.json)
+          diff -u <(printf 'A\t%s\n' "${files[@]}") <(git diff --no-renames --name-status "$BASE" HEAD)
+          for name in "${files[@]}"; do
+            [[ -f "$name" && ! -L "$name" && "$(git ls-tree HEAD -- "$name" | cut -f1 -d' ')" == 100644 ]]
+          done
+          sha256sum --check --strict <<'SUMS'
+          721a0af19d45a2156410869327fc42297dc884f149e2dc36db6614b2b683a4ce  .probe/telegram-a12b/3428.diff
+          233298583329748061d5dd66d631c80b7614413fa707a3c58a1c1fee90e5b9b2  .probe/telegram-a12b/3433.diff
+          6fcc893c8823662e9416e1cb476b210a9556cbb83ec348f873c151e2e491540a  .probe/telegram-a12b/caret-probe/Chat.swift.inc
+          a36ddf834e04533ee5ec1b84480cabc10b3ae546b8bedf7291514c270dd3c75e  .probe/telegram-a12b/caret-probe/run.py
+          64a6b18cb135063a30c881662408fbac57c95af2990a0b677070f5529372be2b  .probe/telegram-a12b/caret-probe/stage.py
+          ba97c9dfba2c93b801b5c498591dd59f3f8f5f4c346cc317b383b8152ce2d9e0  .probe/telegram-a12b/changes.json
+          ab6e2c5aca00b171db7be261060cd188af9b650c2c48db4bb522ea66247fe2ea  .probe/telegram-a12b/controller.py
+          84af401a71a37d4840a750706f0c1a5b1576983d06eaae915a6aaf69ce07044d  .probe/telegram-a12b/focus-probe/Host.swift.inc
+          1471840eb9c9c35fca3a303682c909842071360f971c9f62a3f09736db28f556  .probe/telegram-a12b/focus-probe/run.py
+          fd1e11c42972ad6f1c1f9b565422db1c3388d9f6ce4832e64420a3f05f7dbef5  .probe/telegram-a12b/focus-probe/settings.focusprobe.loom
+          f65e7947ba21b96ed998f5dd5c803e90d9b45c58b797c89ae2339f7d66b2cb73  .probe/telegram-a12b/focus-probe/stage.py
+          c0fb18e49cd25693832d1291ad952fcc1d1693b548c39e4f92ff01018e9756da  .probe/telegram-a12b/projected.json
+          SUMS
+          swift --version
+          cargo --version
+          df -h .
+
+      - name: Read the public client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: ${{ env.CLIENT }}
+          path: client
+          persist-credentials: false
+
+      - name: Read open-source plutil
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: ${{ env.PLUTIL }}
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+
+      - name: Check versions, isolation and property-list conversion
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git -C client rev-parse HEAD)" == "$CLIENT" && -z "$(git -C client status --porcelain)" ]]
+          [[ "$(git -C foundation rev-parse HEAD)" == "$PLUTIL" ]]
+          [[ "$(git -C client hash-object .gitmodules)" == 11a6c352ec4c6871e303256978ac070726decedb ]]
+          [[ "$(git -C client hash-object packages/TelegramHost/build.py)" == fce04f361bc594839774aa5e1689dc7cdde34ca4 ]]
+          [[ "$(git -C client hash-object tools/engine/stage.py)" == 330fa56e749af4e2e114a5617c12cdaeaa43c48e ]]
+          python3 -I -B -c 'import runpy; runpy.run_path("driver/.probe/telegram-a12b/controller.py")["isolate_check"]()'
+          work="$RUNNER_TEMP/caret-plutil"
+          mkdir "$work"
+          python3 -I -B -c 'import plistlib,sys; open(sys.argv[1],"xb").write(plistlib.dumps({"sample":3428}))' "$work/in.plist"
+          if ! command -v plutil >/dev/null || ! plutil -convert binary1 -o "$work/system.plist" "$work/in.plist"; then
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$work/plutil"
+            export PATH="$work:$PATH"
+            echo "$work" >> "$GITHUB_PATH"
+          fi
+          plutil -convert binary1 -o "$work/out.plist" "$work/in.plist"
+          python3 -I -B -c 'import plistlib,sys; b=open(sys.argv[1],"rb").read(); sys.exit(0 if b.startswith(b"bplist00") and plistlib.loads(b)=={"sample":3428} else 1)' "$work/out.plist"
+
+      - name: Install Ubuntu build tools and the private virtual display
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev \
+            patch openbox xvfb imagemagick xauth x11-utils dbus-x11 dbus-daemon gnome-sushi fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+          pkg-config --exists --print-errors 'webkit2gtk-4.1 >= 2.40'
+          for exe in patch xvfb-run Xvfb dbus-run-session xauth import stdbuf; do command -v "$exe"; done
+          test -x /lib64/ld-linux-x86-64.so.2
+
+      - name: Check out only public dependencies and the tested upstream Loom
+        working-directory: client
+        shell: bash
+        env:
+          GIT_ALLOW_PROTOCOL: https
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+          GIT_CONFIG_VALUE_0: 'git@github.com:'
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox third-party/twidget \
+            submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          [[ "$(git rev-parse HEAD:packages/Loom)" == 8b1e4142494e75168c4ed4ce01cc195707738e2b ]]
+          [[ "$(git -C packages/Loom rev-parse HEAD)" == "$(git rev-parse HEAD:packages/Loom)" ]]
+          git -C packages/Loom fetch --quiet --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git "$BASE"
+          git -C packages/Loom checkout --quiet --detach "$BASE"
+          [[ "$(git -C packages/Loom rev-parse HEAD)" == "$BASE" ]]
+          ios=submodules/telegram-ios
+          git clone --quiet --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git "$ios"
+          git -C "$ios" checkout --quiet --detach "$IOS"
+          [[ "$(git -C "$ios" hash-object .gitmodules)" == c9bdf0515d3aed74485626e5909d34a6356066ff ]]
+          git -C "$ios" submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git -C "$ios" rev-parse --verify '52a7bbfe55^'
+          for file in packages/Loom/Devkit/{gpui,webkit}/Cargo.toml third-party/{widget-sandbox,twidget}/Package.swift \
+            submodules/{tlottie,tinyasr}/Cargo.toml submodules/libprisma/libprisma/grammars.dat \
+            submodules/tg_owt/CMakeLists.txt "$ios"/third-party/td/td/CMakeLists.txt \
+            "$ios"/third-party/mtproto-engine/{Cargo.toml,rust-toolchain.toml}; do
+            test -s "$file"
+          done
+          test -d submodules/tgcalls/tgcalls
+          test ! -e rust/window/Cargo.toml
+          for issue in 3433 3428; do
+            git -C packages/Loom apply --check --whitespace=error-all "$GITHUB_WORKSPACE/driver/.probe/telegram-a12b/$issue.diff"
+          done
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path packages/Loom/Devkit/gpui/Cargo.toml > /dev/null
+          git -C packages/Loom diff --exit-code
+          df -h .
+
+      - name: Build A once and isolate two independent changes for offline probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B driver/.probe/telegram-a12b/controller.py run
