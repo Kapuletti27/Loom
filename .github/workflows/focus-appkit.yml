@@ -1,0 +1,34 @@
+name: Verify virtual button focus on AppKit
+on:
+  push:
+    branches:
+      - verify/focus-appkit-08c73fd2-19752319
+
+permissions:
+  contents: read
+
+jobs:
+  focus:
+    if: github.repository == 'Kapuletti27/Loom' && github.actor == 'Kapuletti27' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 80
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - name: Check out the focused test driver
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: driver
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .probe/focus
+      - name: Check out the pinned Loom revision
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: Loom
+          ref: 08c73fd22e2d666ff8fd9e484f55ec50e62da49f
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check source hashes and run the selected native XCTest suites
+        shell: bash
+        run: bash driver/.probe/focus/mac-native/run.sh Loom receipts candidate
