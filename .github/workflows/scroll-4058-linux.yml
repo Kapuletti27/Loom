@@ -1,0 +1,70 @@
+name: Check chat list CPU time and memory on Linux
+on:
+  push:
+    branches:
+      - verify/chatlist-66c53ee4-6e529878-linux
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false &&
+      github.event.repository.fork == true && github.actor == 'Kapuletti27' &&
+      github.triggering_actor == 'Kapuletti27' && github.ref == 'refs/heads/verify/chatlist-66c53ee4-6e529878-linux' &&
+      github.run_attempt == 1 && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_NET_OFFLINE: "true"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+      LOOM_PORTABLE: "1"
+      LOOM_HOST_EFFECTS: "0"
+      LOOM_RUNTIME_PROOF: "1"
+      SWIFT_DETERMINISTIC_HASHING: "1"
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: tools
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .probe/scroll4058
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: Loom
+          ref: 66c53ee4ac1c846e02dac99e1558bcf21402bab2
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check source and build the Swift reference
+        shell: bash
+        run: |
+          set -eu
+          python3 -IBu tools/.probe/scroll4058/run.py stage
+          cd Loom
+          swift --version
+          cargo --version
+          rustc -Vv
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/build/reference"
+          export LOOM_RUST_LIBRARY="$CARGO_TARGET_DIR/release"
+          export LOOM_PHYSICS_LIBRARY="$LOOM_RUST_LIBRARY"
+          export CLANG_MODULE_CACHE_PATH="$GITHUB_WORKSPACE/build/clang"
+          cargo build --manifest-path rust/Cargo.toml --locked --offline --release -j 3 -p loom-bridge --features language-server
+          swift build -j 3 -c release --scratch-path ../build/swift --cache-path ../build/cache --config-path ../build/config --security-path ../build/security -Xswiftc -num-threads -Xswiftc 1 --product loom-runtime-record
+      - name: Build both Release engines with the same probes
+        run: python3 -IBu tools/.probe/scroll4058/run.py build
+      - name: Check 5 complete steps and 301 row snapshots
+        run: python3 -IBu tools/.probe/scroll4058/run.py verify
+      - name: Measure the unmodified proof benchmark and continuous scrolling
+        run: python3 -IBu tools/.probe/scroll4058/run.py measure
+      - name: Run all runtime tests of the candidate
+        working-directory: variants/B
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          RUST_MIN_STACK: "16777216"
+          RUST_TEST_THREADS: "2"
+        run: cargo test --manifest-path rust/Cargo.toml --offline --locked -j 2 -p loom-runtime --quiet
