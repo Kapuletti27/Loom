@@ -1,0 +1,42 @@
+name: Verify row motion on native macOS
+on:
+  push:
+    branches:
+      - verify/row-clip-5c222add-f5e9e5f1-mac15-arm64
+
+permissions:
+  contents: read
+
+jobs:
+  rows:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false &&
+      github.event.repository.fork == true && github.actor == 'Kapuletti27' &&
+      github.triggering_actor == 'Kapuletti27' && github.ref == 'refs/heads/verify/row-clip-5c222add-f5e9e5f1-mac15-arm64' &&
+      github.run_attempt == 1 && github.event.deleted == false
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - name: Check out the review driver
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: driver
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .probe/row-clip
+      - name: Check out the pinned Loom revision
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: Loom
+          ref: 5c222adda12d070c1db48aa6eb65b62ca1d5fc55
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify the driver and run the native AppKit tests
+        shell: bash
+        run: |
+          cd driver/.probe/row-clip
+          printf '%s  %s\n' '519681d40f1765661ad4fe9d50cbc0826c97a0d7cd9902f0ab7a82c690ccb50d' manifest.json 'ee4fa1bc52df5e0fc06fe64a909c94622b60cd1426c3359c1b26c6da9a69ce45' check.py '49c87cad6f99b246a22835b460b3114380d931611bec9c75cf88405107efb18d' run.sh | shasum -a 256 -c -
+          cd "$GITHUB_WORKSPACE"
+          bash driver/.probe/row-clip/run.sh Loom receipts

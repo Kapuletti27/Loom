@@ -1,0 +1,163 @@
+{
+  "branch": "verify/row-clip-5c222add-f5e9e5f1-mac15-arm64",
+  "clip": [
+    "755be923640d29c0ab64ac0bd1a5d3817405f1f7",
+    "7f708160ac42ac392e67cb703f9576807545e19c"
+  ],
+  "groups": {
+    "clip": [
+      "LoomUITests.RowMotionTests/testRemovingAResizingRowUsesThePresentedClipForTheImageAndItsFrame"
+    ],
+    "cost": [
+      "LoomUITests.RowCaptureCostsTests/testCaptureCostsForFixedLayerSets"
+    ],
+    "layers": [
+      "LoomUITests.LayerMotionTests/testAReusedLayerMovesFromItsNewPlaceNotFromItsPreviousElement",
+      "LoomUITests.LayerMotionTests/testALiteralBackgroundChangeRecolorsTheLayerWithoutTheFullRender",
+      "LoomUITests.LayerMotionTests/testColorAnimationFadesTheShadowWhileTheFrameSnaps",
+      "LoomUITests.LayerMotionTests/testColorAnimationOnATextAddsNoOtherAnimationWhenItsTextChanges",
+      "LoomUITests.LayerMotionTests/testAThemedBackgroundChangeStillTakesTheFullRender",
+      "LoomUITests.LayerMotionTests/testAMatrixAndOpacityChangeMovesAWholeContainerWithoutTheFullRender",
+      "LoomUITests.LayerMotionTests/testClearingAMatrixMovesTheContainerBackToIdentityOnTheMotionPath",
+      "LoomUITests.LayerMotionTests/testAContainerHoldingAListStillTakesTheFullRender",
+      "LoomUITests.LayerMotionTests/testAnUpdateWithNothingChangedAfterAMotionRenderSkipsTheFullRender",
+      "LoomUITests.LayerMotionTests/testAPendingTouchStillGetsTheFullRenderAfterAMotionRender",
+      "LoomUITests.HostedMotionTests/testHostedClipFollowsTheDocumentAndCancelsOnSnap",
+      "LoomUITests.HostedMotionTests/testHostedClipKeepsAProportionalCornerThatIsLargerThanHalfTheSide",
+      "LoomUITests.HostedMotionTests/testHostedMediaAndGradientTracks",
+      "LoomUITests.HostedMotionTests/testAbsoluteHostedGeometryUsesLayerCoordinatesAndTheSameClock",
+      "LoomUITests.HostedMotionTests/testGlideKeyframesInsertKinkCrossingsAndHoldWhereThePositionIsUndefined",
+      "LoomUITests.HostedMotionTests/testFollowerInstallsKeepsShiftsAndStops",
+      "LoomUITests.HostedMotionTests/testHostedKeyframesRunADocumentTimelineOnAHostLayer",
+      "LoomUITests.HostedMotionTests/testHostedStrokeMaskDrawsThePathAtTheLayerScaleAndKeepsAnOwnMask",
+      "LoomUITests.HostedMotionTests/testHostedStrokeRunsAgainWhileItsMaskIsStillOnTheLayer",
+      "LoomUITests.HostedMotionTests/testKeptHostedStrokeStaysPartlyDrawnAfterItsRun",
+      "LoomUITests.HostedMotionTests/testPresentationEvaluatesUncommittedAndPausedAnimations",
+      "LoomUITests.HostedMotionTests/testCubeTurnRemovesStaleFadeWhenOpacityDoesNotChange",
+      "LoomUITests.HostedMotionLayerTests/testTheSublayersTakeTheElementsSpring",
+      "LoomUITests.HostedMotionLayerTests/testShownFollowsTheWindowNotTheKeyWindow",
+      "LoomUITests.HostedMotionLayerTests/testShownInALayerHostFollowsPlaysMedia"
+    ],
+    "plans": [
+      "LoomUIPortableTests.RowMotionLayersTests/testAnAnchorHoldsByItsRowOrByItsFirstKnownLayer",
+      "LoomUIPortableTests.RowMotionLayersTests/testADrawnPartSlidesByItsMiddleWhereSizesChange",
+      "LoomUIPortableTests.RowMotionLayersTests/testOnlyAbsentRowsFadeAtTheirCapturedFrameAfterTheOutermostChange",
+      "LoomUIPortableTests.RowMotionLayersTests/testAClipCoversTheRowFromItsTopEdge",
+      "LoomUIPortableTests.RowMotionLayersTests/testInnerLayersStayWhereTheyWereOnScreen",
+      "LoomUIPortableTests.RowMotionLayersTests/testCaptureStopsAtItsDepthAndItsCount",
+      "LoomUIPortableTests.RowMotionLayersTests/testOnlyPositionTransformAndBoundsMoveALayer",
+      "LoomUIPortableTests.RowMotionLayersTests/testARowCollectsItsTopmostLayersAndTheHostedOnesOutsideThem",
+      "LoomUIPortableTests.RowMotionLayersTests/testANativeStartsWhereItWasUnlessItsRowEnters",
+      "LoomUIPortableTests.RowMotionLayersTests/testAFollowKeepsShiftsOrReplacesItsTrack",
+      "LoomUIPortableTests.RowMotionPlanTests/testMergingKeepsTheFirstAnchorAndTheLastOffset",
+      "LoomUIPortableTests.RowMotionPlanTests/testAPolicyWithoutADocumentOrWithShortTablesDoesNothing",
+      "LoomUIPortableTests.RowMotionPlanTests/testEveryFactOfARowPicksItsOwnDirective",
+      "LoomUIPortableTests.RowMotionPlanTests/testARowStartsFromItsOldFrameOrItsOffset",
+      "LoomUIPortableTests.RowMotionPlanTests/testAStepStartsClipsAndHoldsPartsOnlyWhenThePlanAndTheSizeAskForIt",
+      "LoomUIPortableTests.RowMotionPlanTests/testCurveNamesOfDocumentsAreNamesCoreAnimationKnows",
+      "LoomUIPortableTests.RowMotionPlanTests/testTheKeepMarginIsRaisedOnceAndRestoredByTheLastMotion",
+      "LoomUIPortableTests.RowMotionPlanTests/testAKeepMarginTheHostSetsDuringAMotionIsKept",
+      "LoomUIPortableTests.RowMotionPlanTests/testAMarginRaisedAgainWhileARestoreWaitsStillComesDown",
+      "LoomUIPortableTests.RowMotionRuntimePlanTests/testKeysAndGuards"
+    ],
+    "rows": [
+      "LoomUITests.RowMotionTests/testThePolicyIsReadFromTheDocument",
+      "LoomUITests.RowMotionTests/testAKeyedInsertSlidesTheSurvivorsAndFadesTheNewRow",
+      "LoomUITests.RowMotionTests/testAHostedViewSlidesFromItsPlaceAndFadesInWithItsRow",
+      "LoomUITests.RowMotionTests/testThePartsOfARowThatChangesItsHeightSlideFromWhereTheyWere",
+      "LoomUITests.RowMotionTests/testARunningFadeAndClipOfARowGoOnInTheNextChange",
+      "LoomUITests.RowMotionTests/testARemovedRowFadesOutAsAGhost",
+      "LoomUITests.RowMotionTests/testViewportSlidesReachEveryFollowerWithTheSameStart",
+      "LoomUITests.DeclaredRowSlideTests/testARowThatOnlyFollowsItsListStartsNoSlide",
+      "LoomUITests.DeclaredRowSlideTests/testARunningSlideContinuesWhileTheListShifts",
+      "LoomUITests.DeclaredRowSlideTests/testARowThatMovesInItsListSlidesFromWhereItWasShown"
+    ],
+    "window": [
+      "LoomUITests.FlightTests/testGhostImageNameDrawsTheSnapshot",
+      "LoomUITests.FlightTests/testARowThatDrawsNothingItselfCatchesTheFlight",
+      "LoomUITests.FlightTests/testALiftedRowDropsItsEntranceAndIsNotClipped",
+      "LoomUITests.FlightTests/testARowScrolledIntoViewCatchesTheFlightWithItsWholeSnapshot",
+      "LoomUITests.InterfaceScaleTests/testScaleCommitsNewLayoutWithoutReplayingTransitions"
+    ]
+  },
+  "head": "5c222adda12d070c1db48aa6eb65b62ca1d5fc55",
+  "inputs": {
+    "RowCaptureCostsTests.swift": "95f752585c77fbf9a2a5437d54cf99106f3f74b390db9b3c8ceff97c41f31d96",
+    "check.py": "ee4fa1bc52df5e0fc06fe64a909c94622b60cd1426c3359c1b26c6da9a69ce45",
+    "mac-clip.diff": "7320d47196b762b659b78cf2d351c3e990ca0a3ff782ac2b2ea3437835cf9967",
+    "package.diff": "cfa327ca4b59f41a70b285704162762d3a06bd491c48849a8f5b67b4a7791642",
+    "product.diff": "f5e9e5f1ab61fc1be1ddbf8528d1e4d97599b74568c33703031cbe2d14d4b674",
+    "run.sh": "49c87cad6f99b246a22835b460b3114380d931611bec9c75cf88405107efb18d"
+  },
+  "package": [
+    "3999647d30cdfef785317ffadb70c85ea42a6f9e",
+    "1c31efc9b82fd406a5ad9c1f6dd97214662e261a"
+  ],
+  "product": {
+    "Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift": [
+      "ba476e92cd5d00284f2dd9262be878ccffb78304",
+      "ef7e13e8cd4395fabb29e3903a6cbfccabd44288"
+    ],
+    "Sources/LoomCore/RowMotionLayers.swift": [
+      "07e989b8da0fdc808695d043532b035e2db3df8b",
+      "5b460de0746dea0d2073a1e30d15328b9aaf433a"
+    ],
+    "Sources/LoomCoreAnimationCA/HostedKeyframes.swift": [
+      "b31aee805483ed053fe49de0c68466b917ef90e6",
+      "e65f7bb2f0d21f8eddee0c488e20c32b918d90a4"
+    ],
+    "Sources/LoomUI/Portable/PortableRowMotion.swift": [
+      "4f875f1cd6534849cf4331b60f70076865c29a14",
+      "00b2b7db56ea83446825e0b8220f6429d33d40ee"
+    ],
+    "Sources/LoomUI/Renderer/Flights.swift": [
+      "24df92e6d2cca58afff46b75559257de251433fa",
+      "9434189cecc4a9fe9df4dae90af99e5140021064"
+    ],
+    "Sources/LoomUI/Renderer/RowMoves.swift": [
+      "b41471771f8a93d222e1d9ea977ac22bd1e92b5e",
+      "1884724d138e20e7889db87ca22423b8edfe674b"
+    ],
+    "Tests/LoomUIPortableTests/RowMotionLayersTests.swift": [
+      "847c7f1c065242fc5f1f5465f2805b7021cce681",
+      "1ecafdab31595bbdd21f5aba3298b224b7903710"
+    ]
+  },
+  "removed": [
+    "Loom2DPortableTests",
+    "Loom2DTests",
+    "Loom3DPhysicsTests",
+    "Loom3DPortableTests",
+    "Loom3DTests",
+    "LoomAsepriteImportTests",
+    "LoomAssetTests",
+    "LoomAudioMixerTests",
+    "LoomAudioPayloadTests",
+    "LoomAudioTests",
+    "LoomFuzzTests",
+    "LoomGLTFTests",
+    "LoomGameTests",
+    "LoomLanguageServerTests",
+    "LoomLayoutBenchTests",
+    "LoomNavigationTests",
+    "LoomSpellingTests",
+    "LoomTests",
+    "LoomToolsPortableTests"
+  ],
+  "shared_sources": [
+    "RowMotionLayersTests.swift",
+    "RowMotionPlanTests.swift",
+    "RowMotionRuntimePlanTests.swift"
+  ],
+  "tree": "5b70d4df5cf9420be6d81c7b7cf961504d887e73",
+  "unchanged": {
+    "Tests/LoomUIPortableTests/RowMotionPlanTests.swift": "7cd7f28598b28fea533529090dc90513716f1abb",
+    "Tests/LoomUIPortableTests/RowMotionRuntimePlanTests.swift": "0a08130bf00a81334729ab8e478c450f9b0a1462",
+    "Tests/LoomUITests/DeclaredRowSlideTests.swift": "84aa25152c380ed5efa8b96e5ed4c1fb660ff84d",
+    "Tests/LoomUITests/FlightTests.swift": "e5542dda589be3f48de9c766663d6e0e1c4cb863",
+    "Tests/LoomUITests/HostedMotionLayerTests.swift": "b430631b16e17a23ace2c04dc235c17fd533d451",
+    "Tests/LoomUITests/HostedMotionTests.swift": "1b5e1f232c871c8ada79b44652a5cb9745bfb926",
+    "Tests/LoomUITests/InterfaceScaleTests.swift": "22a27f464aa63880b547ab13a035c8f9f10e3146",
+    "Tests/LoomUITests/LayerMotionTests.swift": "0ecd886ab6284590b790b97037103aa51bbdc094"
+  }
+}
