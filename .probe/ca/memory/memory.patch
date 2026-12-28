@@ -1,0 +1,136 @@
+diff --git a/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift b/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
+--- a/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
++++ b/Benchmarks/LoomLayoutBench/Sources/BenchCommand.swift
+@@ -34,6 +34,11 @@
+     private static func complain(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+ 
+     public func run() -> Int32 {
++        if arguments.first == "--memory4312" {
++            guard #available(macOS 10.14, *) else { Self.complain("memory probe requires macOS 10.14 or later"); return 2 }
++            do { return try Memory4312.run(arguments) }
++            catch { Self.complain(String(describing: error)); return 1 }
++        }
+         if arguments.contains("--help") { print(Self.usage); return 0 }
+         if arguments.contains("--list") {
+             for scenario in Scenario.all { print(scenario.name.padding(toLength: 24, withPad: " ", startingAt: 0) + scenario.summary) }
+diff --git a/Benchmarks/LoomLayoutBench/Sources/Memory4312.swift b/Benchmarks/LoomLayoutBench/Sources/Memory4312.swift
+new file mode 100644
+--- /dev/null
++++ b/Benchmarks/LoomLayoutBench/Sources/Memory4312.swift
+@@ -0,0 +1,116 @@
++import AppKit
++import LoomBenchScenes
++import LoomBenchSupport
++import LoomUI
++import os.signpost
++
++@available(macOS 10.14, *)
++enum Memory4312 {
++    private struct Snapshot: Encodable {
++        let physicalBytes: UInt64, liveBlocks: UInt64, liveBytes: UInt64
++
++        init() throws {
++            var heap = malloc_statistics_t()
++            malloc_zone_statistics(nil, &heap)
++            let kb = LoomBenchCounters.footprintKB()
++            guard kb > 0, heap.blocks_in_use > 0, heap.size_in_use > 0 else {
++                throw LayoutBenchError.unavailable("Darwin memory statistics unavailable")
++            }
++            physicalBytes = UInt64(kb * 1024)
++            liveBlocks = UInt64(heap.blocks_in_use)
++            liveBytes = UInt64(heap.size_in_use)
++        }
++    }
++
++    private struct Sample: Encodable {
++        let tick: Int
++        let snapshot: Snapshot?
++        let layerChange: String?
++    }
++
++    private struct Report: Encodable {
++        let scene: String, engine: String, mode: String, pid: Int32
++        let warmup: Int, hz: Int
++        let initial: Snapshot?
++        let lifetimePeakBeforeBytes: UInt64?, lifetimePeakAfterBytes: UInt64?
++        let sampledPeakBytes: UInt64?, last125MedianBytes: UInt64?
++        let frames: [Sample]
++    }
++
++    private static func lifetimePeak() -> UInt64? {
++        guard let peak = LoomBenchCounters.process()?.peakFootprint, peak > 0 else { return nil }
++        return peak
++    }
++
++    static func run(_ args: [String]) throws -> Int32 {
++        let env = ProcessInfo.processInfo.environment
++        guard args.count == 5, ["chatlist-live", "chat-fling-live"].contains(args[1]),
++              ["swift", "rust"].contains(args[2]), ["footprint", "allocations"].contains(args[3]),
++              env["TG_RUST_UI"] == (args[2] == "rust" ? "1" : "0"), env["LOOM_BACKEND"] == "ca",
++              LayoutBench.isOptimized, !LayoutBench.usesMirror, env["LOOM_4312_TRACE"] == nil,
++              env["LOOM_4312_TREE"] == nil, env["TG_RUST_UI_TIMES"] == nil, env["TG_RUST_UI_LOG"] == nil else {
++            throw LayoutBenchError.unavailable("expected release CA --memory4312 SCENE ENGINE MODE NEW_JSON without other probes")
++        }
++        let url = URL(fileURLWithPath: args[4])
++        guard !FileManager.default.fileExists(atPath: url.path) else { throw LayoutBenchError.unavailable("output exists") }
++        let trace = args[3] == "allocations", rust = args[2] == "rust", chats = args[1] == "chatlist-live"
++        let log = OSLog(subsystem: "local.loom.memory4312", category: .pointsOfInterest)
++        let frameID = OSSignpostID(log: log)
++        let scenario = try Scenario.named(args[1])
++        Plain4312.prepare()
++        let document = try scenario.document()
++        let point = CGPoint(x: scenario.size.width / 2, y: 500)
++        let pattern: [Double] = chats ? [-1, -1, 1] : [1, 1, -1, 1]
++        let start = CACurrentMediaTime()
++        let stage = Stage(document: document, scenario: scenario, start: start, visible: false)
++        defer { stage.close() }
++        func advance(_ tick: Int) {
++            stage.fling(tick, pattern: pattern, at: point)
++            stage.advance(to: start + Double(tick + 1) * Stage.period)
++            CATransaction.flush()
++        }
++        func check(_ tick: Int) throws {
++            guard stage.view.showsRustRows == rust else {
++                throw LayoutBenchError.unavailable("unexpected engine at tick \(tick)")
++            }
++        }
++        for tick in 0..<60 {
++            autoreleasepool { advance(tick); Plain4312.pump() }
++            try check(tick)
++        }
++        guard !trace || log.signpostsEnabled else { throw LayoutBenchError.unavailable("signposts disabled") }
++        var priorY = trace ? Plain4312.offset(stage.view) : 0
++        var priorShape = trace ? Plain4312.shape(stage.view) : 0
++        var samples: [Sample] = []
++        samples.reserveCapacity(500)
++        let before = trace ? nil : lifetimePeak()
++        let initial = trace ? nil : (try Snapshot())
++        for tick in 60..<560 {
++            if trace { os_signpost(.begin, log: log, name: "Loom4312Frame", signpostID: frameID, "tick=%{public}d", Int32(tick)) }
++            autoreleasepool { advance(tick) }
++            if trace { os_signpost(.end, log: log, name: "Loom4312Frame", signpostID: frameID) }
++            try check(tick)
++            var change: String?
++            if trace {
++                let y = Plain4312.offset(stage.view), shape = Plain4312.shape(stage.view)
++                change = y == priorY ? "still" : shape == priorShape ? "offset" : "changed"
++                priorY = y; priorShape = shape
++            }
++            autoreleasepool { Plain4312.pump() }
++            try check(tick)
++            let snapshot = trace ? nil : (try Snapshot())
++            samples.append(Sample(tick: tick, snapshot: snapshot, layerChange: change))
++        }
++        let after = trace ? nil : lifetimePeak()
++        let physical = samples.compactMap { $0.snapshot?.physicalBytes }
++        let median = physical.count == 500 ? physical.suffix(125).sorted()[62] : nil
++        if trace && !samples.contains(where: { $0.layerChange == "changed" }) {
++            throw LayoutBenchError.unavailable("no moving frame with a changed layer tree")
++        }
++        let report = Report(scene: args[1], engine: args[2], mode: args[3], pid: getpid(), warmup: 60, hz: Stage.framesPerSecond,
++                            initial: initial, lifetimePeakBeforeBytes: before, lifetimePeakAfterBytes: after,
++                            sampledPeakBytes: physical.max(), last125MedianBytes: median, frames: samples)
++        try JSONEncoder().encode(report).write(to: url, options: .withoutOverwriting)
++        return 0
++    }
++}

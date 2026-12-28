@@ -1,0 +1,75 @@
+diff --git a/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift b/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
+index ce714817bddb31e2556c44133cb6d9d942050beb..7313f68e3226d3b16d4cf7c61de5732756f83495 100644
+--- a/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
++++ b/Benchmarks/LoomLayoutBench/Scenes/Scenario.swift
+@@ -22,7 +22,7 @@
+     func apply(_ slot: String, _ operations: [LoomListOp]) { apply(slot, operations, animation: 0) }
+     func wheel(_ dy: Double, phase: Int64, at point: CGPoint) { wheel(dy, dx: 0, phase: phase, at: point) }
+ 
+-    func fling(_ frame: Int, every cycle: Int = 60, speed: Double = 150, pattern: [Double] = [1, 1, -1, 1], horizontal: Bool = false, at point: CGPoint) {
++    package func fling(_ frame: Int, every cycle: Int = 60, speed: Double = 150, pattern: [Double] = [1, 1, -1, 1], horizontal: Bool = false, at point: CGPoint) {
+         let step = frame % cycle
+         guard step <= 10 else { return }
+         let delta = pattern[frame / cycle % pattern.count] * speed * min(1, Double(step + 1) / 4)
+diff --git a/Benchmarks/LoomLayoutBench/Sources/Stage.swift b/Benchmarks/LoomLayoutBench/Sources/Stage.swift
+index 4cbb7b00e374eec1a49b837fcf68b0e9e77490fc..e97b629df376e3d1d40f51199f5053bfa323cab9 100644
+--- a/Benchmarks/LoomLayoutBench/Sources/Stage.swift
++++ b/Benchmarks/LoomLayoutBench/Sources/Stage.swift
+@@ -27,7 +27,7 @@
+     private let stickers = StickerPlayer()
+     private var pointer = CGPoint.zero
+ 
+-    init(document: Document, scenario: Scenario, start: CFTimeInterval) {
++    init(document: Document, scenario: Scenario, start: CFTimeInterval, visible: Bool = true) {
+         data = SeededData(seed: scenario.seed)
+         now = start
+         let bounds = CGRect(origin: .zero, size: scenario.size)
+@@ -43,7 +43,7 @@
+         WindowColorSpace.apply(to: window)
+         window.contentView = view
+         driver = LoomBenchDriver(view: view, framesPerSecond: Self.framesPerSecond, from: start)
+-        window.orderFrontRegardless()
++        if visible { window.orderFrontRegardless() }
+         view.setGlideReplayClock { [weak self] in self?.now ?? start }
+         view.updateNow()
+         CATransaction.flush()
+diff --git a/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift b/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift
+new file mode 100644
+--- /dev/null
++++ b/Benchmarks/LoomLayoutBench/Sources/Plain4312.swift
+@@ -0,0 +1,35 @@
++import AppKit
++import LoomBenchScenes
++import LoomBenchSupport
++import LoomCore
++@_spi(LoomBench) import LoomUI
++
++enum Plain4312 {
++    static func prepare() {
++        NSApplication.shared.setActivationPolicy(.prohibited)
++        HostImages.prepare()
++        StickerPlayer.prepare()
++    }
++
++    static func pump() {
++        while CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
++    }
++
++    static func offset(_ view: LoomView) -> CGFloat {
++        func first(_ element: Element) -> Element? {
++            element.kind == .scroll ? element : element.children.lazy.compactMap(first).first
++        }
++        return first(view.runtime.root)?.scrollOffset.y ?? 0
++    }
++
++    static func shape(_ view: LoomView) -> Int {
++        var hash = Hasher()
++        func visit(_ layer: CALayer) {
++            guard layer.opacity > 0 else { return }
++            hash.combine(ObjectIdentifier(layer))
++            layer.sublayers?.forEach(visit)
++        }
++        view.layer.map(visit)
++        return hash.finalize()
++    }
++}
