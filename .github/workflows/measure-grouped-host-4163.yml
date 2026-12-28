@@ -44,14 +44,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Kapuletti27/telegram-macos
-          ref: 0ee1aada2b82653bb31fabff260d442e2b92a339
+          ref: c3f1e066c3202c25f9eb93bf7d97c689dd683ab4
           persist-credentials: false
           sparse-checkout: |
             experiments/4163
       - name: Exercise the measurement driver on controlled inputs
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          if ((git rev-parse HEAD) -ne '0ee1aada2b82653bb31fabff260d442e2b92a339') { throw 'Unexpected evidence revision' }
+          if ((git rev-parse HEAD) -ne 'c3f1e066c3202c25f9eb93bf7d97c689dd683ab4') { throw 'Unexpected evidence revision' }
           python -B -m unittest discover -s experiments/4163 -v
       - name: Prepare NASM and Meson on the hosted machine
         shell: pwsh
