@@ -1,0 +1,20 @@
+diff --git a/Sources/LoomUI/Renderer/Screen.swift b/Sources/LoomUI/Renderer/Screen.swift
+index 6445d22a3c432b2773959cbbb639e609394fc98f..7bc965eecd9f9b81fa85c665b7fa1f5f2e930624 100644
+--- a/Sources/LoomUI/Renderer/Screen.swift
++++ b/Sources/LoomUI/Renderer/Screen.swift
+@@ -3855,6 +3855,7 @@
+         }) else { return false }
+         source?.releaseKeyboard()
+         focusControl(next.element)
++        if source == nil, next.element.kind == .button, focused !== next.element { return false }
+         if next.element.kind == .button, next.element.parent?.parent?.isLazy == true { session.keptElements = keptElements }
+         return true
+     }
+@@ -3866,6 +3867,7 @@
+             focus(next)
+         } else {
+             focus(nil)
++            if next.kind == .button, painter.field != nil || painter.timeEntry != nil || focused != nil { return }
+             focused = next
+             loom_host_redraw()
+         }

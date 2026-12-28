@@ -1,0 +1,404 @@
+diff --git a/Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift b/Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift
+--- a/Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift
++++ b/Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift
+@@ -156,6 +156,13 @@
+         change(["rows": [0, 1, 3]], motion, LoomRowMotionPlan(slides: true))
+         try check([0, 10, 50], at: 1.3)
+         try check([0, 25, 50], at: 1.5) { self.change(["rows": [0, 1]], motion, LoomRowMotionPlan(slides: true, fadeOut: [3])) }
++        try check([0, 40], at: 2)
++        let screen = try XCTUnwrap(screen), row = try XCTUnwrap(view.element(id: "row-1"))
++        screen.moveRow(row, by: nil, fades: false, from: 40, duration: 0.4, curve: "linear")
++        try check([0, 40], at: 2.2)
++        XCTAssertEqual(screen.shownFrame(of: row).frame.height, 30, accuracy: 0.01)
++        try check([0, 40], at: 2.3) { self.change(["rows": [0]], motion, LoomRowMotionPlan(fadeOut: [1])) }
++        try check([0], at: 2.7)
+     }
+ 
+     func testThePartsOfARowThatChangesItsHeightAreDrawnWhereTheyWereAndSlide() throws {
+diff --git a/Sources/LoomCore/RowMotionLayers.swift b/Sources/LoomCore/RowMotionLayers.swift
+--- a/Sources/LoomCore/RowMotionLayers.swift
++++ b/Sources/LoomCore/RowMotionLayers.swift
+@@ -1,5 +1,34 @@
+ import Foundation
+ import LoomGeometry
++
++package struct LoomRowMotionBatch<Image> {
++    package var captured: [AnyHashable: LoomRowCapture] = [:]
++    package var images: [AnyHashable: Image] = [:]
++    package private(set) var plan = LoomRowMotionPlan()
++    private var depth = 0
++
++    package init() {}
++    package var isActive: Bool { depth > 0 }
++
++    package mutating func begin() -> Bool {
++        depth += 1
++        return depth == 1
++    }
++
++    package mutating func end(_ motion: LoomRowMotionPlan) -> Self? {
++        plan.merge(motion)
++        depth -= 1
++        guard depth == 0 else { return nil }
++        defer { self = Self() }
++        return self
++    }
++
++    package func removed<Row>(from rows: [AnyHashable: Row], fade: (AnyHashable, Image, CGRect) -> Void) {
++        for id in plan.fadeOut where rows[id] == nil {
++            if let image = images[id], let frame = captured[id]?.frame { fade(id, image, frame) }
++        }
++    }
++}
+ 
+ package struct LoomRowCapture {
+     package let frame: CGRect
+diff --git a/Sources/LoomCoreAnimationCA/HostedKeyframes.swift b/Sources/LoomCoreAnimationCA/HostedKeyframes.swift
+--- a/Sources/LoomCoreAnimationCA/HostedKeyframes.swift
++++ b/Sources/LoomCoreAnimationCA/HostedKeyframes.swift
+@@ -405,7 +405,7 @@
+     package static let fadeKey = LoomRowMotionRuntimePlan.fadeKey
+ 
+     public let policy: Policy
+-    public var isActive: Bool { depth > 0 }
++    public var isActive: Bool { batch.isActive }
+ 
+     public struct Target {
+         public let layers: [CALayer]
+@@ -416,102 +416,63 @@
+         public var isClipping: Bool = false
+     }
+ 
+-    private var depth = 0
+-    private var captured: [AnyHashable: LoomRowCapture] = [:]
+-    private var ghosts: [AnyHashable: (image: CGImage, frame: CGRect)] = [:]
++    private var batch = LoomRowMotionBatch<CGImage>()
+     private var fading: [AnyHashable: CALayer] = [:]
+-    private var pending = LoomRowMotionPlan()
+     private var keepMargin = LoomRowKeepMargin()
+     public var scheduleRestore: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+     }
+ 
+-    public init(policy: Policy) {
+-        self.policy = policy
+-    }
++    public init(policy: Policy) { self.policy = policy }
+ 
+     public func begin<Host: LoomRowMotionHost>(view: Host?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], targets: (Host, CALayer) -> [AnyHashable: Target]) {
+-        depth += 1
+-        guard depth == 1 else { return }
+-        captured.removeAll(keepingCapacity: true)
+-        ghosts.removeAll(keepingCapacity: true)
+-        pending = LoomRowMotionPlan()
+-        guard let view, !view.isRescaling, let root = view.layer else { return }
++        guard batch.begin(), let view, !view.isRescaling, let root = view.layer else { return }
+         let targets = targets(view, root)
+         if !targets.isEmpty {
+             let margins = view.renderMargins
+-            if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) {
+-                view.renderMargins = (margins.create, raised)
+-            }
++            if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) { view.renderMargins = (margins.create, raised) }
+         }
+         for (id, target) in targets {
+-            var drawnFrames: [ObjectIdentifier: CGRect] = [:]
+-            if target.hostedView == nil {
+-                for layer in target.layers where LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: layer === target.layers.first) {
+-                    if let frame = Self.frame(of: layer, presented: true, in: root) {
+-                        drawnFrames[ObjectIdentifier(layer)] = frame
+-                    }
+-                }
+-            }
+-            var nativeFrames: [ObjectIdentifier: CGRect] = [:]
+-            for layer in target.natives {
+-                if let frame = Self.frame(of: layer, presented: true, in: root) {
+-                    nativeFrames[ObjectIdentifier(layer)] = frame
+-                }
+-            }
++            func frames(_ layers: [CALayer]) -> [ObjectIdentifier: CGRect] {
++                layers.reduce(into: [:]) { $0[ObjectIdentifier($1)] = Self.frame(of: $1, presented: true, in: root) }
++            }
++            let drawn = target.hostedView == nil ? target.layers.filter {
++                LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: $0 === target.layers.first)
++            } : []
+             var inner: [ObjectIdentifier: CGFloat] = [:]
+             if target.hostedView == nil, reshaping.contains(id) {
+                 let motion = Self.innerMotion(presented: true, root: root)
+                 for layer in target.layers { motion.capture(layer, into: &inner) }
+             }
+-            captured[id] = LoomRowCapture(frame: target.frame, wasClipping: target.isClipping, drawnFrames: drawnFrames, nativeFrames: nativeFrames, inner: inner)
+-            if removing.contains(id), let image = Self.snapshot(target, root: root, in: view) {
+-                ghosts[id] = (image, target.frame)
+-            }
++            batch.captured[id] = LoomRowCapture(frame: target.frame, wasClipping: target.isClipping, drawnFrames: frames(drawn), nativeFrames: frames(target.natives), inner: inner)
++            if removing.contains(id) { batch.images[id] = Self.snapshot(target, root: root, in: view) }
+         }
+     }
+ 
+     public func end<Host: LoomRowMotionHost>(_ motion: LoomRowMotionPlan, view: Host?, targets: (Host, CALayer) -> [AnyHashable: Target]) {
+-        pending.merge(motion)
+-        depth -= 1
+-        guard depth == 0 else { return }
+-        defer {
+-            if let view { restoreKeepMargin(in: view) }
+-            captured.removeAll(keepingCapacity: true)
+-            ghosts.removeAll(keepingCapacity: true)
+-            pending = LoomRowMotionPlan()
+-        }
+-        let motion = pending
++        guard let change = batch.end(motion) else { return }
++        defer { if let view { restoreKeepMargin(in: view) } }
++        let motion = change.plan
+         guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: !fading.isEmpty, rescaling: view?.isRescaling == true), let view, let root = view.layer else { return }
+-        var targets = targets(view, root)
++        let targets = targets(view, root)
+         if !fading.isEmpty {
+-            for id in targets.keys {
+-                fading.removeValue(forKey: id)?.removeFromSuperlayer()
+-            }
+-            guard !motion.isEmpty else { return }
+-        }
++            for id in targets.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
++        }
++        guard !motion.isEmpty else { return }
+         let down = LoomRowMotionRuntimePlan.verticalDirection(isFlipped: view.isFlipped)
+-        let held = motion.anchor.flatMap { anchor in
+-            targets[anchor].flatMap { target in
+-                captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) {
+-                    Self.frame(of: $0, presented: false, in: root)
+-                }
++        let held = motion.anchor.flatMap { id -> CGFloat? in
++            guard let target = targets[id] else { return nil }
++            return change.captured[id]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) {
++                Self.frame(of: $0, presented: false, in: root)
+             }
+         } ?? 0
+-        if held != 0 {
+-            targets = targets.mapValues { target in
+-                var shown = target
+-                shown.frame = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: held)
+-                return shown
+-            }
+-        }
+         func settled(_ layer: CALayer) -> CGRect? {
+             Self.frame(of: layer, presented: false, in: root)?.offsetBy(dx: 0, dy: held)
+         }
+         LoomLayerTransaction.begin()
+         for (id, target) in targets {
+-            let previous = captured[id]
+-            let step = policy.step(of: id, in: motion, captured: previous, target: target.frame, hosted: target.hostedView != nil, down: down)
++            let previous = change.captured[id], frame = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: held)
++            let step = policy.step(of: id, in: motion, captured: previous, target: frame, hosted: target.hostedView != nil, down: down)
+             let entering = step.entry.contains(.enters)
+             let fades = step.entry.contains(.fades)
+             for layer in target.layers {
+@@ -520,42 +481,34 @@
+                        let to = settled(layer) {
+                         moveDrawnLayer(layer, from: from, to: to, in: root, resizes: motion.resizes)
+                     } else {
+-                        animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: motion.resizes)
++                        animate(layer, from: old, to: frame, root: root, entering: entering, resizes: motion.resizes)
+                     }
+                     if step.holdsParts, let previous, let to = settled(layer) {
+-                        let start = previous.innerStart(of: layer, from: old, to: target.frame, settled: to)
++                        let start = previous.innerStart(of: layer, from: old, to: frame, settled: to)
+                         holdInner(layer, start: start, end: to.minY, captured: previous.inner, root: root, shift: held)
+                     }
+                 }
+-                if fades {
+-                    fadeIn(layer)
+-                }
++                if fades { fadeIn(layer) }
+             }
+             if let height = step.clipsFrom {
+-                let row = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: -held)
+-                for layer in target.layers {
+-                    clip(layer, row: row, from: height, down: down, root: root)
+-                }
++                for layer in target.layers { clip(layer, row: target.frame, from: height, down: down, root: root) }
+             }
+             for layer in target.natives {
+                 if let old = step.start {
+                     if let from = step.entry.nativeStart(of: layer, in: previous), let to = settled(layer) {
+                         move(layer, from: from, to: to, root: root)
+                     } else {
+-                        animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: false)
++                        animate(layer, from: old, to: frame, root: root, entering: entering, resizes: false)
+                     }
+                 }
+-                if fades {
+-                    fadeIn(layer)
+-                }
+-            }
+-        }
+-        for id in motion.fadeOut where targets[id] == nil {
+-            guard let ghost = ghosts[id] else { continue }
++                if fades { fadeIn(layer) }
++            }
++        }
++        change.removed(from: targets) { id, image, frame in
+             let layer = CALayer()
+-            layer.contents = ghost.image
++            layer.contents = image
+             layer.contentsGravity = .resize
+-            layer.frame = ghost.frame
++            layer.frame = frame
+             layer.zPosition = 1
+             fading.updateValue(layer, forKey: id)?.removeFromSuperlayer()
+             root.addSublayer(layer)
+diff --git a/Sources/LoomUI/Portable/PortableRowMotion.swift b/Sources/LoomUI/Portable/PortableRowMotion.swift
+--- a/Sources/LoomUI/Portable/PortableRowMotion.swift
++++ b/Sources/LoomUI/Portable/PortableRowMotion.swift
+@@ -8,50 +8,41 @@
+     public typealias Policy = LoomRowMotionPolicy
+ 
+     public let policy: Policy
+-    private var depth = 0
+-    private var captured: [AnyHashable: LoomRowCapture] = [:]
+-    private var ghosts: [AnyHashable: (drawn: AnyObject?, hosted: SimpleLayer?)] = [:]
++    private var batch = LoomRowMotionBatch<(drawn: AnyObject?, hosted: SimpleLayer?)>()
+     private var fading: [AnyHashable: SimpleLayer] = [:]
+-    private var pending = LoomRowMotionPlan()
+     private var drawnGhostUntil = -Double.infinity
+ 
+     public init(policy: Policy) { self.policy = policy }
+ 
+-    public var isActive: Bool { depth > 0 }
++    public var isActive: Bool { batch.isActive }
+ 
+     public func begin(view: LoomView?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], rows: () -> [AnyHashable: Element]) {
+-        depth += 1
+-        guard depth == 1 else { return }
+-        forget()
+-        guard let view, view.window != nil else { return }
++        guard batch.begin(), let view, view.window != nil else { return }
+         LoomHostMotion.timeline.advance(to: LoomHostMotion.now())
+         let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }
+-        captured = Dictionary(uniqueKeysWithValues: rows.map { id, row in (id, view.rowCapture(of: row, reshapes: reshaping.contains(id))) })
++        batch.captured = Dictionary(uniqueKeysWithValues: rows.map { id, row in (id, view.rowCapture(of: row, reshapes: reshaping.contains(id))) })
+         guard !removing.isEmpty else { return }
+         let raised = view.raisedLayers(in: rows)
+         for id in removing {
+-            guard let row = rows[id] else { continue }
++            guard let row = rows[id], let frame = batch.captured[id]?.frame else { continue }
+             let hosted = view.hostedViews(in: row) + (raised[ObjectIdentifier(row)] ?? []).map { $0.view }
+-            ghosts[id] = (view.surface.ghost(of: row), view.hostedGhost(of: hosted, in: view.surface.shownFrame(of: row).frame))
++            batch.images[id] = (view.surface.ghost(of: row), view.hostedGhost(of: hosted, in: frame))
+         }
+     }
+ 
+     public func end(_ motion: LoomRowMotionPlan, view: LoomView?, rows: () -> [AnyHashable: Element]) {
+-        pending.merge(motion)
+-        depth -= 1
+-        guard depth == 0 else { return }
+-        defer { forget() }
+-        let motion = pending, hasFading = !fading.isEmpty || LoomHostMotion.now() < drawnGhostUntil
++        guard let change = batch.end(motion) else { return }
++        let motion = change.plan, hasFading = !fading.isEmpty || LoomHostMotion.now() < drawnGhostUntil
+         guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: hasFading, rescaling: false), let view, view.window != nil else { return }
+         let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }, surface = view.surface
+         surface.removeGhosts(Set(rows.keys))
+         for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
+         guard !motion.isEmpty else { return }
+         let targets = rows.mapValues(view.rect), raised = view.raisedLayers(in: rows)
+-        let held = motion.anchor.flatMap { anchor in rows[anchor].flatMap { row in captured[anchor]?.heldShift(to: view.rect(of: row), drawnBy: row.needsLayer ? nil : view.drawnParts(of: row), settled: view.rect) } } ?? 0
++        let held = motion.anchor.flatMap { anchor in rows[anchor].flatMap { row in change.captured[anchor]?.heldShift(to: view.rect(of: row), drawnBy: row.needsLayer ? nil : view.drawnParts(of: row), settled: view.rect) } } ?? 0
+         for (id, element) in rows {
+             guard let target = targets[id]?.offsetBy(dx: 0, dy: held) else { continue }
+-            let previous = captured[id], step = policy.step(of: id, in: motion, captured: previous, target: target, hosted: false, down: 1), fades = step.entry.contains(.fades)
++            let previous = change.captured[id], step = policy.step(of: id, in: motion, captured: previous, target: target, hosted: false, down: 1), fades = step.entry.contains(.fades)
+             guard step.start != nil || fades || step.clipsFrom != nil else { continue }
+             let shift = step.start.map { $0.minY - target.minY }
+             surface.moveRow(element, by: shift.map { CGPoint(x: 0, y: $0) }, fades: fades, from: step.clipsFrom, duration: policy.duration, curve: policy.preset)
+@@ -75,8 +66,7 @@
+             }
+             for layer in raised[ObjectIdentifier(element)] ?? [] { layer.view.ride(from: shift.map { _ in surface.rowShift(of: layer.element) }, fades: fades, along: policy) }
+         }
+-        for id in motion.fadeOut where rows[id] == nil {
+-            guard let ghost = ghosts[id], let frame = captured[id]?.frame else { continue }
++        change.removed(from: rows) { id, ghost, frame in
+             if let drawn = ghost.drawn {
+                 drawnGhostUntil = max(drawnGhostUntil, LoomHostMotion.now() + policy.duration)
+                 surface.fade(drawn, as: id, in: frame, duration: policy.duration)
+@@ -93,8 +83,6 @@
+             if let self, self.fading[id] === ghost { self.fading[id] = nil }
+         }
+     }
+-
+-    private func forget() { (captured, ghosts, pending) = ([:], [:], LoomRowMotionPlan()) }
+ 
+     @_spi(LoomDesktop) public static func cancelEntrance(of element: Element, in view: LoomView) {
+         var cancelled = false
+diff --git a/Sources/LoomUI/Renderer/Flights.swift b/Sources/LoomUI/Renderer/Flights.swift
+--- a/Sources/LoomUI/Renderer/Flights.swift
++++ b/Sources/LoomUI/Renderer/Flights.swift
+@@ -7,6 +7,7 @@
+ 
+ public final class FlightPicture {
+     public let id: UInt32
++    var unclippedRowHeight: CGFloat?
+     private let session = loom_image_session()
+ 
+     init(_ id: UInt32) { self.id = id }
+diff --git a/Sources/LoomUI/Renderer/RowMoves.swift b/Sources/LoomUI/Renderer/RowMoves.swift
+--- a/Sources/LoomUI/Renderer/RowMoves.swift
++++ b/Sources/LoomUI/Renderer/RowMoves.swift
+@@ -117,7 +117,9 @@
+ 
+     func paint(on canvas: Canvas, at time: Double, under host: Element? = nil) {
+         for ghost in ghosts.values where (ghost.host == nil) == (host == nil) && ghost.host?.element === host {
+-            _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: ghost.frame, Radii(), time: 0, tint: nil)
++            var picture = ghost.frame
++            if let height = ghost.picture.unclippedRowHeight { picture.size.height = height }
++            _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: picture, Radii(), time: 0, tint: nil)
+         }
+     }
+ }
+@@ -131,7 +133,7 @@
+         again(1.0 / 60)
+         if pose.opacity < 1, rowMoves.isLifted(e) { canvas.fill(e.frame.offsetBy(dx: pose.shift.x, dy: pose.shift.y), moveBackdrop) }
+         let moved = canvas.moved(Double(pose.shift.x), Double(pose.shift.y), opacity: pose.opacity)
+-        if let height = pose.height { moved.clipping(CGRect(x: e.frame.minX - e.frame.width, y: e.frame.minY, width: e.frame.width * 3, height: height), Radii(), draw) } else { draw(moved) }
++        if let height = pose.height { moved.clipping(LoomRowCapture.clipRegion(of: e.frame, height: height, down: 1), Radii(), draw) } else { draw(moved) }
+         return true
+     }
+ }
+@@ -158,7 +160,11 @@
+         if !painter.rowMoves.isEmpty { loom_host_redraw() }
+     }
+ 
+-    public func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }
++    public func ghost(of row: Element) -> AnyObject? {
++        let picture = FlightPicture.taken(of: row, in: self)
++        if painter.rowMoves.pose(of: row, at: clock.now)?.height != nil { picture?.unclippedRowHeight = row.frame.height }
++        return picture
++    }
+     public func removeGhosts(_ ids: Set<AnyHashable>) { painter.rowMoves.removeGhosts(ids) }
+     public func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {
+         guard let picture = ghost as? FlightPicture else { return }
+diff --git a/Tests/LoomUIPortableTests/RowMotionLayersTests.swift b/Tests/LoomUIPortableTests/RowMotionLayersTests.swift
+--- a/Tests/LoomUIPortableTests/RowMotionLayersTests.swift
++++ b/Tests/LoomUIPortableTests/RowMotionLayersTests.swift
+@@ -42,6 +42,21 @@
+             XCTAssertEqual(path.from, from, "\(resizes) \(grows)")
+             XCTAssertEqual(path.to, to, "\(resizes) \(grows)")
+         }
++    }
++
++    func testOnlyAbsentRowsFadeAtTheirCapturedFrameAfterTheOutermostChange() throws {
++        var batch = LoomRowMotionBatch<Int>()
++        let shown = CGRect(x: 3, y: 7, width: 40, height: 12)
++        XCTAssertTrue(batch.begin())
++        batch.captured = [1: capture(shown), 2: capture(.zero)]
++        batch.images = [1: 10, 2: 20]
++        XCTAssertFalse(batch.begin())
++        XCTAssertNil(batch.end(LoomRowMotionPlan(fadeOut: [1])))
++        let change = try XCTUnwrap(batch.end(LoomRowMotionPlan(fadeOut: [2])))
++        var frames: [Int: CGRect] = [:]
++        change.removed(from: [2: true]) { _, image, frame in frames[image] = frame }
++        XCTAssertEqual(frames, [10: shown])
++        XCTAssertTrue(batch.captured.isEmpty && batch.images.isEmpty && !batch.isActive)
+     }
+ 
+     func testAClipCoversTheRowFromItsTopEdge() {

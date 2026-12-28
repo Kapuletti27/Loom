@@ -1,0 +1,179 @@
+name: Check row clipping and virtual focus in one Linux Telegram build tree
+
+'on':
+  push:
+    branches: [verify/row-focus-70946585-28]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: row-focus-70946585-28
+  cancel-in-progress: false
+
+jobs:
+  once:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' &&
+      github.actor == 'Kapuletti27' && github.triggering_actor == 'Kapuletti27' &&
+      github.event.repository.fork == true && github.event.repository.private == false &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/verify/row-focus-70946585-28' &&
+      github.run_attempt == 1 && github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.deleted == false && github.event.forced == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      BASE: 5c222adda12d070c1db48aa6eb65b62ca1d5fc55
+      CLIENT: 709465853debdf13953686a573f8898d08355b04
+      IOS: 3c1574a8b61b3bdbf023c4633292e8b2f4daa09a
+      PLUTIL: 1d24f752ca119132ccc983faaf7006da2af9cde3
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_NO_REPLACE_OBJECTS: '1'
+      CARGO_NET_RETRY: '4'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Read the reviewed diagnostic commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: driver
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            .github/workflows
+            .probe/row-focus-28
+
+      - name: Verify the only additions and their contents
+        working-directory: driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == X64 && "$RUNNER_OS" == Linux ]]
+          [[ "$GITHUB_ACTOR" == Kapuletti27 && "$GITHUB_TRIGGERING_ACTOR" == Kapuletti27 ]]
+          [[ "$GITHUB_REF" == refs/heads/verify/row-focus-70946585-28 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$(git rev-list --parents -n 1 HEAD)" == "$GITHUB_SHA $BASE" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          files=(.github/workflows/row-focus-28.yml
+                 .probe/row-focus-28/88f48c318a33.diff
+                 .probe/row-focus-28/candidate.diff
+                 .probe/row-focus-28/controller.py
+                 .probe/row-focus-28/direct-buttons.patch
+                 .probe/row-focus-28/focus-probe/Host.swift.inc
+                 .probe/row-focus-28/focus-probe/run.py
+                 .probe/row-focus-28/focus-probe/settings.focusprobe.loom
+                 .probe/row-focus-28/focus-probe/stage.py
+                 .probe/row-focus-28/host-probe/Host.swift.inc
+                 .probe/row-focus-28/host-probe/run.py
+                 .probe/row-focus-28/host-probe/stage.py)
+          diff -u <(printf 'A\t%s\n' "${files[@]}") <(git diff --no-renames --name-status "$BASE" HEAD)
+          for name in "${files[@]}"; do
+            [[ -f "$name" && ! -L "$name" && "$(git ls-tree HEAD -- "$name" | cut -f1 -d' ')" == 100644 ]]
+          done
+          sha256sum --check --strict <<'SUMS'
+          88f48c318a339c0cda72cc3d723cd97c72934980a4eb290943c0c6063a18316c  .probe/row-focus-28/88f48c318a33.diff
+          9e58fc3608fdfa4d6993970294492e4e067693d94a70cb1fe4590b27a041b07b  .probe/row-focus-28/candidate.diff
+          47c3c91ebac259cf8af82f9831ac0e0a1a21fccb737bfc0b0903731091169fed  .probe/row-focus-28/controller.py
+          8927e75727ea9443e4c71e9eef032533af452af5635a1e12eaf769b333abe39a  .probe/row-focus-28/direct-buttons.patch
+          1a65d4f90ba68bb135f41c205b981fbe68a57a6df07805dc620b09490c18d6ea  .probe/row-focus-28/focus-probe/Host.swift.inc
+          d77551ec8cc64a5b94ef2a5ecc497829c535a5eb694b55003e32752e496861d6  .probe/row-focus-28/focus-probe/run.py
+          fd1e11c42972ad6f1c1f9b565422db1c3388d9f6ce4832e64420a3f05f7dbef5  .probe/row-focus-28/focus-probe/settings.focusprobe.loom
+          0328887556bd3cc14c2d2730ebb81aa959462ae7c6cb3bc9a7215606c6f5c681  .probe/row-focus-28/focus-probe/stage.py
+          82bf4a3cc40245170214f68b856063740c4a31fad11672f111dc39137b5bbb8d  .probe/row-focus-28/host-probe/Host.swift.inc
+          f766e5ec35f14d1f08222b412321a1c9f3ffe7f3fb7ec78f5ef9a98813201985  .probe/row-focus-28/host-probe/run.py
+          a064946246ad0972ac04848e19d9f9bcc6a09e1f0ec6ee8a436761f336ffbede  .probe/row-focus-28/host-probe/stage.py
+          SUMS
+          swift --version
+          cargo --version
+          df -h .
+
+      - name: Read the public client
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: ${{ env.CLIENT }}
+          path: client
+          persist-credentials: false
+
+      - name: Read open-source plutil
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: ${{ env.PLUTIL }}
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+
+      - name: Check versions, isolation and property-list conversion
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git -C client rev-parse HEAD)" == "$CLIENT" && -z "$(git -C client status --porcelain)" ]]
+          [[ "$(git -C foundation rev-parse HEAD)" == "$PLUTIL" ]]
+          [[ "$(git -C client hash-object .gitmodules)" == 11a6c352ec4c6871e303256978ac070726decedb ]]
+          [[ "$(git -C client hash-object packages/TelegramHost/build.py)" == c81898e23a95e42e5157b1550ab25fce2b90ed51 ]]
+          [[ "$(git -C client hash-object tools/engine/stage.py)" == 841bf058c987fc652913547e0d6838af921825a9 ]]
+          python3 -I -B -c 'import runpy; runpy.run_path("driver/.probe/row-focus-28/controller.py")["isolate_check"]()'
+          work="$RUNNER_TEMP/row-plutil"
+          mkdir "$work"
+          python3 -I -B -c 'import plistlib,sys; open(sys.argv[1],"xb").write(plistlib.dumps({"sample":3435}))' "$work/in.plist"
+          if ! command -v plutil >/dev/null || ! plutil -convert binary1 -o "$work/system.plist" "$work/in.plist"; then
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$work/plutil"
+            export PATH="$work:$PATH"
+            echo "$work" >> "$GITHUB_PATH"
+          fi
+          plutil -convert binary1 -o "$work/out.plist" "$work/in.plist"
+          python3 -I -B -c 'import plistlib,sys; b=open(sys.argv[1],"rb").read(); sys.exit(0 if b.startswith(b"bplist00") and plistlib.loads(b)=={"sample":3435} else 1)' "$work/out.plist"
+
+      - name: Install Ubuntu build tools and the private virtual display
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev \
+            xvfb imagemagick xauth x11-utils dbus-x11 dbus-daemon gnome-sushi fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+          pkg-config --exists --print-errors 'webkit2gtk-4.1 >= 2.40'
+          for exe in xvfb-run Xvfb dbus-run-session xauth import stdbuf; do command -v "$exe"; done
+          test -x /lib64/ld-linux-x86-64.so.2
+
+      - name: Check out only public dependencies and the tested upstream Loom
+        working-directory: client
+        shell: bash
+        env:
+          GIT_ALLOW_PROTOCOL: https
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+          GIT_CONFIG_VALUE_0: 'git@github.com:'
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- packages/Loom third-party/widget-sandbox third-party/twidget \
+            submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          [[ "$(git -C packages/Loom rev-parse HEAD)" == "$(git rev-parse HEAD:packages/Loom)" ]]
+          git -C packages/Loom fetch --quiet --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git "$BASE"
+          git -C packages/Loom checkout --quiet --detach "$BASE"
+          [[ "$(git -C packages/Loom rev-parse HEAD)" == "$BASE" ]]
+          ios=submodules/telegram-ios
+          git clone --quiet --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git "$ios"
+          git -C "$ios" checkout --quiet --detach "$IOS"
+          [[ "$(git -C "$ios" hash-object .gitmodules)" == c9bdf0515d3aed74485626e5909d34a6356066ff ]]
+          git -C "$ios" submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git -C "$ios" rev-parse --verify '52a7bbfe55^'
+          for file in packages/Loom/Devkit/{gpui,webkit}/Cargo.toml third-party/{widget-sandbox,twidget}/Package.swift \
+            submodules/{tlottie,tinyasr}/Cargo.toml submodules/libprisma/libprisma/grammars.dat \
+            submodules/tg_owt/CMakeLists.txt "$ios"/third-party/td/td/CMakeLists.txt \
+            "$ios"/third-party/mtproto-engine/{Cargo.toml,rust-toolchain.toml}; do
+            test -s "$file"
+          done
+          test -d submodules/tgcalls/tgcalls
+          git -C packages/Loom apply --check --whitespace=error "$GITHUB_WORKSPACE/driver/.probe/row-focus-28/88f48c318a33.diff"
+          git -C packages/Loom apply --check --whitespace=error "$GITHUB_WORKSPACE/driver/.probe/row-focus-28/direct-buttons.patch"
+
+      - name: Build A once and isolate two sibling patches for offline probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B driver/.probe/row-focus-28/controller.py run
