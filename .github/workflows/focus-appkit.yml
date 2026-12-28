@@ -1,8 +1,8 @@
-name: Verify virtual button focus on AppKit
+name: Verify virtual button focus on Intel AppKit
 on:
   push:
     branches:
-      - verify/focus-appkit-08c73fd2-19752319
+      - verify/focus-appkit-intel-08c73fd2-19752319
 
 permissions:
   contents: read
@@ -10,8 +10,8 @@ permissions:
 jobs:
   focus:
     if: github.repository == 'Kapuletti27/Loom' && github.actor == 'Kapuletti27' && github.event.repository.private == false
-    runs-on: macos-26
-    timeout-minutes: 80
+    runs-on: macos-26-intel
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
