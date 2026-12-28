@@ -1,0 +1,365 @@
+diff --git a/Sources/LoomUI/Portable/TextEditorPointer.swift b/Sources/LoomUI/Portable/TextEditorPointer.swift
+index a5b2bccba695e1a4b49d453ab55d8fa1a0b5d933..833833512d17351a576beca57b785aad485436f0 100644
+--- a/Sources/LoomUI/Portable/TextEditorPointer.swift
++++ b/Sources/LoomUI/Portable/TextEditorPointer.swift
+@@ -23,8 +23,20 @@ extension LoomTextEditor {
+             takeFocus()
+             if composition != nil, inputMethodTakes(event) { return true }
+             unmark()
+-            beginSelecting(event, at: point)
+-            return true
++            dragGranularity = event.clickCount >= 3 ? .paragraph : event.clickCount == 2 ? .word : .character
++            let target = dragTarget(at: point)
++            let extending = event.eventModifiers.contains(.shift)
++            if dragGranularity != .character {
++                dragOrigin = target
++                setSelection(target, user: true)
++            } else if !extending, pointInSelection(point) {
++                pendingDrag = (event, selection, target.location)
++                dragOrigin = nil
++            } else {
++                dragOrigin = extending ? NSRange(location: anchor, length: 0) : target
++                if !extending { pendingUpstream = hitIsUpstream(point, target.location) }
++                move(target.location, extending: extending)
++            }
+         case .primaryDragged:
+             if let pending = pendingDrag {
+                 let start = location(of: pending.event)
+@@ -40,8 +52,11 @@ extension LoomTextEditor {
+             autoscrollWithinBounds(toward: point)
+             LoomDragScroll.scroller.stop()
+             if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
+-            extendSelection(from: origin, to: point)
+-            return true
++            let target = dragTarget(at: point)
++            let start = min(origin.location, target.location)
++            let end = max(NSMaxRange(origin), NSMaxRange(target))
++            (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
++            finishSelection(from: origin, user: true)
+         case .primaryUp:
+             if composition != nil { _ = inputMethodTakes(event) }
+             if let pending = pendingDrag {
+@@ -51,51 +66,18 @@ extension LoomTextEditor {
+             }
+             LoomDragScroll.scroller.stop()
+             dragOrigin = nil
+-            return true
+         default:
+             return false
+         }
++        return true
+     }
+ 
+-    private func beginSelecting(_ event: LoomInputEvent, at point: CGPoint) {
+-        let index = self.index(at: point)
+-        let extending = event.eventModifiers.contains(.shift)
+-        switch event.clickCount {
+-        case 2:
+-            dragGranularity = .word
+-            let word = wordRange(at: characterIndex(at: point))
+-            dragOrigin = word
+-            setSelection(word, user: true)
+-        case 3...:
+-            dragGranularity = .paragraph
+-            let paragraph = paragraphRange(at: index)
+-            dragOrigin = paragraph
+-            setSelection(paragraph, user: true)
+-        default:
+-            dragGranularity = .character
+-            if !extending, pointInSelection(point) {
+-                pendingDrag = (event, selection, index)
+-                dragOrigin = nil
+-                return
+-            }
+-            dragOrigin = NSRange(location: extending ? anchor : index, length: 0)
+-            if !extending { pendingUpstream = hitIsUpstream(point, index) }
+-            move(index, extending: extending)
+-        }
+-    }
+-
+-    private func extendSelection(from origin: NSRange, to point: CGPoint) {
+-        let index = self.index(at: point)
+-        let target: NSRange
++    private func dragTarget(at point: CGPoint) -> NSRange {
+         switch dragGranularity {
+-        case .character: target = NSRange(location: index, length: 0)
+-        case .word: target = wordRange(at: characterIndex(at: point))
+-        case .paragraph: target = paragraphRange(at: index)
++        case .character: NSRange(location: index(at: point), length: 0)
++        case .word: wordRange(at: characterIndex(at: point))
++        case .paragraph: paragraphRange(at: index(at: point))
+         }
+-        let start = min(origin.location, target.location)
+-        let end = max(NSMaxRange(origin), NSMaxRange(target))
+-        (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
+-        finishSelection(from: origin, user: true)
+     }
+ 
+     func setFocused(_ value: Bool) {
+diff --git a/Sources/LoomUI/Portable/TextEditorSelection.swift b/Sources/LoomUI/Portable/TextEditorSelection.swift
+index 3d199dcb6a41dd0b306306ee7741613b1d2c5b73..ab83f1306f343d538bdc59df556405c3c8256fe1 100644
+--- a/Sources/LoomUI/Portable/TextEditorSelection.swift
++++ b/Sources/LoomUI/Portable/TextEditorSelection.swift
+@@ -10,9 +10,7 @@ extension LoomTextEditor {
+ 
+     public var caretIsUpstream: Bool { isUpstream(at: head) && isSoftLineStart(head) }
+ 
+-    func isUpstream(at index: Int) -> Bool {
+-        upstreamIndex == index && head == index
+-    }
++    func isUpstream(at index: Int) -> Bool { upstreamIndex == index && head == index }
+ 
+     struct Movement {
+         let vertical: Bool
+@@ -55,8 +53,7 @@ extension LoomTextEditor {
+     }
+ 
+     func horizontalTarget(forward: Bool, extending: Bool) -> Int {
+-        let range = selection
+-        if !extending, range.length > 0 { return forward ? NSMaxRange(range) : range.location }
++        if !extending, head != anchor { return forward ? max(anchor, head) : min(anchor, head) }
+         let text = characters
+         if forward {
+             let next = head >= text.length ? text.length : NSMaxRange(text.rangeOfComposedCharacterSequence(at: head))
+@@ -97,16 +94,14 @@ extension LoomTextEditor {
+     private func lineTarget(end: Bool) -> Int {
+         guard let range = line(at: head, upstream: caretIsUpstream)?.range else { return length }
+         guard end else { return range.location }
+-        let limit = NSMaxRange(range)
+-        let trailing = min(range.length, Self.breakLength(before: limit, in: characters))
++        let limit = NSMaxRange(range), trailing = min(range.length, Self.breakLength(before: limit, in: characters))
+         pendingUpstream = trailing == 0 && limit < length
+         return limit - trailing
+     }
+ 
+     func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {
+-        let range = selection
+-        let origin = extending || range.length == 0 ? head : (down ? NSMaxRange(range) : range.location)
+-        let caret = caretRectInContainer(at: origin, upstream: isUpstream(at: origin))
++        let origin = extending ? head : (down ? max(anchor, head) : min(anchor, head)), upstream = isUpstream(at: origin)
++        let caret = verticalGoal.flatMap { _ in line(at: origin, upstream: upstream)?.rect } ?? caretRectInContainer(at: origin, upstream: upstream)
+         let next = down ? caret.maxY + 1 : caret.minY - 1
+         var point = CGPoint(x: verticalGoal?.x ?? caret.minX, y: next)
+         if page, next >= 0, next < lines.used.maxY {
+@@ -118,19 +113,16 @@ extension LoomTextEditor {
+             point.y = down ? min(lines.used.maxY - 1, max(next, start + distance)) : max(0, min(next, start - distance))
+         }
+         verticalGoal = point
+-        let index = indexInContainer(at: point)
+-        pendingUpstream = isSoftLineStart(index) && point.y < caretRectInContainer(at: index).minY
+-        return index
++        let hit = hitInContainer(at: point, checkingAffinity: true)
++        pendingUpstream = hit.upstream
++        return hit.index
+     }
+ 
+     func move(_ index: Int, extending: Bool, vertical: Bool = false) {
+-        let goal = verticalGoal
+-        let clamped = min(max(0, index), length)
++        let current = selection, goal = verticalGoal, clamped = min(max(0, index), length)
+         upstreamIndex = pendingUpstream ? clamped : nil
+         pendingUpstream = false
+-        let current = selection
+-        if !extending { anchor = clamped }
+-        head = clamped
++        (anchor, head) = (extending ? anchor : clamped, clamped)
+         finishSelection(from: current, user: true)
+         if vertical { verticalGoal = goal }
+     }
+@@ -139,8 +131,7 @@ extension LoomTextEditor {
+         upstreamIndex = nil
+         pendingUpstream = false
+         let current = selection
+-        anchor = range.location
+-        head = NSMaxRange(range)
++        (anchor, head) = (range.location, NSMaxRange(range))
+         finishSelection(from: current, user: user)
+     }
+ 
+@@ -156,12 +147,9 @@ extension LoomTextEditor {
+ 
+     private func applySelectionFilter(from current: NSRange) {
+         guard let selectionFilter, composition == nil else { return }
+-        let proposed = selection
+-        let filtered = clamp(selectionFilter(proposed, current))
++        let proposed = selection, filtered = clamp(selectionFilter(proposed, current))
+         guard filtered != proposed else { return }
+-        let reversed = head < anchor
+-        anchor = reversed ? NSMaxRange(filtered) : filtered.location
+-        head = reversed ? filtered.location : NSMaxRange(filtered)
++        (anchor, head) = head < anchor ? (NSMaxRange(filtered), filtered.location) : (filtered.location, NSMaxRange(filtered))
+     }
+ 
+     static func breakLength(before end: Int, in text: NSString) -> Int {
+@@ -169,14 +157,18 @@ extension LoomTextEditor {
+         return last == "\n" && end > 1 && text.character(at: end - 2) == 13 ? 2 : 1
+     }
+ 
+-    func isSoftLineStart(_ index: Int) -> Bool {
+-        guard index > 0, index < length, Self.breakLength(before: index, in: characters) == 0 else { return false }
+-        return lines.line(at: index).range.location == index
++    func isSoftLineStart(_ index: Int) -> Bool { softLineY(index) != nil }
++
++    private func softLineY(_ index: Int) -> CGFloat? {
++        guard index > 0, index < length else { return nil }
++        let row = lines.line(at: index)
++        return row.range.location == index && Self.breakLength(before: index, in: characters) == 0 ? row.rect.minY : nil
+     }
+ 
+     private func line(at index: Int, upstream: Bool) -> TextEditorLine? {
+-        if length == 0 || (index >= length && Self.breakLength(before: length, in: characters) > 0) { return nil }
+-        return lines.line(at: upstream && isSoftLineStart(index) ? index - 1 : min(index, length - 1))
++        let end = length
++        if end == 0 || (index >= end && Self.breakLength(before: end, in: characters) > 0) { return nil }
++        return lines.line(at: upstream && index > 0 && index < end && Self.breakLength(before: index, in: characters) == 0 ? index - 1 : min(index, end - 1))
+     }
+ 
+     func paragraphRange(at index: Int) -> NSRange {
+@@ -210,75 +202,74 @@ extension LoomTextEditor {
+     }
+ 
+     func caretRectInContainer(at proposed: Int, upstream: Bool = false) -> CGRect {
+-        let length = self.length
+         let index = min(max(0, proposed), length)
+-        if upstream, isSoftLineStart(index) {
+-            let line = lines.line(at: index - 1).rect
+-            return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
+-        }
+-        if index == length, length == 0 || Self.breakLength(before: length, in: characters) > 0 {
++        guard let row = line(at: index, upstream: upstream) else {
+             let line = lines.lastEmptyLine
+             var empty = lines.emptyLine(typingAttributes)
+             if line.width > 0 { empty.width = line.width }
+             return CGRect(x: line.minX + empty.caretX(caretWidth: caretWidth), y: length == 0 ? 0 : line.minY,
+                           width: caretWidth, height: lines.lineHeight(typingAttributes))
+         }
+-        let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
+         let x: CGFloat
+-        if let bidi = bidiLine(in: whole), bidi.holdsCaret(at: index) {
++        if upstream, index == NSMaxRange(row.range), index < length {
++            let edge = row.typeset.flatMap { $0.cell(at: NSMaxRange($0.range) - 1)?.end }
++            x = min(edge ?? lines.trailingX(at: index - 1), row.rect.maxX - caretWidth)
++        } else if let bidi = bidiLine(in: row), bidi.holdsCaret(at: index) {
+             x = upstream ? bidi.caret(index).secondary : bidi.caret(index).primary
+-        } else if index < length {
+-            x = line.minX + lines.glyphOrigin(at: index).x
+         } else {
+-            x = lines.trailingX(at: index - 1)
++            x = index < length ? row.rect.minX + lines.glyphOrigin(at: index).x : lines.trailingX(at: index - 1)
+         }
+-        return CGRect(x: x, y: line.minY, width: caretWidth, height: line.height)
++        return CGRect(x: x, y: row.rect.minY, width: caretWidth, height: row.rect.height)
+     }
+ 
+-    public func index(at point: CGPoint) -> Int {
+-        indexInContainer(at: inContainer(point))
+-    }
++    public func index(at point: CGPoint) -> Int { hitInContainer(at: inContainer(point)).index }
+ 
+     private func inContainer(_ point: CGPoint) -> CGPoint {
+         CGPoint(x: point.x - textInset.width, y: point.y - textOriginY)
+     }
+ 
+-    func indexInContainer(at point: CGPoint) -> Int {
+-        guard length > 0 else { return 0 }
+-        if point.y < 0 { return 0 }
+-        if point.y >= lines.used.maxY { return length }
++    private func hitInContainer(at point: CGPoint, checkingAffinity: Bool = false) -> (index: Int, character: Int, upstream: Bool) {
++        let storage = lines.text, length = storage.length
++        guard length > 0, point.y >= 0 else { return (0, 0, false) }
+         let empty = lines.lastEmptyLine
+-        if !empty.isEmpty, point.y >= empty.minY { return length }
++        if point.y >= lines.used.maxY || (!empty.isEmpty && point.y >= empty.minY) { return (length, length, false) }
+         let hit = lines.hit(point)
+-        guard hit.character < length else { return length }
+-        let text = characters
+-        if text.character(at: hit.character) == 10 { return hit.character }
++        guard hit.character < length else { return (length, length, false) }
++        let text: NSString = (storage as? NSMutableAttributedString)?.mutableString ?? (storage.string as NSString)
++        let end = hit.character + 1, start = end - Self.breakLength(before: end, in: text)
++        if start < end { return (start, start, checkingAffinity && hitIsUpstream(inContainer: point, at: start, bidi: nil)) }
+         let line = lines.line(at: hit.character)
+-        if let bidi = bidiLine(in: line), let index = bidi.index(at: point.x, from: line.used.minX, to: line.used.maxX, text: text, frame: lines.frame) {
+-            return index
++        if let bidi = bidiLine(in: line), let index = bidi.index(at: point.x, from: line.used.minX, to: line.used.maxX, text: text, frame: { part in
++            guard let row = line.typeset, NSIntersectionRange(part, line.range) == part else { return self.lines.frame(of: part) }
++            return row.extent(of: part.moved(row.range.location - line.range.location)).map { CGRect(x: $0.minX, y: line.used.minY, width: $0.maxX - $0.minX, height: line.used.height) }
++        }) {
++            return (index, hit.character, checkingAffinity && hitIsUpstream(inContainer: point, at: index, bidi: bidi))
+         }
+         let composed = text.rangeOfComposedCharacterSequence(at: hit.character)
+-        return hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
++        let index = hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
++        return (index, hit.character, checkingAffinity && (index <= line.range.location || index >= NSMaxRange(line.range)) && hitIsUpstream(inContainer: point, at: index, bidi: nil))
+     }
+ 
+     func characterIndex(at point: CGPoint) -> Int {
+-        let index = self.index(at: point)
+-        guard index > 0, index < length else { return index }
+-        return lines.hit(inContainer(point)).character
++        let hit = hitInContainer(at: inContainer(point))
++        return hit.index > 0 && hit.index < length ? hit.character : hit.index
+     }
+ 
+     func hitIsUpstream(_ point: CGPoint, _ index: Int) -> Bool {
+-        let at = inContainer(point), caret = caretRectInContainer(at: index), other = caretRectInContainer(at: index, upstream: true)
+-        return isSoftLineStart(index) ? at.y < caret.minY : abs(at.x - other.minX) < abs(at.x - caret.minX)
++        hitIsUpstream(inContainer: inContainer(point), at: index, bidi: line(at: index, upstream: false).flatMap(bidiLine))
++    }
++
++    private func hitIsUpstream(inContainer point: CGPoint, at index: Int, bidi: LoomBidiLine?) -> Bool {
++        if let y = softLineY(index) { return point.y < y }
++        guard let bidi, bidi.holdsCaret(at: index) else { return false }
++        let caret = bidi.caret(index)
++        return abs(point.x - caret.secondary) < abs(point.x - caret.primary)
+     }
+ 
+     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {
+         guard proposedRange.location != NSNotFound else { return nil }
+         let range = clamp(proposedRange)
+-        if range.length == 0 {
+-            return (caretRect(at: range.location), range)
+-        }
+-        guard let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
++        guard range.length > 0, let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
+             return (caretRect(at: range.location), NSRange(location: range.location, length: 0))
+         }
+         return (first.box.offsetBy(dx: textInset.width, dy: textOriginY), NSIntersectionRange(first.range, range))
+diff --git a/Tests/LoomUIPortableTests/PortableTextEditorTests.swift b/Tests/LoomUIPortableTests/PortableTextEditorTests.swift
+index fa4a7c309526e67e636c796cbe11524060ab779d..b51e647ddbfda009e4ff3d0da170e74e29df5d70 100644
+--- a/Tests/LoomUIPortableTests/PortableTextEditorTests.swift
++++ b/Tests/LoomUIPortableTests/PortableTextEditorTests.swift
+@@ -428,6 +428,33 @@ final class PortableTextEditorTests: XCTestCase {
+         }
+     }
+ 
++    func testTheCaretAtTheEndOfAWrappedHebrewLineIsOnTheLeft() throws {
++        editor.setAttributedText(NSAttributedString(string: String(repeating: "א", count: 100), attributes: editor.typingAttributes))
++        let end = try XCTUnwrap(editor.editedText.lines.dropFirst().first?.range.location)
++        let letter = try XCTUnwrap(editor.lines.segments(of: NSRange(location: end - 1, length: 1)).first)
++        XCTAssertEqual(editor.caretRectInContainer(at: end, upstream: true).minX, letter.bounds.minX, accuracy: 0.01)
++    }
++
++    func testShiftUpSelectsTheWholeCRLFFromAnEmptyLine() {
++        editor.setAttributedText(NSAttributedString(string: "abc\r\n\r\n", attributes: editor.typingAttributes))
++        editor.select(NSRange(location: 7, length: 0))
++        XCTAssertTrue(key("up", .shift, expecting: .selection(NSRange(location: 5, length: 2))))
++    }
++
++    func testVerticalMovementKeepsTheNearCaretWhereDirectionsMeet() throws {
++        for (text, start, end, keys) in [("abc x\nabc שלום def", 4, 14, ["down", "pagedown"]), ("abc שלום def\nabc x", 17, 8, ["up", "pageup"])] {
++            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
++            let letter = try XCTUnwrap(editor.lines.segments(of: NSRange(location: end - 1, length: 1)).first).bounds
++            for name in keys {
++                editor.select(NSRange(location: start, length: 0))
++                editor.verticalGoal = CGPoint(x: letter.minX + letter.width * 0.2, y: editor.caretRectInContainer(at: start).midY)
++                XCTAssertTrue(key(name, expecting: .selection(NSRange(location: end, length: 0))))
++                XCTAssertEqual(editor.caretRect(at: end).minX, letter.minX + editor.textInset.width, accuracy: 1, name)
++                XCTAssertTrue(key("right", expecting: .selection(NSRange(location: end - 1, length: 0))))
++            }
++        }
++    }
++
+     func testAClickPutsTheCaretBesideTheLetterWhereDirectionsMeet() {
+         for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def", "one two three four five six שלום עולם seven eight nine ten טוב"] {
+             editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))

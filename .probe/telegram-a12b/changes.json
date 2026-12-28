@@ -1,0 +1,46 @@
+{
+  "3428": {
+    "Sources/LoomUI/Portable/TextEditorPointer.swift": [
+      "a5b2bccba695e1a4b49d453ab55d8fa1a0b5d933",
+      "833833512d17351a576beca57b785aad485436f0"
+    ],
+    "Sources/LoomUI/Portable/TextEditorSelection.swift": [
+      "3d199dcb6a41dd0b306306ee7741613b1d2c5b73",
+      "ab83f1306f343d538bdc59df556405c3c8256fe1"
+    ],
+    "Tests/LoomUIPortableTests/PortableTextEditorTests.swift": [
+      "fa4a7c309526e67e636c796cbe11524060ab779d",
+      "b51e647ddbfda009e4ff3d0da170e74e29df5d70"
+    ]
+  },
+  "3435": {
+    "Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift": [
+      "ba476e92cd5d00284f2dd9262be878ccffb78304",
+      "ef7e13e8cd4395fabb29e3903a6cbfccabd44288"
+    ],
+    "Sources/LoomCore/RowMotionLayers.swift": [
+      "07e989b8da0fdc808695d043532b035e2db3df8b",
+      "a1ea783763254c739d201afda244101eb1bd4823"
+    ],
+    "Sources/LoomCoreAnimationCA/HostedKeyframes.swift": [
+      "b31aee805483ed053fe49de0c68466b917ef90e6",
+      "7c3922998ebb476908746c22449a3a666b882daa"
+    ],
+    "Sources/LoomUI/Portable/PortableRowMotion.swift": [
+      "4f875f1cd6534849cf4331b60f70076865c29a14",
+      "1b754ab08299af65aac7272a58ae37c75205ed9e"
+    ],
+    "Sources/LoomUI/Renderer/Flights.swift": [
+      "24df92e6d2cca58afff46b75559257de251433fa",
+      "7af9e2072ca378b43d362a13226054203aedcefa"
+    ],
+    "Sources/LoomUI/Renderer/RowMoves.swift": [
+      "b41471771f8a93d222e1d9ea977ac22bd1e92b5e",
+      "89a663e3e0dd08681388ae63788819d8fef2d2b7"
+    ],
+    "Tests/LoomUIPortableTests/RowMotionLayersTests.swift": [
+      "847c7f1c065242fc5f1f5465f2805b7021cce681",
+      "1ecafdab31595bbdd21f5aba3298b224b7903710"
+    ]
+  }
+}
