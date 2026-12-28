@@ -2105,6 +2105,18 @@ public final class LoomRuntime {
         return true
     }
 
+    func canRealizeButtonRow(in list: Element) -> Bool {
+        let body = nodes[Int(list.node)].children
+        guard !hasLazyRowResources, body.count == 1, let id = body.first else { return false }
+        let button = nodes[Int(id)]
+        guard button.kind == .button, !button.props.contains(where: {
+            [.focusable, .accessibilityRole].contains($0.key) || [.hidden, .disabled].contains($0.key) && $0.value != .constant(.bool(false))
+        }) else { return false }
+        if trust == .app { return true }
+        guard exceeded == nil, maximumElements - liveElements >= 2 + button.children.count else { return false }
+        return button.children.allSatisfy { nodes[Int($0)].kind == .text && nodes[Int($0)].children.isEmpty }
+    }
+
     @discardableResult
     public func realize(_ e: Element, row i: Int) -> Element? {
         guard !isPreparingLazyRowResource, let count = e.lazyRows?.count, i >= 0, i < count,

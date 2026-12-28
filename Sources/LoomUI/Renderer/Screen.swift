@@ -2945,9 +2945,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private static let tabKinds = Field.kinds.union([.timePicker])
 
     var hasMultipleFields: Bool {
-        if tabStops(keeping: nil, fieldsOnly: true).count > 1 { return true }
+        func hasPair() -> Bool {
+            LoomFocusTraversal.order(in: runtime, keeping: nil, isInteractive: { _ in false }).count > 1
+        }
+        if hasPair() { return true }
         session.realizeAllRows(containing: Self.tabKinds)
-        return tabStops(keeping: nil, fieldsOnly: true).count > 1
+        return hasPair()
     }
 
     private func spot(_ e: Element, _ field: Field, _ p: CGPoint) -> FieldSpot {
@@ -3837,12 +3840,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func tab(back: Bool, fieldsOnly: Bool = false) {
         session.realizeAllRows(containing: Self.tabKinds)
         let current = painter.field?.element ?? painter.timeEntry?.element ?? focused
-        let stops = tabStops(keeping: current, fieldsOnly: fieldsOnly)
-        if !fieldsOnly, let current, let at = stops.firstIndex(where: { $0 === current }), at == (back ? 0 : stops.count - 1),
-           sequence(first: self, next: \.parent).contains { $0.handsOverFocus?(self, back) == true } { return }
-        guard let next = LoomFocusTraversal.next(in: stops, after: current, forward: !back) else { return }
-        focusControl(next)
+        guard takeKeyboard(back: back, after: current, fieldsOnly: fieldsOnly) else { return }
         if !fieldsOnly, let field = painter.field, let e = field.element, !Field.takesKeys(e) { selectAllText(in: field) }
+    }
+
+    func takeKeyboard(back: Bool, after current: Element? = nil, fieldsOnly: Bool = false, releasing source: Screen? = nil) -> Bool {
+        guard let next = LoomFocusTraversal.step(in: runtime, after: current, forward: !back, fieldsOnly: fieldsOnly, handOver: {
+            sequence(first: self, next: \.parent).contains { $0.handsOverFocus?(self, back) == true }
+        }) else { return false }
+        source?.releaseKeyboard()
+        focusControl(next.element)
+        if next.element.kind == .button, next.element.parent?.parent?.isLazy == true { session.keptElements = keptElements }
+        return true
     }
 
     public func focusControl(_ next: Element) {

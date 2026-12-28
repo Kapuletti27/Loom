@@ -2,17 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-enum KeyboardFocus {
-    static func stops(at e: Element) -> Bool {
-        !e.style.disabled && (Field.takes(e) || e.kind == .timePicker || e.isInteractive)
-    }
-}
-
 extension Screen {
-    func tabStops(keeping current: Element?, fieldsOnly: Bool = false) -> [Element] {
-        LoomFocusTraversal.order(in: runtime, keeping: current) { !fieldsOnly && KeyboardFocus.stops(at: $0) }.filter { $0 === current || KeyboardFocus.stops(at: $0) }
-    }
-
     var focusRing: (frame: CGRect, radius: CGFloat)? {
         focused.flatMap { LoomFocusTraversal.ring(around: $0, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) } }
     }

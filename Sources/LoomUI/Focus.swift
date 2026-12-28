@@ -3,12 +3,9 @@ import LoomCore
 
 extension LoomView {
     var isPassivePreview: Bool {
-        var parent = superview
-        while let view = parent {
-            if (view as? LoomNativeContainerView)?.surface?.passive == true { return true }
-            parent = view.superview
+        sequence(first: self as LoomPlatformView, next: \.superview).dropFirst().contains {
+            ($0 as? LoomNativeContainerView)?.surface?.passive == true
         }
-        return false
     }
 
     func focusables(keeping kept: Element? = nil) -> [Element] {
@@ -24,48 +21,52 @@ extension LoomView {
     }
 
     public func moveFocus(forward: Bool) {
-        let items = focusables(keeping: focused)
-        if let next = LoomFocusTraversal.next(in: items, after: focused, forward: forward) { focus(next) }
+        guard !isPassivePreview,
+              let next = LoomFocusTraversal.step(in: runtime, after: focused, forward: forward, isInteractive: isInteractive) else { return }
+        if next.built {
+            let previous = focused, responder = window?.firstResponder
+            update(force: true)
+            guard focused === previous, window?.firstResponder === responder,
+                  !next.element.style.disabled, LoomFocusTraversal.isVisible(next.element, in: runtime, forTab: true) else { return }
+        }
+        focus(next.element)
     }
 
     public func focus(_ e: Element?) {
-        let request = FocusPlan.request(e, isPassive: isPassivePreview)
-        if request == .ignore { return }
-        let announces = focused !== e && window?.firstResponder === self
+        guard FocusPlan.request(e, isPassive: isPassivePreview) != .ignore else { return }
+        let previous = focused
+        let announces = previous !== e && window?.firstResponder === self
         focused = e
-        defer { publishFocusedField() }
-        guard let e else {
+        let keepsRing = e.flatMap(takeFirstResponder(for:))
+        guard focused === e else { return }
+        if let e, keepsRing == true {
+            scrollIntoView(e)
+            drawFocusRing(around: e)
+            if announces, window?.firstResponder === self, readsSensitive || !accessibilityElements.isEmpty,
+               let ax = accessibilityFocusedUIElement as? LoomAccessibilityElement { focusAnnouncer(ax) }
+        } else if e != nil, keepsRing == nil {
+            guard let previous, LoomFocusTraversal.isVisible(previous, in: runtime, forTab: false) else { return focus(nil) }
+            focused = previous
+            return placeFocusRing()
+        } else {
             focusRing.isHidden = true
-            return
+            if e != nil { focusRing.removeFromSuperlayer() }
         }
-        guard takeFirstResponder(for: e) else {
-            focusRing.isHidden = true
-            focusRing.removeFromSuperlayer()
-            return
-        }
-        revealFocused()
-        if announces, window?.firstResponder === self, readsSensitive || !accessibilityElements.isEmpty,
-           let ax = accessibilityFocusedUIElement as? LoomAccessibilityElement { focusAnnouncer(ax) }
+        publishFocusedField()
     }
 
     func holdsFirstResponder(for e: Element) -> Bool {
         FocusPlan.holdsResponder(e, input: focusedInputElement, viewResponds: window?.firstResponder === self)
     }
 
-    func takeFirstResponder(for e: Element) -> Bool {
+    func takeFirstResponder(for e: Element) -> Bool? {
         let target = FocusPlan.responder(for: e, control: { keyFieldResponder($0) ?? materializedInput($0)?.responder }, field: textField(for:))
-        switch target {
+        let accepted = switch target {
         case let .control(responder): window?.makeFirstResponder(responder)
         case let .field(field): window?.makeFirstResponder(field)
         case .view: window?.makeFirstResponder(self)
         }
-        return target.keepsRing
-    }
-
-    func revealFocused() {
-        guard let e = focused else { return }
-        scrollIntoView(e)
-        drawFocusRing(around: e)
+        return accepted == false ? nil : target.keepsRing
     }
 
     func drawFocusRing(around e: Element) {

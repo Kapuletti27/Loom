@@ -241,23 +241,42 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertNil(LoomFocusTraversal.ring(around: clear, in: runtime))
     }
 
-    func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {
+    private func view(_ rows: [Int], betweenButtons: Bool = false) throws -> (LoomRuntime, () -> Void) {
+        let list = #"ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\(r.id)") } } }"#
+        let content = betweenButtons ? #"VStack { Button("Before") {}.id("before") \#(list).frame(height: 96) Button("After") {}.id("after") }"# : list
         let source = """
         state rows = map(range(100), i => ["id": i, "title": "Row \\(i)"])
         on rename(i) { rows[i].title = "Renamed" }
-        ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\\(r.id)") } } }
+        \(content)
         """
-        func view(_ rows: [Int]) throws -> (LoomRuntime, () -> Void) {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LayoutEngine(measurer: FixedMeasurer())
-            let layout = { [size] in
-                _ = runtime.flush()
-                engine.layout(runtime.root, in: size)
-            }
-            layout()
-            for row in rows { runtime.realize(runtime.lazyForEaches[0], row: row) }
-            layout()
-            return (runtime, layout)
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LayoutEngine(measurer: FixedMeasurer())
+        let layout = { [size] in
+            _ = runtime.flush()
+            engine.layout(runtime.root, in: size)
         }
+        layout()
+        for row in rows { runtime.realize(runtime.lazyForEaches[0], row: row) }
+        layout()
+        return (runtime, layout)
+    }
+
+    func testTabEntersTheUnbuiltEndsOfAButtonList() throws {
+        let runtime = try view([50], betweenButtons: true).0
+        let stops = order(runtime)
+        XCTAssertEqual(stops.map { $0.style.id }, ["before", "r50", "after"])
+        for (current, forward, id) in [(stops.first, true, "r0"), (stops.last, false, "r99")] {
+            let next = try XCTUnwrap(LoomFocusTraversal.step(in: runtime, after: current, forward: forward, handOver: { true }))
+            XCTAssertEqual(next.element.style.id, id)
+            XCTAssertTrue(next.built)
+            XCTAssertEqual(runtime.flush().realizedRows.count, 1)
+            XCTAssertNil(LoomFocusTraversal.step(in: runtime, after: current, forward: !forward, handOver: { true }))
+            let wrapped = LoomFocusTraversal.step(in: runtime, after: current, forward: !forward)
+            XCTAssertTrue(wrapped?.element === (forward ? stops.last : stops.first))
+        }
+        XCTAssertEqual(order(runtime).map { $0.style.id }, ["before", "r0", "r50", "r99", "after"])
+    }
+
+    func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {
         func ids(_ runtime: LoomRuntime) -> [String] { order(runtime).map { $0.style.id } }
         XCTAssertEqual(ids(try view([5, 6, 7, 4, 3, 2]).0), ["r2", "r3", "r4", "r5", "r6", "r7"])
         var (runtime, layout) = try view(Array(0...4))
