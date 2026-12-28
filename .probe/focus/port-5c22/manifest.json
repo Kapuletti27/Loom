@@ -1,0 +1,72 @@
+{
+  "repository": "TelegramMessenger/Loom",
+  "base": "76bad87e2e3adab60a61ed7de56a36101eb74cf2",
+  "head": "5c222adda12d070c1db48aa6eb65b62ca1d5fc55",
+  "tree": "5b70d4df5cf9420be6d81c7b7cf961504d887e73",
+  "original": "9fdd0ee0dfb81a06bbd444a8ec1da6a1c4e99bf199060fbaeddb566ca089e8e3",
+  "rebased": "8927e75727ea9443e4c71e9eef032533af452af5635a1e12eaf769b333abe39a",
+  "counts": [
+    217,
+    221
+  ],
+  "delta": {
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": -9,
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": -20,
+    "Sources/LoomCore/FocusTraversal.swift": 16,
+    "Sources/LoomCore/Runtime.swift": 12,
+    "Sources/LoomUI/Focus.swift": -3,
+    "Sources/LoomUI/Renderer/DesktopStage.swift": -18,
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": -10,
+    "Sources/LoomUI/Renderer/Screen.swift": 9,
+    "Tests/LoomTests/FocusTraversalTests.swift": 19,
+    "Sources/LoomUI/Mac/LoomView.swift": 0
+  },
+  "blobs": {
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+      "47eff46dd8795a6a820d661b6278368082bc26af",
+      "80221d0ec2dd41f16e0b9497966335a080a39b6e"
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+      "232b86d78c58c5cfc0fc32c80dab6844b9db546e",
+      "c649a5f4c59513c5cd6db5a1cd38e81bf97bfecc"
+    ],
+    "Sources/LoomCore/FocusTraversal.swift": [
+      "6363cc0b236ebf77225937e002e06112b23ff492",
+      "1a28e7a4615b175bdcd2209316e391677daf07ca"
+    ],
+    "Sources/LoomCore/Runtime.swift": [
+      "3baa900002d38bfb382c96db8cf7de3a2aa80f5f",
+      "21395ff1bd8ccee2393cee263440e0873b4b8669"
+    ],
+    "Sources/LoomUI/Focus.swift": [
+      "691e4682fa61cb297f42e985408f033da36e78cc",
+      "f3f8a0e1b0349b722d41dc576ebf1ca642ab4303"
+    ],
+    "Sources/LoomUI/Renderer/DesktopStage.swift": [
+      "7ff86ae88c35bc6decad0124848823fff633c9d3",
+      "667dd9a8bb4b7bf66b72a2b9a4fae183cdd77e8a"
+    ],
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+      "dcb85a2b2c08046b2a3cbaee0c70ab7d0fceac7d",
+      "7c82f9d0f8d75b6f42b009432bbc91c5500eb799"
+    ],
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      "82e2a2ce1171783dda607655cc315f07a9c1d008",
+      "6445d22a3c432b2773959cbbb639e609394fc98f"
+    ],
+    "Tests/LoomTests/FocusTraversalTests.swift": [
+      "d5291e33d3c391ff92cb87c8f6abef7d707405cc",
+      "b3c7cdcc8293243cd7123b825f7a6f4d1f22de04"
+    ],
+    "Sources/LoomUI/Mac/LoomView.swift": [
+      "6a8e2a119ececb3c9e1dd52b2c0dd473e880136d",
+      "c236558ad21bbb231e5796299816781f35b6bb26"
+    ]
+  },
+  "upstream": {
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      "696044edb120246e7013aceb28d28c4e053234a6",
+      "82e2a2ce1171783dda607655cc315f07a9c1d008"
+    ]
+  }
+}
