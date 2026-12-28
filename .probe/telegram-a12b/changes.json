@@ -1,0 +1,88 @@
+{
+  "3428": {
+    "Sources/LoomUI/Portable/TextEditorPointer.swift": [
+      "a5b2bccba695e1a4b49d453ab55d8fa1a0b5d933",
+      "833833512d17351a576beca57b785aad485436f0"
+    ],
+    "Sources/LoomUI/Portable/TextEditorSelection.swift": [
+      "3d199dcb6a41dd0b306306ee7741613b1d2c5b73",
+      "d34dbb2a526248a1234f1f989694225168fb8aaf"
+    ],
+    "Tests/LoomUIPortableTests/PortableTextEditorTests.swift": [
+      "fa4a7c309526e67e636c796cbe11524060ab779d",
+      "a64660ee5034d3cd51436d496f5f65c98337efe9"
+    ]
+  },
+  "3433": {
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+      "47eff46dd8795a6a820d661b6278368082bc26af",
+      "de962a8df848cfb612f06f8e5996da76aac0bc6d"
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+      "232b86d78c58c5cfc0fc32c80dab6844b9db546e",
+      "bb734b024322ead30e0f5863ae77dbd052f4f144"
+    ],
+    "Sources/LoomCore/FocusTraversal.swift": [
+      "6363cc0b236ebf77225937e002e06112b23ff492",
+      "1a28e7a4615b175bdcd2209316e391677daf07ca"
+    ],
+    "Sources/LoomCore/Runtime.swift": [
+      "3baa900002d38bfb382c96db8cf7de3a2aa80f5f",
+      "21395ff1bd8ccee2393cee263440e0873b4b8669"
+    ],
+    "Sources/LoomUI/Focus.swift": [
+      "691e4682fa61cb297f42e985408f033da36e78cc",
+      "f3f8a0e1b0349b722d41dc576ebf1ca642ab4303"
+    ],
+    "Sources/LoomUI/Mac/LoomView.swift": [
+      "6a8e2a119ececb3c9e1dd52b2c0dd473e880136d",
+      "c236558ad21bbb231e5796299816781f35b6bb26"
+    ],
+    "Sources/LoomUI/Renderer/DesktopStage.swift": [
+      "7ff86ae88c35bc6decad0124848823fff633c9d3",
+      "667dd9a8bb4b7bf66b72a2b9a4fae183cdd77e8a"
+    ],
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+      "dcb85a2b2c08046b2a3cbaee0c70ab7d0fceac7d",
+      "7c82f9d0f8d75b6f42b009432bbc91c5500eb799"
+    ],
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      "82e2a2ce1171783dda607655cc315f07a9c1d008",
+      "7bc965eecd9f9b81fa85c665b7fa1f5f2e930624"
+    ],
+    "Tests/LoomTests/FocusTraversalTests.swift": [
+      "d5291e33d3c391ff92cb87c8f6abef7d707405cc",
+      "b3c7cdcc8293243cd7123b825f7a6f4d1f22de04"
+    ]
+  },
+  "3435": {
+    "Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift": [
+      "ba476e92cd5d00284f2dd9262be878ccffb78304",
+      "ef7e13e8cd4395fabb29e3903a6cbfccabd44288"
+    ],
+    "Sources/LoomCore/RowMotionLayers.swift": [
+      "07e989b8da0fdc808695d043532b035e2db3df8b",
+      "5b460de0746dea0d2073a1e30d15328b9aaf433a"
+    ],
+    "Sources/LoomCoreAnimationCA/HostedKeyframes.swift": [
+      "b31aee805483ed053fe49de0c68466b917ef90e6",
+      "e65f7bb2f0d21f8eddee0c488e20c32b918d90a4"
+    ],
+    "Sources/LoomUI/Portable/PortableRowMotion.swift": [
+      "4f875f1cd6534849cf4331b60f70076865c29a14",
+      "00b2b7db56ea83446825e0b8220f6429d33d40ee"
+    ],
+    "Sources/LoomUI/Renderer/Flights.swift": [
+      "24df92e6d2cca58afff46b75559257de251433fa",
+      "9434189cecc4a9fe9df4dae90af99e5140021064"
+    ],
+    "Sources/LoomUI/Renderer/RowMoves.swift": [
+      "b41471771f8a93d222e1d9ea977ac22bd1e92b5e",
+      "1884724d138e20e7889db87ca22423b8edfe674b"
+    ],
+    "Tests/LoomUIPortableTests/RowMotionLayersTests.swift": [
+      "847c7f1c065242fc5f1f5465f2805b7021cce681",
+      "1ecafdab31595bbdd21f5aba3298b224b7903710"
+    ]
+  }
+}
