@@ -8,18 +8,22 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
 
-    private func press(_ screen: Screen, _ keys: String...) -> [String] {
+    private func press(_ screen: Screen, _ keys: String..., draw: Bool = true, advancing: Bool = false) -> [String] {
         events = []
         for key in keys {
             let parts = key.split(separator: "+").map(String.init)
             let modifiers: UInt32 = parts.count > 1 ? 1 : 0
             if screen.editing || !screen.takes(parts[parts.count - 1], modifiers: modifiers) { screen.key(parts[parts.count - 1], modifiers: modifiers) }
-            screen.frame(size, scale: 1, time: 0)
+            if advancing { time += 1 }
+            if draw { screen.frame(advancing ? screen.size : size, scale: 1, time: advancing ? time : 0) }
         }
         return events
     }
 
-    private func focusedID(_ screen: Screen) -> String? { screen.focused?.style.id }
+    private func focusedID(_ screen: Screen, after keys: String..., includingField: Bool = false) -> String? {
+        for key in keys { _ = press(screen, key) }
+        return includingField && screen.editing ? screen.painter.field?.element?.style.id : screen.focused?.style.id
+    }
 
     func testTabVisitsControlsAndFieldsInDocumentOrder() throws {
         let screen = try open("""
@@ -35,14 +39,9 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             Toggle(isOn: $on).id("toggle")
         }
         """)
-        var visited: [String?] = []
-        for _ in 0..<6 {
-            _ = press(screen, "tab")
-            visited.append(screen.editing ? "field" : focusedID(screen))
-        }
+        let visited = (0..<6).map { _ in focusedID(screen, after: "tab", includingField: true) }
         XCTAssertEqual(visited, ["button", "field", "row", "inner", "toggle", "button"])
-        _ = press(screen, "shift+tab")
-        XCTAssertEqual(focusedID(screen), "toggle")
+        XCTAssertEqual(focusedID(screen, after: "shift+tab"), "toggle")
         _ = press(screen, "shift+tab", "shift+tab", "shift+tab")
         XCTAssertTrue(screen.editing)
         XCTAssertNil(screen.focused)
@@ -119,8 +118,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertEqual(first.frame.height, 46)
         XCTAssertEqual(first.frame.width, 106)
         XCTAssertEqual(first.radius, 9)
-        _ = press(screen, "tab")
-        XCTAssertEqual(focusedID(screen), "last")
+        XCTAssertEqual(focusedID(screen, after: "tab"), "last")
         XCTAssertEqual(try XCTUnwrap(screen.focusRing).frame.maxY, 103)
         screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: 300, precise: false)
         XCTAssertNil(screen.focusRing)
@@ -139,8 +137,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertNotNil(screen.focused)
         screen.click(CGPoint(x: 100, y: 25))
         XCTAssertNil(screen.focused)
-        _ = press(screen, "tab", "tab")
-        XCTAssertEqual(focusedID(screen), "gone")
+        XCTAssertEqual(focusedID(screen, after: "tab", "tab"), "gone")
         screen.change(0) { $0.set("shown", .bool(false)) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertNil(screen.focused)
@@ -154,42 +151,25 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             Rect().fillWidth().fillHeight().onTap { }.id("second")
         }.frame(width: 200, height: 100)
         """)
-        _ = press(screen, "tab", "tab")
-        XCTAssertEqual(focusedID(screen), "first")
+        XCTAssertEqual(focusedID(screen, after: "tab", "tab"), "first")
         screen.change(0) { $0.set("page", .int(1)) }
         screen.frame(size, scale: 1, time: 1)
         XCTAssertNil(screen.focused)
-        _ = press(screen, "tab")
-        XCTAssertEqual(focusedID(screen), "second")
+        XCTAssertEqual(focusedID(screen, after: "tab"), "second")
     }
 
-    private func scrollOffset(_ screen: Screen) -> CGFloat {
-        var found: CGFloat = -1
-        screen.change(0) { runtime in
-            if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
-            runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
-        }
-        return found
+    private func scrollOffset(_ screen: Screen, after key: String, count: Int = 1, settle: Int = 0) -> CGFloat? {
+        for _ in 0..<count { _ = press(screen, key) }
+        for _ in 0..<settle { pass(screen) }
+        return LoomFocusTraversal.firstScroll(in: screen.runtime.root)?.scrollOffset.y
     }
 
     func testSpaceScrollsAPageWithoutAFocusedControl() throws {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 40).id("top"); Rect().frame(width: 100, height: 600) } }.frame(width: 200, height: 100)
         """)
-        let offset = { self.scrollOffset(screen) }
-        var time = 0.0
-        func settle() {
-            for _ in 0..<2 {
-                time += 1
-                screen.frame(size, scale: 1, time: time)
-            }
-        }
-        _ = press(screen, "space")
-        settle()
-        XCTAssertEqual(offset(), 76)
-        _ = press(screen, "shift+space")
-        settle()
-        XCTAssertEqual(offset(), 0)
+        XCTAssertEqual(scrollOffset(screen, after: "space", settle: 2), 76)
+        XCTAssertEqual(scrollOffset(screen, after: "shift+space", settle: 2), 0)
     }
 
     func testTabStopsAtAColorPickerWithAHandlerAsOnTheMac() throws {
@@ -200,8 +180,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             ColorPicker(color: tint).frame(width: 100, height: 40).onTap { emit("tap") }.id("tapped")
         }
         """)
-        _ = press(screen, "tab")
-        XCTAssertEqual(focusedID(screen), "tapped")
+        XCTAssertEqual(focusedID(screen, after: "tab"), "tapped")
         XCTAssertEqual(press(screen, "space"), ["tap"])
     }
 
@@ -209,15 +188,44 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { for i in range(10) { Rect().frame(width: 100, height: 40).onTap { } } } }.frame(width: 200, height: 100)
         """)
-        let offset = { self.scrollOffset(screen) }
-        _ = press(screen, "tab", "tab")
-        XCTAssertEqual(offset(), 0)
-        _ = press(screen, "tab")
-        XCTAssertEqual(offset(), 28)
-        _ = press(screen, "tab", "tab", "tab")
-        XCTAssertEqual(offset(), 148)
-        _ = press(screen, "shift+tab", "shift+tab")
-        XCTAssertEqual(offset(), 112)
+        XCTAssertEqual(scrollOffset(screen, after: "tab", count: 2), 0)
+        XCTAssertEqual(scrollOffset(screen, after: "tab"), 28)
+        XCTAssertEqual(scrollOffset(screen, after: "tab", count: 3), 148)
+        XCTAssertEqual(scrollOffset(screen, after: "shift+tab", count: 2), 112)
+    }
+
+    private let pickList = #"ScrollView { List(spacing: 0) { for i in range(200) key i { Button("Pick") { emit("pick", i) }.frame(height: 32).disabled(false).hidden(false) } } }"#
+
+    func testShiftTabActivatesTheLastVirtualButton() throws {
+        let screen = try open(#"VStack(spacing: 0) { \#(pickList).frame(height: 60) Button("After") {}.id("after") }"#)
+        XCTAssertEqual(focusedID(screen, after: "shift+tab"), "after")
+        XCTAssertNil(try XCTUnwrap(screen.runtime.lazyForEaches.first?.lazyRows)[199])
+        XCTAssertEqual(press(screen, "shift+tab", "shift+tab", "tab", draw: false), [])
+        XCTAssertTrue(screen.session.keptElements.contains { $0 === screen.focused })
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(press(screen, "space", "enter"), ["pick 199", "pick 199"])
+    }
+
+    func testShiftTabHonorsAFieldRedirectInsteadOfAlsoFocusingTheButton() throws {
+        let search = #"SearchField("A").id("a").frame(height: 30).onFocus { if !responder { emit("redirect") } }"#
+        let field = #"TextField("B").id("b").frame(height: 30)"#
+        for virtual in [false, true] {
+            let control = virtual ? "\(pickList).frame(height: 40)" : #"Button("Pick") { emit("pick") }.id("plain").frame(height: 40)"#
+            let screen = try open("VStack(spacing: 0) { \(field) \(control) \(search) }")
+            let b = try element(screen, "b")
+            XCTAssertTrue(screen.focus(on: "a"))
+            if virtual { XCTAssertNil(try XCTUnwrap(screen.runtime.lazyForEaches.first?.lazyRows)[199]) }
+            screen.hear { [unowned screen] name, _ in
+                if name == "redirect" { screen.focusControl(b) }
+            }
+            screen.key("tab", modifiers: 1)
+            XCTAssertTrue(screen.painter.field?.element === b)
+            XCTAssertNil(screen.focused)
+            pass(screen, 0)
+            XCTAssertTrue(screen.painter.field?.element === b)
+            XCTAssertNil(screen.focused)
+            XCTAssertNil(screen.focusRing)
+        }
     }
 
     func testAScreenReaderSeesTheFocusedControl() throws {
@@ -297,13 +305,8 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     }
 
     func testGlassControlsTakeTheSameKeys() throws {
-        let supported = GlassSetting.supported
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        defer {
-            GlassSetting.requested = nil
-            GlassSetting.supported = supported
-        }
+        hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
+        hold(GlassSetting.supported, { true }) { GlassSetting.supported = $0 }
         let size = CGSize(width: 400, height: 300)
         let screen = try Screen(document: LoomCompiler.compile("""
         state on = false
@@ -323,27 +326,17 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         }
         screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        var time = 0.0
-        func press(_ keys: String...) -> [String] {
-            events = []
-            for key in keys {
-                if !screen.takes(key, modifiers: 0) { screen.key(key, modifiers: 0) }
-                time += 1
-                screen.frame(size, scale: 1, time: time)
-            }
-            return events
-        }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertGreaterThan(sent, 0)
-        XCTAssertEqual(press("tab", "space", "enter"), ["switch true", "switch false"])
-        XCTAssertEqual(press("tab", "right", "right", "left"), ["step 1", "step 2", "step 1"])
-        XCTAssertEqual(press("tab", "space", "right"), ["tab 2"])
+        XCTAssertEqual(press(screen, "tab", "space", "enter", advancing: true), ["switch true", "switch false"])
+        XCTAssertEqual(press(screen, "tab", "right", "right", "left", advancing: true), ["step 1", "step 2", "step 1"])
+        XCTAssertEqual(press(screen, "tab", "space", "right", advancing: true), ["tab 2"])
         let tabs = try XCTUnwrap(screen.focused)
         XCTAssertNotNil(screen.painter.glassControl(tabs))
         XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Three"])
         let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
         XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
-        XCTAssertEqual(press("tab", "space"), ["glass"])
+        XCTAssertEqual(press(screen, "tab", "space", advancing: true), ["glass"])
         XCTAssertNil(screen.glassPull)
         XCTAssertTrue(screen.painter.swells.isEmpty)
         let segment = CGPoint(x: control.midX, y: control.midY)
@@ -441,8 +434,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         let child = try open("ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) { Button(\"Press\") { emit(\"pressed\") }.id(\"button\").frame(width: 200, height: 40); Text(\"Copyable\").onLink { }.id(\"text\") } }.fillWidth().fillHeight()")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
-        _ = press(child, "tab")
-        XCTAssertEqual(focusedID(child), "button")
+        XCTAssertEqual(focusedID(child, after: "tab"), "button")
         let text = try XCTUnwrap(child.hit(CGPoint(x: 10, y: 45)) { $0.style.id == "text" }?.element)
         let point = CGPoint(x: text.frame.minX + 10, y: text.frame.midY)
         for key in ["enter", "space"] {
@@ -491,8 +483,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             TimePicker(time: ["hours": 9, "minutes": 5]).frame(width: 120, height: 30).id("time").onChange { emit("time", newValue.hours) }
         }
         """)
-        _ = press(screen, "tab")
-        XCTAssertEqual(focusedID(screen), "button")
+        XCTAssertEqual(focusedID(screen, after: "tab"), "button")
         _ = press(screen, "tab")
         XCTAssertNil(screen.focused)
         XCTAssertTrue(screen.editing)
@@ -517,14 +508,12 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         events = []
         screen.type("1")
         XCTAssertEqual(events, ["time 9 1"])
-        _ = press(screen, "tab")
+        XCTAssertEqual(focusedID(screen, after: "tab"), "after")
         XCTAssertFalse(screen.editing)
-        XCTAssertEqual(focusedID(screen), "after")
         _ = press(screen, "shift+tab")
         XCTAssertTrue(screen.editing)
-        _ = press(screen, "shift+tab")
+        XCTAssertEqual(focusedID(screen, after: "shift+tab"), "before")
         XCTAssertFalse(screen.editing)
-        XCTAssertEqual(focusedID(screen), "before")
     }
 
     func testLeftAndRightChooseASegmentAndStopAtTheEnds() throws {

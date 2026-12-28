@@ -1084,7 +1084,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         setTheme(context.theme, force: true, rebuilds: true)
         guard let e = focused else { return }
         if e === restored { _ = takeFirstResponder(for: e) }
-        if !focusRing.isHidden { drawFocusRing(around: e) }
+        if !focusRing.isHidden { placeFocusRing(install: true) }
     }
 
     func syncShaderLibrary() {

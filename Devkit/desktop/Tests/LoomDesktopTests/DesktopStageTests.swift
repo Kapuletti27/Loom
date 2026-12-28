@@ -7120,13 +7120,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(info.events, ["shown", "hidden"])
     }
 
-    private struct Walk {
-        let window: LoomViewWindow
-        let stage: DesktopStage
-        let views: [String: LoomView]
-    }
+    private typealias Walk = [String: LoomView]
+    private typealias WalkDocument = (stops: [String], frame: CGRect, accepts: Bool, through: Bool)
 
-    private func walk(_ documents: [(stops: [String], frame: CGRect, accepts: Bool, through: Bool)], size: CGSize = CGSize(width: 600, height: 400)) throws -> Walk {
+    private func walk(_ documents: [WalkDocument], at id: String, hidden: String? = nil, size: CGSize = CGSize(width: 600, height: 400)) throws -> Walk {
         let window = LoomViewWindow(size: size)
         var views: [String: LoomView] = [:]
         for document in documents {
@@ -7142,53 +7139,49 @@ final class DesktopStageTests: LayerWindowTestCase {
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
         for _ in 0 ..< 3 { stage.draw(in: size) }
-        return Walk(window: window, stage: stage, views: views)
+        if let hidden {
+            views[hidden]?.isHidden = true
+            for _ in 0 ..< 3 { stage.draw(in: size) }
+        }
+        let view = try XCTUnwrap(views[id])
+        window.makeFirstResponder(view)
+        try XCTUnwrap(view.surface as? Screen).focusControl(try XCTUnwrap(view.element(id: id)))
+        XCTAssertEqual(holder(views), id)
+        return views
     }
 
     private func holder(_ walk: Walk) -> String? {
-        walk.views.lazy.compactMap { $0.value.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.painter.field?.element ?? $0.focused)?.style.id }
+        walk.values.lazy.compactMap { $0.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.painter.field?.element ?? $0.focused)?.style.id }
     }
 
-    private func begin(_ walk: Walk, at id: String) throws {
-        let view = try XCTUnwrap(walk.views[id])
-        walk.window.makeFirstResponder(view)
-        try XCTUnwrap(view.surface as? Screen).focusControl(try XCTUnwrap(view.element(id: id)))
-        XCTAssertEqual(holder(walk), id)
-    }
+    private static let appLike: [WalkDocument] = [
+        (["compose"], CGRect(x: 0, y: 0, width: 200, height: 400), false, true),
+        (["query"], CGRect(x: 20, y: 60, width: 150, height: 40), true, false),
+        (["row1", "row2"], CGRect(x: 0, y: 120, width: 200, height: 200), true, false),
+        (["tabbar"], CGRect(x: 0, y: 350, width: 200, height: 50), false, false),
+        (["title"], CGRect(x: 200, y: 0, width: 400, height: 40), false, true),
+        (["message"], CGRect(x: 200, y: 50, width: 400, height: 250), true, false),
+        (["send"], CGRect(x: 200, y: 340, width: 400, height: 60), true, false),
+    ]
 
-    private func appLike() throws -> Walk {
-        try walk([
-            (["compose"], CGRect(x: 0, y: 0, width: 200, height: 400), false, true),
-            (["query"], CGRect(x: 20, y: 60, width: 150, height: 40), true, false),
-            (["row1", "row2"], CGRect(x: 0, y: 120, width: 200, height: 200), true, false),
-            (["tabbar"], CGRect(x: 0, y: 350, width: 200, height: 50), false, false),
-            (["title"], CGRect(x: 200, y: 0, width: 400, height: 40), false, true),
-            (["message"], CGRect(x: 200, y: 50, width: 400, height: 250), true, false),
-            (["send"], CGRect(x: 200, y: 340, width: 400, height: 60), true, false),
-        ])
-    }
-
-    private func tabStops(_ walk: Walk, _ count: Int, shift: Bool = false) throws -> [String] {
+    private func tabStops(_ walk: Walk, _ count: Int, shift: Bool = false, frames: Int = 0) throws -> [String] {
         try (0..<count).map { _ in
             try press("tab", shift ? 1 : 0)
+            for _ in 0 ..< frames { stage.draw(in: CGSize(width: 600, height: 400)) }
             return holder(walk) ?? "none"
         }
     }
 
     func testTabWalksEveryDocumentOfTheWindowInReadingOrderAndShiftTabWalksBack() throws {
-        let walk = try appLike()
-        try begin(walk, at: "compose")
+        let walk = try walk(Self.appLike, at: "compose")
         XCTAssertEqual(["compose"] + (try tabStops(walk, 8)), ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose"])
         XCTAssertEqual((try tabStops(walk, 4, shift: true)), ["send", "message", "title", "tabbar"])
     }
 
     func testDocumentsThatDeclineClicksOrLetThemThroughAreStillWalked() throws {
-        let walk = try appLike()
-        try begin(walk, at: "compose")
-        for _ in 0 ..< 4 { try press("tab") }
-        XCTAssertEqual(holder(walk), "tabbar")
-        try press("tab")
-        XCTAssertEqual(holder(walk), "title")
+        let walk = try walk(Self.appLike, at: "compose")
+        XCTAssertEqual(try tabStops(walk, 4).last, "tabbar")
+        XCTAssertEqual(try tabStops(walk, 1), ["title"])
     }
 
     func testHiddenAndOutsideDocumentsAreSkipped() throws {
@@ -7197,10 +7190,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             (["ghost"], CGRect(x: 100, y: 0, width: 100, height: 100), true, false),
             (["away"], CGRect(x: 900, y: 0, width: 100, height: 100), true, false),
             (["b"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
-        ])
-        walk.views["ghost"]?.isHidden = true
-        for _ in 0 ..< 3 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
-        try begin(walk, at: "a")
+        ], at: "a", hidden: "ghost")
         XCTAssertEqual((try tabStops(walk, 3)), ["b", "a", "b"])
     }
 
@@ -7208,19 +7198,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         let walk = try walk([
             (["field"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false),
             (["next"], CGRect(x: 200, y: 0, width: 100, height: 100), true, false),
-        ])
-        try begin(walk, at: "field")
-        try press("tab")
-        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
-        XCTAssertEqual(holder(walk), "next")
-        try press("tab", 1)
-        for _ in 0 ..< 4 { walk.stage.draw(in: CGSize(width: 600, height: 400)) }
-        XCTAssertEqual(holder(walk), "field")
+        ], at: "field")
+        XCTAssertEqual(try tabStops(walk, 1, frames: 4), ["next"])
+        XCTAssertEqual(try tabStops(walk, 1, shift: true, frames: 4), ["field"])
     }
 
     func testOneDocumentAloneStillCycles() throws {
-        let walk = try walk([(["first", "last"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false)])
-        try begin(walk, at: "first")
+        let walk = try walk([(["first", "last"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false)], at: "first")
         XCTAssertEqual((try tabStops(walk, 3)), ["last", "first", "last"])
     }
 

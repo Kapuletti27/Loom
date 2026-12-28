@@ -1545,44 +1545,33 @@ public final class DesktopStage: LoomWindowSystem {
 
     private var pendingHandOver: (own: Screen, back: Bool, turns: Int)?
 
-    func handOverFocus(from screen: Screen, back: Bool) -> Bool {
-        guard !screen.top.showsMenu, !order.contains(where: { ($0.surface as? Screen)?.showsMenu == true }) else { return false }
-        let own = sequence(first: screen, next: \.parent).first { holder in order.contains { $0.surface === holder } } ?? screen
-        guard walkOrder(keeping: own).count > 1 else { return false }
-        guard screen.painter.field?.element != nil else { return moveFocus(from: own, back: back) }
-        own.releaseKeyboard()
-        pendingHandOver = (own, back, 0)
-        loom_host_redraw()
-        return true
-    }
-
     private func resumeHandOver() {
-        guard var waiting = pendingHandOver else { return }
-        waiting.turns += 1
-        guard waiting.turns >= 3 else {
-            pendingHandOver = waiting
-            return loom_host_redraw()
-        }
+        pendingHandOver?.turns += 1
+        guard let waiting = pendingHandOver else { return }
+        guard waiting.turns >= 3 else { return loom_host_redraw() }
         pendingHandOver = nil
-        if !order.contains(where: { ($0.surface as? Screen)?.holdsKeyboard == true }) { _ = moveFocus(from: waiting.own, back: waiting.back) }
+        if !order.contains(where: { ($0.surface as? Screen)?.holdsKeyboard == true }) { _ = handOverFocus(from: waiting.own, back: waiting.back, resuming: true) }
     }
 
-    private func moveFocus(from own: Screen, back: Bool) -> Bool {
-        let panes = walkOrder(keeping: own)
-        guard panes.count > 1, let at = panes.firstIndex(where: { $0.surface === own }) else { return false }
-        let target = panes[(at + (back ? -1 : 1) + panes.count) % panes.count]
-        guard let next = target.surface as? Screen else { return false }
-        own.releaseKeyboard()
-        return next.takeKeyboard(back: back)
-    }
-
-    private func walkOrder(keeping own: Screen?) -> [LoomView] {
-        return Self.readingOrder(order.compactMap { view -> (view: LoomView, frame: CGRect, top: CGFloat)? in
+    func handOverFocus(from screen: Screen, back: Bool, resuming: Bool = false) -> Bool {
+        guard resuming || !screen.top.showsMenu && !order.contains(where: { ($0.surface as? Screen)?.showsMenu == true }) else { return false }
+        let own = resuming ? screen : sequence(first: screen, next: \.parent).first { holder in order.contains { $0.surface === holder } } ?? screen
+        let panes = Self.readingOrder(order.compactMap { view -> (view: LoomView, frame: CGRect, top: CGFloat)? in
             guard view.isReachable, !view.isHidden, view.superview?.isHidden == false, let pane = view.surface as? Screen, let frame = shownFrame(of: view) else { return nil }
-            let first = pane.tabStops(keeping: nil).first
+            let first = LoomFocusTraversal.order(in: pane.runtime, keeping: nil, isInteractive: \.isInteractive).first
             guard pane === own || first != nil else { return nil }
             return (view, frame, first.map { view.convert(LoomFocusTraversal.absoluteFrame($0), to: nil).minY } ?? frame.minY)
         })
+        guard panes.count > 1 else { return false }
+        if !resuming, screen.painter.field?.element != nil {
+            own.releaseKeyboard()
+            pendingHandOver = (own, back, 0)
+            loom_host_redraw()
+            return true
+        }
+        guard let at = panes.firstIndex(where: { $0.surface === own }) else { return false }
+        let target = panes[(at + (back ? -1 : 1) + panes.count) % panes.count]
+        return (target.surface as? Screen)?.takeKeyboard(back: back, releasing: own) == true
     }
 
     private func shownFrame(of view: LoomView) -> CGRect? {
@@ -2556,12 +2545,5 @@ extension Screen {
     func releaseKeyboard() {
         unfocus()
         for child in nestedScreens { child.releaseKeyboard() }
-    }
-
-    func takeKeyboard(back: Bool) -> Bool {
-        let stops = tabStops(keeping: nil)
-        guard let stop = back ? stops.last : stops.first else { return false }
-        focusControl(stop)
-        return true
     }
 }

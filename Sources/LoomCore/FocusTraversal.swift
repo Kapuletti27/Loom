@@ -5,25 +5,54 @@ public enum LoomFocusTraversal {
     public static let revealMargin: CGFloat = 8
 
     public static func order(in runtime: LoomRuntime, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
-        var out: [Element] = []
+        walk(in: runtime, keeping: kept, forward: nil, isInteractive: isInteractive) { element, _ in element }
+    }
+
+    private static func walk<Stop>(in runtime: LoomRuntime, keeping kept: Element?, forward: Bool?,
+                                   isInteractive: (Element) -> Bool, project: (Element, Int?) -> Stop) -> [Stop] {
+        var stops: [Stop] = []
         func visit(_ e: Element, silent: Bool) {
             if e.style.hidden || e.style.skipsTab { return }
-            let field = e.kind == .textField || e.kind.isFieldInput
             let silent = silent || e.style.accessibilityRole == "none"
-            if e === kept || !e.style.disabled && (field || !silent && isInteractive(e)) {
-                out.append(e)
+            if e === kept || !e.style.disabled && (LoomInputLookup.isInput(e) || !silent && isInteractive(e)) {
+                stops.append(project(e, nil))
                 if !e.style.disabled, e.kind == .button { return }
             }
             if e.kind == .fits || e.isPager {
                 if let chosen = selectedChild(of: e) { visit(chosen, silent: silent) }
             } else if e.lazyRows != nil {
-                for child in e.children.sorted(by: { rowIndex($0) < rowIndex($1) }) { visit(child, silent: silent) }
+                let rows = e.children.sorted { rowIndex($0) < rowIndex($1) }
+                var start = 0
+                for index in 0...rows.count {
+                    let end = index == rows.count ? e.rowCount : rowIndex(rows[index])
+                    if let forward, !silent, start < end { stops.append(project(e, forward ? start : end - 1)) }
+                    if index < rows.count { visit(rows[index], silent: silent) }
+                    start = end + 1
+                }
             } else {
                 for child in e.children { visit(child, silent: silent) }
             }
         }
         visit(runtime.root, silent: false)
-        return out
+        return stops
+    }
+
+    package static func step(in runtime: LoomRuntime, after current: Element?, forward: Bool, fieldsOnly: Bool = false,
+                             handOver: () -> Bool = { false }, isInteractive: (Element) -> Bool = \.isInteractive)
+                             -> (element: Element, built: Bool)? {
+        let stops = walk(in: runtime, keeping: current, forward: fieldsOnly ? nil : forward,
+                         isInteractive: { !fieldsOnly && isInteractive($0) }) { (element: $0, row: $1) }
+        let start = stops.firstIndex { $0.row == nil && $0.element === current } ?? (forward ? -1 : stops.count)
+        for distance in stops.indices {
+            let index = forward ? start + distance + 1 : start - distance - 1
+            if !fieldsOnly, index == (forward ? stops.count : -1), handOver() { return nil }
+            let (item, row) = stops[(index + stops.count) % stops.count]
+            guard let row else { return (item, false) }
+            guard runtime.canRealizeButtonRow(in: item), let realized = runtime.realize(item, row: row) else { continue }
+            if runtime.exceeded == nil, let target = realized.children.first, isInteractive(target) { return (target, true) }
+            runtime.unrealize(item, row: row)
+        }
+        return nil
     }
 
     public static func fields(after control: Element?, in runtime: LoomRuntime) -> ArraySlice<Element> {
@@ -40,8 +69,7 @@ public enum LoomFocusTraversal {
     }
 
     private static func includes(_ child: Element, in parent: Element) -> Bool {
-        if parent.kind == .fits || parent.isPager { return selectedChild(of: parent) === child }
-        return true
+        (parent.kind != .fits && !parent.isPager) || selectedChild(of: parent) === child
     }
 
     package static func isSelected(_ element: Element) -> Bool {
@@ -54,13 +82,10 @@ public enum LoomFocusTraversal {
     }
 
     public static func isVisible(_ element: Element, in runtime: LoomRuntime, forTab: Bool) -> Bool {
-        var child = element
-        while !child.style.hidden {
-            if forTab && child.style.skipsTab { return false }
+        for child in sequence(first: element, next: \.parent) {
+            if child.style.hidden || forTab && child.style.skipsTab { return false }
             if child === runtime.root { return true }
-            guard let parent = child.parent else { return false }
             if !child.kind.isTransparent, let container = child.layoutParent, !includes(child, in: container) { return false }
-            child = parent
         }
         return false
     }
@@ -74,11 +99,9 @@ public enum LoomFocusTraversal {
 
     public static func speaks(_ focused: Element?, inside row: Element, readsSensitive: @autoclosure () -> Bool) -> Bool {
         guard let focused, focused !== row else { return false }
-        for e in sequence(first: focused, next: \.parent) {
-            if e === row { return true }
-            if e.style.hidden || LoomAccessibilityRole.isWithheld(e.style.accessibilityRole, readsSensitive: readsSensitive()) { return false }
-        }
-        return false
+        return focused.nearest {
+            $0 === row || $0.style.hidden || LoomAccessibilityRole.isWithheld($0.style.accessibilityRole, readsSensitive: readsSensitive())
+        } === row
     }
 
     public static func isWithheld(_ e: Element, readsSensitive: Bool) -> Bool {
@@ -115,21 +138,14 @@ public enum LoomFocusTraversal {
     private static func focusFrame(_ e: Element) -> CGRect { e.frameInRoot(from: e.frame) }
 
     package static func reveal(_ e: Element, scroll: (Element, CGFloat) -> Void) {
-        var parent = e.layoutParent
-        while let ancestor = parent {
-            if ancestor.kind.isScroll {
-                let frame = focusFrame(e)
-                let viewport = focusFrame(ancestor)
-                if ancestor.kind == .hscroll {
-                    if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - revealMargin) }
-                    else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + revealMargin) }
-                } else {
-                    let top = viewport.minY + ancestor.contentInsetTop, bottom = viewport.maxY - ancestor.contentInsetBottom
-                    if frame.minY < top { scroll(ancestor, frame.minY - top - revealMargin) }
-                    else if frame.maxY > bottom { scroll(ancestor, frame.maxY - bottom + revealMargin) }
-                }
-            }
-            parent = ancestor.layoutParent
+        for ancestor in sequence(first: e, next: \.layoutParent).dropFirst() where ancestor.kind.isScroll {
+            let frame = focusFrame(e)
+            let viewport = focusFrame(ancestor)
+            let horizontal = ancestor.kind == .hscroll
+            let before = horizontal ? frame.minX - viewport.minX : frame.minY - (viewport.minY + ancestor.contentInsetTop)
+            let after = horizontal ? frame.maxX - viewport.maxX : frame.maxY - (viewport.maxY - ancestor.contentInsetBottom)
+            if before < 0 { scroll(ancestor, before - revealMargin) }
+            else if after > 0 { scroll(ancestor, after + revealMargin) }
         }
     }
 
