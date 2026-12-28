@@ -1,0 +1,211 @@
+{
+  "branch": "verify/focus-ring-76bad87e-9fdd0ee0-mac15-40",
+  "runner": "macos-15-intel",
+  "head": "76bad87e2e3adab60a61ed7de56a36101eb74cf2",
+  "format": "[added, removed, net]. Production = Sources/** only. Request includes the three existing test files. Both exclude Package.swift and the three additional test probes.",
+  "lines": {
+    "production": [
+      135,
+      129,
+      6
+    ],
+    "request_tests": [
+      82,
+      92,
+      -10
+    ],
+    "request": [
+      217,
+      221,
+      -4
+    ]
+  },
+  "per_file": {
+    "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+      13,
+      22
+    ],
+    "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+      38,
+      58
+    ],
+    "Sources/LoomCore/FocusTraversal.swift": [
+      49,
+      33
+    ],
+    "Sources/LoomCore/Runtime.swift": [
+      12,
+      0
+    ],
+    "Sources/LoomUI/Focus.swift": [
+      38,
+      41
+    ],
+    "Sources/LoomUI/Mac/LoomView.swift": [
+      1,
+      1
+    ],
+    "Sources/LoomUI/Renderer/DesktopStage.swift": [
+      19,
+      37
+    ],
+    "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+      0,
+      10
+    ],
+    "Sources/LoomUI/Renderer/Screen.swift": [
+      16,
+      7
+    ],
+    "Tests/LoomTests/FocusTraversalTests.swift": [
+      31,
+      12
+    ]
+  },
+  "expected": {
+    "status": "passed",
+    "commit": "76bad87e2e3adab60a61ed7de56a36101eb74cf2",
+    "mode": "candidate",
+    "patch": "9fdd0ee0dfb81a06bbd444a8ec1da6a1c4e99bf199060fbaeddb566ca089e8e3",
+    "package_patch": "956b3e29006d77e2b39ee913da0a9c8c7c737580f4c69b7c500935198aeccae4",
+    "package_blob": "eded00d2fdc1e503d80bf0424a9583cf0834f657",
+    "fixture": "204010d091a6f35f1170ce206a7861d7bb468f86f418bf7e4b72f2c55bf9c39f",
+    "probe": "152bc0da2841ae25fa4e774f30f4ec1c33154c0ec899f707719f7d7538f9b25a",
+    "probe_blob": "d6cf48ccab37d7dbf4b20b641b461abee38286ed",
+    "focus_blob": "f3f8a0e1b0349b722d41dc576ebf1ca642ab4303",
+    "lines": {
+      "production": [
+        135,
+        129,
+        6
+      ],
+      "request_tests": [
+        82,
+        92,
+        -10
+      ],
+      "request": [
+        217,
+        221,
+        -4
+      ]
+    },
+    "veto_reflow": "50c921624f0eba3be7ffa80e400f13b4cd6521ed77cc4d4fab8b54c0e677d36a"
+  },
+  "packages": {
+    "removed": [
+      "Loom2DPortableTests",
+      "Loom2DTests",
+      "Loom3DPhysicsTests",
+      "Loom3DPortableTests",
+      "Loom3DTests",
+      "LoomAsepriteImportTests",
+      "LoomAssetTests",
+      "LoomAudioMixerTests",
+      "LoomAudioPayloadTests",
+      "LoomAudioTests",
+      "LoomFuzzTests",
+      "LoomGLTFTests",
+      "LoomGameTests",
+      "LoomLanguageServerTests",
+      "LoomLayoutBenchTests",
+      "LoomNavigationTests",
+      "LoomSpellingTests",
+      "LoomToolsPortableTests",
+      "LoomUIPortableTests"
+    ],
+    "retained": [
+      "LoomTests",
+      "LoomUITests"
+    ]
+  },
+  "group_counts": {
+    "core": 12,
+    "detached": 5,
+    "window": 15,
+    "virtual": 5,
+    "veto": 1,
+    "reflow": 2
+  },
+  "selector_sha256": "ffc77f21def309b79bbceab9980ec19636b1e5c5da56f8b6c4cf54bbc6db73a9",
+  "verification": "Two extra AppKit tests check visible, hidden and detached rings after a reflow or context refresh. The candidate remains the 10 files of 9fdd0ee0 against 76bad87e. The root package is narrowed only for these two test targets.",
+  "sha256": {
+    ".github/workflows/focus-appkit.yml": "b18a924512895e9dd6f209f5ddb023163ad1ebd1e719e4064c8d880f80b313ee",
+    ".probe/focus/mac-check/SameResponder.swift": "ac62c6c200a888633a0a49235346b83ee52f3f5d66c8e9b12961d761617aae72",
+    ".probe/focus/mac-focused-package/package.patch": "956b3e29006d77e2b39ee913da0a9c8c7c737580f4c69b7c500935198aeccae4",
+    ".probe/focus/mac-native/audit.py": "ee202b05d02e2de645f5cb3a7c2bd51ff2caac4d91467a145bd985b37200271c",
+    ".probe/focus/mac-native/guard.py": "ac4ceff759c559f33aa74483f928585cb7a9dccbf38b3f0255f1b5531e7281f8",
+    ".probe/focus/mac-native/run.sh": "0b8e7b0c392f5cad46a23778638c4eabc6e8ad55489442ebff0c93782cc1efd2",
+    ".probe/focus/native-parity/VirtualButtonResponderTests.swift": "059aac2460ebc4c0644313e41496d4085006bf5d176d90ac9c4e155a75789582",
+    ".probe/focus/port-76ba/direct-buttons.patch": "9fdd0ee0dfb81a06bbd444a8ec1da6a1c4e99bf199060fbaeddb566ca089e8e3",
+    ".probe/focus/port-76ba/manifest.json": "0cf2dbe62d15ca836218a20132d66d85877dea2ea41971121c88e334911f8f3c",
+    ".probe/focus/reentrant-focus-case/reentrant.patch": "152bc0da2841ae25fa4e774f30f4ec1c33154c0ec899f707719f7d7538f9b25a",
+    ".probe/focus/veto-reflow-28/VetoReflowTests.swift": "50c921624f0eba3be7ffa80e400f13b4cd6521ed77cc4d4fab8b54c0e677d36a"
+  },
+  "tree": "ce1263daad256de69211acfec9698689dd29c9f6",
+  "selectors": {
+    "core": [
+      "LoomTests.FocusTraversalTests/testAButtonInAPinnedHeaderHasItsRingWhereTheHeaderIsDrawnAndNeedsNoScrolling",
+      "LoomTests.FocusTraversalTests/testAHiddenOrRemovedViewHasNoRing",
+      "LoomTests.FocusTraversalTests/testAlternativeSelectionAndTabOptOutAreIndependent",
+      "LoomTests.FocusTraversalTests/testControlsInsideATappableRowFollowTheRow",
+      "LoomTests.FocusTraversalTests/testFocusedFieldUsesItsOwnIdOrTheNearestNamedAncestor",
+      "LoomTests.FocusTraversalTests/testPagerUsesTheSelectedPageEvenThroughARepeatingGroup",
+      "LoomTests.FocusTraversalTests/testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent",
+      "LoomTests.FocusTraversalTests/testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated",
+      "LoomTests.FocusTraversalTests/testShiftTabVisitsTheRowsAndTheirControlsInReverse",
+      "LoomTests.FocusTraversalTests/testTabEntersTheUnbuiltEndsOfAButtonList",
+      "LoomTests.FocusTraversalTests/testTheRingFollowsTheFramesAHostDraws",
+      "LoomTests.FocusTraversalTests/testViewsHiddenFromScreenReadersAreNotTabStops"
+    ],
+    "detached": [
+      "LoomUITests.FocusTests/testTabCyclesControlsAndSpaceActivates",
+      "LoomUITests.KeyRoutingTests/testDismissingTheFocusedButtonReleasesFocus",
+      "LoomUITests.KeyRoutingTests/testHidingTheFocusedButtonReleasesFocus",
+      "LoomUITests.KeyRoutingTests/testResizingReleasesFocusOnlyWhenTheAlternativeChanges",
+      "LoomUITests.KeyRoutingTests/testTabActivatesOnlyTheChosenViewThatFitsAlternative"
+    ],
+    "window": [
+      "LoomUITests.FloatingLayoutTests/testPreviewLeavesKeysFocusAndHitsWithTheWindow",
+      "LoomUITests.FocusableOptOutTests/testAScreenReaderIsToldAboutEachFocusChange",
+      "LoomUITests.FocusableOptOutTests/testClearingFocusOnKeyboardEntryWinsOverThePendingButton",
+      "LoomUITests.FocusableOptOutTests/testEnteringAFieldInsideARowIsNotAnnouncedAsTheRow",
+      "LoomUITests.FocusableOptOutTests/testFocusChangesNameTheRowsThatScrollingCreated",
+      "LoomUITests.FocusableOptOutTests/testKeysRunTheRowAndEachControlInsideItSeparately",
+      "LoomUITests.FocusableOptOutTests/testTabSkipsDisabledViewsAndMovesOnFromOneThatBecameDisabled",
+      "LoomUITests.FocusableOptOutTests/testTabSkipsOptedOutControls",
+      "LoomUITests.InteractionTests/testFocusRingFollowsTheFocusedButtonThroughScrollingAndReflow",
+      "LoomUITests.InteractionTests/testTabRevealsTheFocusedButtonThroughNestedScrollViews",
+      "LoomUITests.ListScrollTests/testARowInUseStaysWhenItsListScrollsAway",
+      "LoomUITests.PagerTests/testKeyboardFocusStaysOnTheSelectedPage",
+      "LoomUITests.ScrollTargetsTests/testAFocusedButtonIsRevealedBetweenTheContentInsets",
+      "LoomUITests.TextInputResponderTests/testAutofocusAndTabSkipDisabledTextInputs",
+      "LoomUITests.TextInputResponderTests/testContextRefreshLeavesFocusAndScrollWhereTheUserPutThem"
+    ],
+    "virtual": [
+      "LoomUITests.VirtualButtonResponderTests/testAnUpdateThatHandsOffTheResponderCancelsThePendingReveal",
+      "LoomUITests.VirtualButtonResponderTests/testLayoutAloneDoesNotInstallARingAndClearingFocusKeepsItHidden",
+      "LoomUITests.VirtualButtonResponderTests/testLogicalFocusChangeDuringLayoutWinsWithTheSameResponder",
+      "LoomUITests.VirtualButtonResponderTests/testRefreshingTheContextRestoresTheVisibleVirtualFocusRing",
+      "LoomUITests.VirtualButtonResponderTests/testTabAndBacktabRevealBothVirtualEndsInsideTheInsets"
+    ],
+    "veto": [
+      "LoomUITests.VirtualButtonResponderTests/testRefusedResponderTransferDoesNotMoveFocusOrScrollToRow199"
+    ],
+    "reflow": [
+      "LoomUITests.VetoReflowTests/testVetoDuringForcedUpdateKeepsTheRingOnTheOriginalButton",
+      "LoomUITests.VetoReflowTests/testVetoRemovingTheOriginalButtonClearsFocusAndHidesTheRing"
+    ]
+  },
+  "test_source_blobs": {
+    "Tests/LoomUITests/RendererTests.swift": "b9a778aa81d7437ec25466f2a639acbcb4a684d8",
+    "Tests/LoomUITests/KeyRoutingTests.swift": "654e6f49a94650db932abf4f55301821f4b33b4d",
+    "Tests/LoomUITests/TextInputResponderTests.swift": "8fb65a94735c86e4a21838528cd586f90d96eae2",
+    "Tests/LoomUITests/PagerTests.swift": "d778964fa47e767655f89f407c78e3db4e591a44",
+    "Tests/LoomUITests/InteractionTests.swift": "d2ce402a4ee38aef5d92e15a283d7e0a94556693",
+    "Tests/LoomUITests/ScrollTargetsTests.swift": "2ebe2b9c09d188fd63e2fadbaaaa555d2c53b7e6",
+    "Tests/LoomUITests/ListScrollTests.swift": "470393901be6da1d457775bd292172f9c1b4c787",
+    "Tests/LoomUITests/FloatingLayoutTests.swift": "e84ea768fc8bd7a65e416b9b3f79ea1ef9ee09d8"
+  },
+  "machine": "x86_64"
+}
