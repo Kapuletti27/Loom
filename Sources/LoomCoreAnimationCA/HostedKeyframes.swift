@@ -428,23 +428,24 @@ public final class LoomRowMotion {
     public func begin<Host: LoomRowMotionHost>(view: Host?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], targets: (Host, CALayer) -> [AnyHashable: Target]) {
         guard batch.begin(), let view, !view.isRescaling, let root = view.layer else { return }
         let targets = targets(view, root)
-        if !targets.isEmpty {
-            let margins = view.renderMargins
-            if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) { view.renderMargins = (margins.create, raised) }
-        }
+        guard !targets.isEmpty else { return }
+        batch.captured.reserveCapacity(targets.count)
+        let margins = view.renderMargins
+        if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) { view.renderMargins = (margins.create, raised) }
         for (id, target) in targets {
-            func frames(_ layers: [CALayer]) -> [ObjectIdentifier: CGRect] {
-                layers.reduce(into: [:]) { $0[ObjectIdentifier($1)] = Self.frame(of: $1, presented: true, in: root) }
-            }
-            let drawn = target.hostedView == nil ? target.layers.filter {
-                LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: $0 === target.layers.first)
-            } : []
             var inner: [ObjectIdentifier: CGFloat] = [:]
-            if target.hostedView == nil, reshaping.contains(id) {
-                let motion = Self.innerMotion(presented: true, root: root)
-                for layer in target.layers { motion.capture(layer, into: &inner) }
+            var drawn: [ObjectIdentifier: CGRect] = [:]
+            if target.hostedView == nil {
+                if reshaping.contains(id) {
+                    let motion = Self.innerMotion(presented: true, root: root)
+                    for layer in target.layers { motion.capture(layer, into: &inner) }
+                }
+                for layer in target.layers where LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: layer === target.layers.first) {
+                    drawn[ObjectIdentifier(layer)] = Self.frame(of: layer, presented: true, in: root)
+                }
             }
-            batch.captured[id] = LoomRowCapture(frame: target.frame, wasClipping: target.isClipping, drawnFrames: frames(drawn), nativeFrames: frames(target.natives), inner: inner)
+            let natives = target.natives.reduce(into: [ObjectIdentifier: CGRect]()) { $0[ObjectIdentifier($1)] = Self.frame(of: $1, presented: true, in: root) }
+            batch.captured[id] = LoomRowCapture(frame: target.frame, wasClipping: target.isClipping, drawnFrames: drawn, nativeFrames: natives, inner: inner)
             if removing.contains(id) { batch.images[id] = Self.snapshot(target, root: root, in: view) }
         }
     }
