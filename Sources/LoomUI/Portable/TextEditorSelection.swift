@@ -104,8 +104,7 @@ extension LoomTextEditor {
     }
 
     func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {
-        let range = selection
-        let origin = extending || range.length == 0 ? head : (down ? NSMaxRange(range) : range.location)
+        let origin = extending ? head : (down ? max(anchor, head) : min(anchor, head))
         let caret = caretRectInContainer(at: origin, upstream: isUpstream(at: origin))
         let next = down ? caret.maxY + 1 : caret.minY - 1
         var point = CGPoint(x: verticalGoal?.x ?? caret.minX, y: next)
@@ -118,8 +117,8 @@ extension LoomTextEditor {
             point.y = down ? min(lines.used.maxY - 1, max(next, start + distance)) : max(0, min(next, start - distance))
         }
         verticalGoal = point
-        let index = indexInContainer(at: point)
-        pendingUpstream = isSoftLineStart(index) && point.y < caretRectInContainer(at: index).minY
+        let (index, bidi) = hitInContainer(at: point)
+        pendingUpstream = hitIsUpstream(inContainer: point, at: index, bidi: bidi)
         return index
     }
 
@@ -210,55 +209,49 @@ extension LoomTextEditor {
     }
 
     func caretRectInContainer(at proposed: Int, upstream: Bool = false) -> CGRect {
-        let length = self.length
         let index = min(max(0, proposed), length)
-        if upstream, isSoftLineStart(index) {
-            let line = lines.line(at: index - 1).rect
-            return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
-        }
-        if index == length, length == 0 || Self.breakLength(before: length, in: characters) > 0 {
+        guard let row = line(at: index, upstream: upstream) else {
             let line = lines.lastEmptyLine
             var empty = lines.emptyLine(typingAttributes)
             if line.width > 0 { empty.width = line.width }
             return CGRect(x: line.minX + empty.caretX(caretWidth: caretWidth), y: length == 0 ? 0 : line.minY,
                           width: caretWidth, height: lines.lineHeight(typingAttributes))
         }
-        let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
         let x: CGFloat
-        if let bidi = bidiLine(in: whole), bidi.holdsCaret(at: index) {
+        if upstream, index == NSMaxRange(row.range), index < length {
+            let edge = row.typeset.flatMap { $0.cell(at: NSMaxRange($0.range) - 1)?.end }
+            x = min(edge ?? lines.trailingX(at: index - 1), row.rect.maxX - caretWidth)
+        } else if let bidi = bidiLine(in: row), bidi.holdsCaret(at: index) {
             x = upstream ? bidi.caret(index).secondary : bidi.caret(index).primary
-        } else if index < length {
-            x = line.minX + lines.glyphOrigin(at: index).x
         } else {
-            x = lines.trailingX(at: index - 1)
+            x = index < length ? row.rect.minX + lines.glyphOrigin(at: index).x : lines.trailingX(at: index - 1)
         }
-        return CGRect(x: x, y: line.minY, width: caretWidth, height: line.height)
+        return CGRect(x: x, y: row.rect.minY, width: caretWidth, height: row.rect.height)
     }
 
     public func index(at point: CGPoint) -> Int {
-        indexInContainer(at: inContainer(point))
+        hitInContainer(at: inContainer(point)).index
     }
 
     private func inContainer(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x - textInset.width, y: point.y - textOriginY)
     }
 
-    func indexInContainer(at point: CGPoint) -> Int {
-        guard length > 0 else { return 0 }
-        if point.y < 0 { return 0 }
-        if point.y >= lines.used.maxY { return length }
+    private func hitInContainer(at point: CGPoint) -> (index: Int, bidi: LoomBidiLine?) {
+        guard length > 0, point.y >= 0 else { return (0, nil) }
+        if point.y >= lines.used.maxY { return (length, nil) }
         let empty = lines.lastEmptyLine
-        if !empty.isEmpty, point.y >= empty.minY { return length }
+        if !empty.isEmpty, point.y >= empty.minY { return (length, nil) }
         let hit = lines.hit(point)
-        guard hit.character < length else { return length }
+        guard hit.character < length else { return (length, nil) }
         let text = characters
-        if text.character(at: hit.character) == 10 { return hit.character }
+        if text.character(at: hit.character) == 10 { return (hit.character, nil) }
         let line = lines.line(at: hit.character)
         if let bidi = bidiLine(in: line), let index = bidi.index(at: point.x, from: line.used.minX, to: line.used.maxX, text: text, frame: lines.frame) {
-            return index
+            return (index, bidi)
         }
         let composed = text.rangeOfComposedCharacterSequence(at: hit.character)
-        return hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
+        return (hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location, nil)
     }
 
     func characterIndex(at point: CGPoint) -> Int {
@@ -268,17 +261,20 @@ extension LoomTextEditor {
     }
 
     func hitIsUpstream(_ point: CGPoint, _ index: Int) -> Bool {
-        let at = inContainer(point), caret = caretRectInContainer(at: index), other = caretRectInContainer(at: index, upstream: true)
-        return isSoftLineStart(index) ? at.y < caret.minY : abs(at.x - other.minX) < abs(at.x - caret.minX)
+        hitIsUpstream(inContainer: inContainer(point), at: index, bidi: line(at: index, upstream: false).flatMap(bidiLine))
+    }
+
+    private func hitIsUpstream(inContainer point: CGPoint, at index: Int, bidi: LoomBidiLine?) -> Bool {
+        if isSoftLineStart(index) { return point.y < lines.line(at: index).rect.minY }
+        guard let bidi, bidi.holdsCaret(at: index) else { return false }
+        let caret = bidi.caret(index)
+        return abs(point.x - caret.secondary) < abs(point.x - caret.primary)
     }
 
     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {
         guard proposedRange.location != NSNotFound else { return nil }
         let range = clamp(proposedRange)
-        if range.length == 0 {
-            return (caretRect(at: range.location), range)
-        }
-        guard let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
+        guard range.length > 0, let first = lines.segments(of: NSIntersectionRange(lines.line(at: range.location).range, range)).first else {
             return (caretRect(at: range.location), NSRange(location: range.location, length: 0))
         }
         return (first.box.offsetBy(dx: textInset.width, dy: textOriginY), NSIntersectionRange(first.range, range))

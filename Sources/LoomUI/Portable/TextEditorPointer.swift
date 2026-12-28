@@ -23,8 +23,20 @@ extension LoomTextEditor {
             takeFocus()
             if composition != nil, inputMethodTakes(event) { return true }
             unmark()
-            beginSelecting(event, at: point)
-            return true
+            dragGranularity = event.clickCount >= 3 ? .paragraph : event.clickCount == 2 ? .word : .character
+            let target = dragTarget(at: point)
+            let extending = event.eventModifiers.contains(.shift)
+            if dragGranularity != .character {
+                dragOrigin = target
+                setSelection(target, user: true)
+            } else if !extending, pointInSelection(point) {
+                pendingDrag = (event, selection, target.location)
+                dragOrigin = nil
+            } else {
+                dragOrigin = extending ? NSRange(location: anchor, length: 0) : target
+                if !extending { pendingUpstream = hitIsUpstream(point, target.location) }
+                move(target.location, extending: extending)
+            }
         case .primaryDragged:
             if let pending = pendingDrag {
                 let start = location(of: pending.event)
@@ -40,8 +52,11 @@ extension LoomTextEditor {
             autoscrollWithinBounds(toward: point)
             LoomDragScroll.scroller.stop()
             if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
-            extendSelection(from: origin, to: point)
-            return true
+            let target = dragTarget(at: point)
+            let start = min(origin.location, target.location)
+            let end = max(NSMaxRange(origin), NSMaxRange(target))
+            (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
+            finishSelection(from: origin, user: true)
         case .primaryUp:
             if composition != nil { _ = inputMethodTakes(event) }
             if let pending = pendingDrag {
@@ -51,51 +66,18 @@ extension LoomTextEditor {
             }
             LoomDragScroll.scroller.stop()
             dragOrigin = nil
-            return true
         default:
             return false
         }
+        return true
     }
 
-    private func beginSelecting(_ event: LoomInputEvent, at point: CGPoint) {
-        let index = self.index(at: point)
-        let extending = event.eventModifiers.contains(.shift)
-        switch event.clickCount {
-        case 2:
-            dragGranularity = .word
-            let word = wordRange(at: characterIndex(at: point))
-            dragOrigin = word
-            setSelection(word, user: true)
-        case 3...:
-            dragGranularity = .paragraph
-            let paragraph = paragraphRange(at: index)
-            dragOrigin = paragraph
-            setSelection(paragraph, user: true)
-        default:
-            dragGranularity = .character
-            if !extending, pointInSelection(point) {
-                pendingDrag = (event, selection, index)
-                dragOrigin = nil
-                return
-            }
-            dragOrigin = NSRange(location: extending ? anchor : index, length: 0)
-            if !extending { pendingUpstream = hitIsUpstream(point, index) }
-            move(index, extending: extending)
-        }
-    }
-
-    private func extendSelection(from origin: NSRange, to point: CGPoint) {
-        let index = self.index(at: point)
-        let target: NSRange
+    private func dragTarget(at point: CGPoint) -> NSRange {
         switch dragGranularity {
-        case .character: target = NSRange(location: index, length: 0)
-        case .word: target = wordRange(at: characterIndex(at: point))
-        case .paragraph: target = paragraphRange(at: index)
+        case .character: NSRange(location: index(at: point), length: 0)
+        case .word: wordRange(at: characterIndex(at: point))
+        case .paragraph: paragraphRange(at: index(at: point))
         }
-        let start = min(origin.location, target.location)
-        let end = max(NSMaxRange(origin), NSMaxRange(target))
-        (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
-        finishSelection(from: origin, user: true)
     }
 
     func setFocused(_ value: Bool) {

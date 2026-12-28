@@ -428,6 +428,27 @@ final class PortableTextEditorTests: XCTestCase {
         }
     }
 
+    func testTheCaretAtTheEndOfAWrappedHebrewLineIsOnTheLeft() throws {
+        editor.setAttributedText(NSAttributedString(string: String(repeating: "א", count: 100), attributes: editor.typingAttributes))
+        let end = try XCTUnwrap(editor.editedText.lines.dropFirst().first?.range.location)
+        let letter = try XCTUnwrap(editor.lines.segments(of: NSRange(location: end - 1, length: 1)).first)
+        XCTAssertEqual(editor.caretRectInContainer(at: end, upstream: true).minX, letter.bounds.minX, accuracy: 0.01)
+    }
+
+    func testVerticalMovementKeepsTheNearCaretWhereDirectionsMeet() {
+        for (text, start, end, keys) in [("abc x\nabc שלום def", 4, 14, ["down", "pagedown"]), ("abc שלום def\nabc x", 17, 8, ["up", "pageup"])] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            let letter = editor.lines.segments(of: NSRange(location: end - 1, length: 1))[0].bounds
+            for name in keys {
+                editor.select(NSRange(location: start, length: 0))
+                editor.verticalGoal = CGPoint(x: letter.minX + letter.width * 0.2, y: editor.caretRectInContainer(at: start).midY)
+                XCTAssertTrue(key(name, expecting: .selection(NSRange(location: end, length: 0))))
+                XCTAssertEqual(editor.caretRect(at: end).minX, letter.minX + editor.textInset.width, accuracy: 1, name)
+                XCTAssertTrue(key("right", expecting: .selection(NSRange(location: end - 1, length: 0))))
+            }
+        }
+    }
+
     func testAClickPutsTheCaretBesideTheLetterWhereDirectionsMeet() {
         for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def", "one two three four five six שלום עולם seven eight nine ten טוב"] {
             editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
