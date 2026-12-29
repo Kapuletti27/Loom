@@ -12,7 +12,7 @@ env:
   SOURCE: 6884dfa840d54df5a4e3afb10adeebb278990d31
   GITLINK: 0632493b11fe8f18b3ade96536981f67b4f494f7
   IOS: ab2c2ee06f717e6dbec69c5429e68085cc60f389
-  TOOL: 35eaf0ed6542b0371b0825ec7fbd6ffba816735f
+  TOOL: 2e4cd58adfba81b5db0024893ae01696b30131b7
   GIT_TERMINAL_PROMPT: '0'
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
@@ -58,7 +58,7 @@ jobs:
           path: probe
           persist-credentials: false
           sparse-checkout: experiments/4163/linux-memory
-      - name: Recheck 44 fixtures and qualify the actual 8 GiB max / 3 GiB high policy
+      - name: Recheck 52 tests and qualify the actual 8 GiB max / 3 GiB high policy
         working-directory: probe
         timeout-minutes: 5
         run: |
@@ -195,6 +195,9 @@ jobs:
         timeout-minutes: 210
         run: |
           set -euo pipefail
+          # 52525766628 exhausted this step on the first trial. The pinned
+          # probe now reserves 95 min per compile, 3 per control and 14
+          # for overhead. Expired trials do not supply elapsed build times.
           # Run 52496863917 built the full baseline successfully but used
           # 7420 s including setup; the old 7200 s guard stopped before
           # either trial. Allow 135 min of the 355-min job budget while
@@ -219,7 +222,7 @@ jobs:
           baseline="$(realpath packages/TelegramHost/.build/debug/Telegram)"
           test -x "$baseline"
           candidate=""
-          # An OOM/no-build trial must not be reported as a launched app.
+          # An OOM/timeout/no-build trial must not be reported as a launched app.
           if test -f "$RUNNER_TEMP/cold4163/scratch/last-build.json"; then
             candidate="$(/usr/bin/python3 -B - "$RUNNER_TEMP/cold4163/scratch" <<'PYTHON'
           import json, os, sys
