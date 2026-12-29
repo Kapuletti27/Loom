@@ -1,0 +1,41 @@
+name: Linux memory measurement qualification (telegram-macos 4163)
+on:
+  push:
+    branches: [experiment/linux-memory-scheduling-4163]
+    paths: ['.github/workflows/qualify-linux-memory-4163.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check standard hosted Linux worker
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          uname -srmo
+          systemd-run --version
+          python3 --version
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core):'
+          free -b
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: 8c73b45a72ef13bc2c1988945beda280b91ee682
+          persist-credentials: false
+          sparse-checkout: experiments/4163/linux-memory
+      - name: Verify pinned code and run fixture tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8c73b45a72ef13bc2c1988945beda280b91ee682
+          python3 -B -m unittest discover -s experiments/4163/linux-memory -v
+      - name: Verify memory peak, isolation and exit status in two transient services
+        run: |
+          set -euo pipefail
+          python3 -B experiments/4163/linux-memory/qualify.py "$RUNNER_TEMP/tg4163"
