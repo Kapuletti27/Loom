@@ -1,0 +1,171 @@
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -656,5 +656,70 @@
+     pub driver_info: String,
+ }
+ 
++
++/// Numeric counters for a disposable sample run in the diagnostic build.
++#[allow(missing_docs)]
++pub mod sample_costs {
++    use std::{
++        sync::{OnceLock, atomic::{AtomicU64, Ordering::Relaxed}},
++        time::{Duration, Instant},
++    };
++
++    const WIDTH: usize = 62;
++    const TIMES: usize = 11;
++    static COUNTS: [AtomicU64; WIDTH] = [const { AtomicU64::new(0) }; WIDTH];
++
++    fn enabled() -> bool {
++        static ACTIVE: OnceLock<bool> = OnceLock::new();
++        *ACTIVE.get_or_init(|| {
++            if std::env::var("TG_SAMPLE_COSTS").as_deref() != Ok("1") {
++                return false;
++            }
++            let _ = std::thread::Builder::new().name("sample-counters".to_string()).spawn(|| {
++                loop {
++                    std::thread::sleep(Duration::from_secs(1));
++                    let values: [u64; WIDTH] = std::array::from_fn(|index| COUNTS[index].load(Relaxed));
++                    eprintln!("TG_SAMPLE_TOTAL {values:?}");
++                }
++            }).expect("sample reporter");
++            true
++        })
++    }
++
++    #[cfg(target_os = "linux")]
++    fn thread_us() -> u64 {
++        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++        // SAFETY: clock_gettime writes one timespec into a live, aligned value.
++        let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
++        assert_eq!(ok, 0);
++        t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1_000
++    }
++
++    #[cfg(not(target_os = "linux"))]
++    fn thread_us() -> u64 { 0 }
++
++    pub fn count(slot: usize, n: u64) {
++        if enabled() {
++            COUNTS[slot].fetch_add(n, Relaxed);
++        }
++    }
++
++    pub struct Event(usize, Instant, u64);
++    impl Drop for Event {
++        fn drop(&mut self) {
++            let wall = self.1.elapsed().as_micros() as u64;
++            let cpu = thread_us().saturating_sub(self.2);
++            COUNTS[self.0 + 40].fetch_add(wall, Relaxed);
++            COUNTS[self.0 + 40 + TIMES].fetch_add(cpu, Relaxed);
++        }
++    }
++    pub fn begin(slot: usize) -> Option<Event> {
++        enabled().then(|| {
++            COUNTS[slot].fetch_add(1, Relaxed);
++            Event(slot, Instant::now(), thread_us())
++        })
++    }
++}
++
+ #[cfg(test)]
+ mod text_bg_cull_tests;
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3071,6 +3071,7 @@
+             #[cfg(feature = "profiler")]
+             let clock = clock.clone();
+             move |request_frame_options| {
++                let _sample_frame = crate::sample_costs::begin(0);
+                 let _stage = crate::enter_frame_stage(crate::FrameStage::Frame);
+                 #[cfg(feature = "profiler")]
+                 let (_foreground_turn, window_id) = {
+@@ -3220,7 +3221,9 @@
+                 if !next_frame_callbacks.borrow().is_empty() {
+                     handle
+                         .update(&mut cx, |_, window, cx| {
++                            let _sample_next = crate::sample_costs::begin(1);
+                             let pending_next_frame_callbacks = window.next_frame_callbacks.take();
++                            crate::sample_costs::count(27, pending_next_frame_callbacks.len() as u64);
+                             for callback in pending_next_frame_callbacks {
+                                 callback(window, cx);
+                             }
+@@ -3235,6 +3238,10 @@
+                 }
+ 
+                 let should_draw = invalidator.is_dirty() || force_render;
++                crate::sample_costs::count(23, force_render as u64);
++                crate::sample_costs::count(24, invalidator.is_dirty() as u64);
++                crate::sample_costs::count(25, high_rate_input as u64);
++                crate::sample_costs::count(26, scene_animation_interval.get().is_some() as u64);
+                 let should_present = request_frame_options.require_presentation
+                     || needs_present.get()
+                     || scene_animation_interval.get().is_some()
+@@ -3254,8 +3261,12 @@
+                                     // desktop may also have another way to smooth text now.
+                                     window.refresh_glyphs();
+                                 }
++                                let sample_draw = crate::sample_costs::begin(2);
+                                 let arena_clear_needed = window.draw(cx);
++                                drop(sample_draw);
++                                let sample_present = crate::sample_costs::begin(3);
+                                 draw_outcome = Some(window.present(should_present || force_render));
++                                drop(sample_present);
+                                 arena_clear_needed.clear(cx);
+                             })
+                             .with_context(|| {
+@@ -3270,6 +3281,7 @@
+                     handle
+                         .update(&mut cx, |_, window, cx| {
+                             window.advance_scene_animations(cx);
++                            let _sample_present = crate::sample_costs::begin(3);
+                             draw_outcome = Some(window.present(true));
+                         })
+                         .with_context(|| {
+diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -4221,6 +4221,7 @@
+             .insert_source(calloop::timer::Timer::immediate(), {
+                 let this = self.this.clone();
+                 move |mut instant, (), _| {
++                    gpui::sample_costs::count(39, 1);
+                     let Some(client) = this.get_client() else {
+                         return calloop::timer::TimeoutAction::Drop;
+                     };
+diff --git a/crates/gpui_renderer_cpu/src/renderer.rs b/crates/gpui_renderer_cpu/src/renderer.rs
+--- a/crates/gpui_renderer_cpu/src/renderer.rs
++++ b/crates/gpui_renderer_cpu/src/renderer.rs
+@@ -103,6 +103,7 @@
+         #[cfg_attr(not(gpui_frame_damage), expect(unused_mut))] mut canvas: Canvas<'_>,
+         age: usize,
+     ) -> SmallVec<[DamageRegion; MAX_DAMAGE_REGIONS]> {
++        let _sample_raster = gpui::sample_costs::begin(4);
+         let size = canvas.size();
+         #[cfg(not(gpui_frame_damage))]
+         let regions = self.damage.advance(
+@@ -125,6 +126,21 @@
+             let changes = self.atlas.take_changes();
+             let damage = self.damage.advance(scene, &changes, target, age);
+             let regions = damage.separate_regions();
++            if _sample_raster.is_some() {
++                use gpui::sample_costs::count;
++                count(28, regions.len() as u64);
++                count(29, regions.iter().map(|r| {
++                    (r.bottom - r.top) as u64 * (r.right - r.left) as u64
++                }).sum());
++                count(30, regions.is_empty() as u64);
++                count(31, scene.paths.len() as u64);
++                count(32, scene.shadows.len() as u64);
++                count(33, scene.quads.len() as u64);
++                count(34, (scene.monochrome_sprites.len() + scene.subpixel_sprites.len()) as u64);
++                count(35, scene.polychrome_sprites.len() as u64);
++                count(36, (regions.len() == 1 && matches!(damage.sparse_regions(), Some([_, _]))) as u64);
++                count(37, damage.sparse_regions().is_some() as u64);
++            }
+             let plan = Plan::new(&regions);
+             if canvas.shows_last_frame
+                 && plan.threads == 1
