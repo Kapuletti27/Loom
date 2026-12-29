@@ -1,0 +1,166 @@
+name: Linux TelegramHost warm builds under 8 GiB (telegram-macos 4163)
+on:
+  push:
+    branches: [experiment/linux-memory-scheduling-4163]
+    paths: ['.github/workflows/warm-linux-memory-4163.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-linux-warm-measure-4163
+  cancel-in-progress: false
+env:
+  SOURCE: 6884dfa840d54df5a4e3afb10adeebb278990d31
+  GITLINK: 0632493b11fe8f18b3ade96536981f67b4f494f7
+  IOS: ab2c2ee06f717e6dbec69c5429e68085cc60f389
+  TOOL: 2882ad0b8d022e62e7293f281c0f5a08c1ed657e
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '4'
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - name: Identify hosted worker and tools
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$KIND" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          uname -srmo
+          lscpu
+          free -b
+          df -h .
+          swift --version
+          rustc --version
+          cargo --version
+          /usr/bin/python3 --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ env.TOOL }}
+          path: probe
+          persist-credentials: false
+          sparse-checkout: experiments/4163/linux-memory
+      - name: Recheck fixture suite and real cgroup support here
+        working-directory: probe
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TOOL"
+          /usr/bin/python3 -B -m unittest discover -s experiments/4163/linux-memory -v
+          /usr/bin/python3 -B experiments/4163/linux-memory/qualify.py "$RUNNER_TEMP/tg4163"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: ${{ env.SOURCE }}
+          path: client
+          persist-credentials: false
+      - name: Verify the source, edit point and compiler marker
+        working-directory: client
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git update-ref refs/remotes/origin/loom "$SOURCE"
+          test "$(git rev-parse HEAD:packages/Loom)" = "$GITLINK"
+          test "$(git hash-object packages/ChatListUI/Sources/ChatListUI/ChatListRow.swift)" = "c303c09c1bb1e467c2f411cf0a2871b20857a689"
+          git ls-tree HEAD packages/Loom submodules/telegram-ios
+          cat > "$RUNNER_TEMP/marker.swift" <<'SWIFT'
+          struct Probe {
+              let rowHeight: Double
+              init(_ height: Double) {
+                  self.rowHeight = Swift.withExtendedLifetime("TG4163_PRIVATE_SCREEN_PROBE_97C1") { height }
+              }
+          }
+          print(Probe(60).rowHeight)
+          SWIFT
+          swiftc -Onone -g "$RUNNER_TEMP/marker.swift" -o "$RUNNER_TEMP/marker"
+          test "$("$RUNNER_TEMP/marker")" = 60.0
+          grep -aFq TG4163_PRIVATE_SCREEN_PROBE_97C1 "$RUNNER_TEMP/marker"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            ffmpeg openbox xdotool xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Check out fixed dependencies and stage the public engine
+        working-directory: client
+        run: |
+          set -euo pipefail
+          modules=(packages/Loom tools/agent-harness third-party/widget-sandbox third-party/twidget
+                   submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr)
+          git submodule update --init --depth 1 --jobs 4 -- "${modules[@]}"
+          for m in "${modules[@]}"; do
+            test "$(git -C "$m" rev-parse HEAD)" = "$(git rev-parse "HEAD:$m")"
+          done
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$GITLINK"
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          git -C submodules/telegram-ios submodule status -- third-party/mtproto-engine third-party/td/td
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          git diff --quiet --ignore-submodules=all
+          df -h .
+      - name: Build the complete Debug client, establish no-change baseline and measure three pairs
+        run: |
+          set -euo pipefail
+          free -b
+          ps -eo comm,pcpu,rss --sort=-pcpu | sed -n '1,16p'
+          /usr/bin/python3 -B -u probe/experiments/4163/linux-memory/warm_builds.py \
+            "$PWD/client" "$RUNNER_TEMP/telegram-engine" "$RUNNER_TEMP/warm4163"
+          git -C client diff --exit-code -- packages/ChatListUI/Sources/ChatListUI/ChatListRow.swift
+      - name: Confirm the restored program starts with an offline sample
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/sample4163"
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp" bash -euo pipefail <<'SAMPLE'
+          openbox >"$RUNNER_TEMP/wm.log" 2>&1 &
+          packages/TelegramHost/.build/debug/Telegram --sample "$RUNNER_TEMP/sample4163" >"$RUNNER_TEMP/sample.log" 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          sleep 15
+          kill -0 "$app"
+          xwininfo -root -tree | grep -i 'Telegram' | cut -c1-180
+          SAMPLE
+      - name: Store measurements and final disk information in the job log
+        if: always()
+        run: |
+          df -h .
+          free -b
+          if test -d "$RUNNER_TEMP/warm4163"; then
+            ls -lh "$RUNNER_TEMP/warm4163"
+          fi
