@@ -12,7 +12,7 @@ env:
   SOURCE: 6884dfa840d54df5a4e3afb10adeebb278990d31
   GITLINK: 0632493b11fe8f18b3ade96536981f67b4f494f7
   IOS: ab2c2ee06f717e6dbec69c5429e68085cc60f389
-  TOOL: 2e4cd58adfba81b5db0024893ae01696b30131b7
+  TOOL: 91a2a2de9246e0685a83c486406c4575c9930fa3
   GIT_TERMINAL_PROMPT: '0'
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
@@ -58,7 +58,7 @@ jobs:
           path: probe
           persist-credentials: false
           sparse-checkout: experiments/4163/linux-memory
-      - name: Recheck 52 tests and qualify the actual 8 GiB max / 3 GiB high policy
+      - name: Recheck 56 tests and qualify the actual 8 GiB max / 3 GiB high policy
         working-directory: probe
         timeout-minutes: 5
         run: |
