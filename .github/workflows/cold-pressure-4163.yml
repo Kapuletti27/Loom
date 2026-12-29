@@ -1,0 +1,263 @@
+name: Linux TelegramHost clean app build under memory pressure (telegram-macos 4163)
+on:
+  push:
+    branches: [experiment/linux-memory-scheduling-4163]
+    paths: ['.github/workflows/cold-pressure-4163.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-linux-warm-measure-4163
+  cancel-in-progress: false
+env:
+  SOURCE: 6884dfa840d54df5a4e3afb10adeebb278990d31
+  GITLINK: 0632493b11fe8f18b3ade96536981f67b4f494f7
+  IOS: ab2c2ee06f717e6dbec69c5429e68085cc60f389
+  TOOL: 35eaf0ed6542b0371b0825ec7fbd6ffba816735f
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
+  GIT_CONFIG_VALUE_0: 'git@github.com:'
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '4'
+jobs:
+  compare:
+    if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - name: Identify hosted worker and tools
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          date +%s > "$RUNNER_TEMP/tg4163-start"
+          test "$KIND" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          # Standard public hosted runner only; reject a different CPU count
+          # rather than silently comparing a different 2/4-job condition.
+          test "$(python3 -c 'import os; print(len(os.sched_getaffinity(0)))')" = 4
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          mem = dict((line.split(":")[0], line.split(":")[1].strip()) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+          assert int(mem["MemTotal"].split()[0]) >= 12 * 1024 * 1024, "need at least 12 GiB total host memory"
+          assert int(mem["MemAvailable"].split()[0]) >= 10 * 1024 * 1024, "need at least 10 GiB available host memory"
+          PYTHON
+          uname -srmo
+          lscpu
+          free -b
+          df -h .
+          swift --version
+          rustc --version
+          cargo --version
+          /usr/bin/python3 --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Kapuletti27/telegram-macos
+          ref: ${{ env.TOOL }}
+          path: probe
+          persist-credentials: false
+          sparse-checkout: experiments/4163/linux-memory
+      - name: Recheck 44 fixtures and qualify the actual 8 GiB max / 3 GiB high policy
+        working-directory: probe
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TOOL"
+          /usr/bin/python3 -B -m unittest discover -s experiments/4163/linux-memory -v
+          # Exercise this exact measurement path with a 64 MiB child, not
+          # an artificial pressure workload or a new build benchmark.
+          /usr/bin/python3 -B -u - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path("experiments/4163/linux-memory").resolve()))
+          from cold_pressure import MAX, checked, emit, environment, measure, PYTHON as PY
+          from qualify import CHILD, PAYLOAD
+          for parent in (Path("/sys/fs/cgroup"), Path("/sys/fs/cgroup/system.slice")):
+              checked(parent.is_dir(), "unified system slice missing")
+              for key in ("memory.max", "memory.high", "cpu.max"):
+                  p = parent / key
+                  if p.exists():
+                      value = p.read_text().strip()
+                      print(p, value, flush=True)
+                      if key.startswith("memory.") and value != "max":
+                          checked(int(value) >= MAX, "ancestor memory policy below trial max")
+                      elif key == "cpu.max":
+                          checked(value.split()[0] == "max", "ancestor CPU quota")
+          folder = Path(os.environ["RUNNER_TEMP"]) / "cold-qualification4163"
+          folder.mkdir()
+          command = [PY, "-B", "-c", CHILD, str(PAYLOAD), "0"]
+          report, log = measure(Path.cwd(), folder, "policy", command, environment())
+          checked(report["status"] == 0 and not report["oom"], "qualification failed")
+          checked(log.strip() == f"{os.getuid()} {PAYLOAD}", "child identity or output mismatch")
+          checked(report["peak_bytes"] >= PAYLOAD, "allocation not observed")
+          checked(report["controls"][1] == sorted(os.sched_getaffinity(0)), "unexpected affinity")
+          emit("cold_policy_qualified", **report)
+          PYTHON
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: ${{ env.SOURCE }}
+          path: client
+          persist-credentials: false
+      - name: Verify the compatibility-pinned source and engine gitlinks
+        working-directory: client
+        run: |
+          set -euo pipefail
+          # Keep the successful 28 December build combination for this
+          # exploratory pair only; it is not a current-loom PR validation.
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git update-ref refs/remotes/origin/loom "$SOURCE"
+          test "$(git rev-parse HEAD:packages/Loom)" = "$GITLINK"
+          git ls-tree HEAD packages/Loom submodules/telegram-ios
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swiftlang/swift-corelibs-foundation
+          ref: 8ddfb630bbb581f71fba5960a821dbbd9215a70e
+          path: foundation
+          sparse-checkout: Sources/plutil
+          persist-credentials: false
+      - name: Supply and exercise the Swift 6.4.3 property list converter
+        run: |
+          set -euo pipefail
+          test "$(git -C foundation rev-parse HEAD)" = "8ddfb630bbb581f71fba5960a821dbbd9215a70e"
+          if ! command -v plutil >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/swift-tools"
+            swiftc -module-name plutil foundation/Sources/plutil/*.swift -o "$RUNNER_TEMP/swift-tools/plutil"
+            export PATH="$RUNNER_TEMP/swift-tools:$PATH"
+            echo "$RUNNER_TEMP/swift-tools" >> "$GITHUB_PATH"
+          fi
+          python3 -c 'import plistlib; open("proof.plist","wb").write(plistlib.dumps({"message":"Telegram"}))'
+          plutil -convert binary1 -o sample.plist proof.plist
+          python3 -c 'import plistlib; data=open("sample.plist","rb").read(); assert data.startswith(b"bplist00") and plistlib.loads(data)=={"message":"Telegram"}'
+      - name: Install Linux build and offline display dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libwebkit2gtk-4.1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+            ffmpeg openbox xdotool xvfb xauth procps x11-utils dbus-x11 libseccomp2 fonts-noto-core fonts-dejavu-core libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Check out fixed dependencies and stage the public engine
+        working-directory: client
+        run: |
+          set -euo pipefail
+          modules=(packages/Loom tools/agent-harness third-party/widget-sandbox third-party/twidget
+                   submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr)
+          git submodule update --init --depth 1 --jobs 4 -- "${modules[@]}"
+          for m in "${modules[@]}"; do
+            test "$(git -C "$m" rev-parse HEAD)" = "$(git rev-parse "HEAD:$m")"
+          done
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$GITLINK"
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q --detach "$IOS"
+          test "$(git -C submodules/telegram-ios rev-parse HEAD)" = "$IOS"
+          git -C submodules/telegram-ios submodule update --init --jobs 2 -- third-party/mtproto-engine third-party/td/td
+          git submodule status
+          for m in third-party/mtproto-engine third-party/td/td; do
+            test "$(git -C "submodules/telegram-ios/$m" rev-parse HEAD)" = "$(git -C submodules/telegram-ios rev-parse "HEAD:$m")"
+          done
+          git -C submodules/telegram-ios submodule status -- third-party/mtproto-engine third-party/td/td
+          python3 -B tools/engine/stage.py "$RUNNER_TEMP/telegram-engine"
+          git diff --quiet --ignore-submodules=all
+          df -h .
+      - name: Prepare full Debug baseline with the same stable environment (not timed comparison)
+        timeout-minutes: 120
+        run: |
+          set -euo pipefail
+          free -b
+          df -h .
+          /usr/bin/python3 -B -u - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import shutil
+          import sys
+          # Prior run used about 16 GiB after staging, plus an independent
+          # app scratch here. Abort before rebuilding if the disk is too small.
+          for location in (Path("client"), Path(os.environ["RUNNER_TEMP"])):
+              available = shutil.disk_usage(location).free
+              print("TG4163 free space before baseline", location, available, flush=True)
+              assert available >= 40 * 1024**3, "insufficient space before baseline"
+          sys.path.insert(0, str(Path("probe/experiments/4163/linux-memory").resolve()))
+          from warm_builds import HOST, environment, warm, emit
+          root = Path("client").resolve()
+          temp = Path(os.environ["RUNNER_TEMP"])
+          folder = temp / "cold-baseline4163"
+          folder.mkdir()
+          command = ["/usr/bin/python3", "-B", str(HOST / "build.py"), "--engine",
+                     str(temp / "telegram-engine")]
+          emit("cold_baseline_ready", snapshot=warm(root, folder, command, environment()))
+          PYTHON
+          git -C client diff --exit-code --ignore-submodules=all
+          df -h .
+      - name: Compare clean app compilations at 4 and 2 jobs under 8 GiB max / 3 GiB high
+        timeout-minutes: 210
+        run: |
+          set -euo pipefail
+          # Previous full baseline used about 90 min including setup and
+          # left 61 GiB on this runner type. Do not begin a long comparison
+          # if the setup consumed more than 120 of the 345-min job budget.
+          elapsed=$(( $(date +%s) - $(cat "$RUNNER_TEMP/tg4163-start") ))
+          echo "Setup elapsed seconds: $elapsed"
+          test "$elapsed" -le 7200
+          /usr/bin/python3 -B -u probe/experiments/4163/linux-memory/cold_pressure.py \
+            "$PWD/client" "$RUNNER_TEMP/telegram-engine" "$RUNNER_TEMP/cold4163"
+          git -C client diff --exit-code --ignore-submodules=all
+      - name: Offline sample from baseline and retained successful variant
+        working-directory: client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          baseline="$(realpath packages/TelegramHost/.build/debug/Telegram)"
+          test -x "$baseline"
+          candidate=""
+          # An OOM/no-build trial must not be reported as a launched app.
+          if test -f "$RUNNER_TEMP/cold4163/scratch/last-build.json"; then
+            candidate="$(/usr/bin/python3 -B - "$RUNNER_TEMP/cold4163/scratch" <<'PYTHON'
+          import json, os, sys
+          from pathlib import Path
+          scratch = Path(sys.argv[1]).resolve()
+          program = Path(json.loads((scratch / "last-build.json").read_bytes())["program"]).resolve()
+          assert program.is_relative_to(scratch) and program.name == "Telegram" and os.access(program, os.X_OK)
+          print(program)
+          PYTHON
+          )"
+          fi
+          export BASELINE="$baseline" CANDIDATE="$candidate"
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp" bash -euo pipefail <<'SAMPLE'
+          openbox >"$RUNNER_TEMP/wm-cold4163.log" 2>&1 &
+          run_sample() (
+            local program="$1" label="$2" app
+            mkdir "$RUNNER_TEMP/sample4163-$label"
+            "$program" --sample "$RUNNER_TEMP/sample4163-$label" >"$RUNNER_TEMP/sample4163-$label.log" 2>&1 &
+            app=$!
+            trap 'kill "$app" 2>/dev/null || true' EXIT
+            sleep 15
+            kill -0 "$app"
+            xwininfo -root -tree | grep -i 'Telegram' | cut -c1-180
+            echo "TG4163 sample startup: $label; process alive after 15 s (not visual inspection)"
+            kill "$app"
+            wait "$app" || true
+            trap - EXIT
+          )
+          run_sample "$BASELINE" baseline
+          if test -n "$CANDIDATE"; then
+            run_sample "$CANDIDATE" retained
+          else
+            echo "TG4163 sample startup: no retained successful variant; no candidate smoke claim"
+          fi
+          SAMPLE
+      - name: Store measurement paths and final disk information in the job log
+        if: always()
+        run: |
+          df -h .
+          free -b
+          for name in cold-qualification4163 cold-baseline4163 cold4163; do
+            if test -d "$RUNNER_TEMP/$name"; then
+              ls -lh "$RUNNER_TEMP/$name"
+            fi
+          done
