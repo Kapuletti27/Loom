@@ -23,7 +23,7 @@ jobs:
   compare:
     if: github.repository == 'Kapuletti27/Loom' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 345
+    timeout-minutes: 355
     steps:
       - name: Identify hosted worker and tools
         env:
@@ -195,12 +195,16 @@ jobs:
         timeout-minutes: 210
         run: |
           set -euo pipefail
-          # Previous full baseline used about 90 min including setup and
-          # left 61 GiB on this runner type. Do not begin a long comparison
-          # if the setup consumed more than 120 of the 345-min job budget.
+          # Run 52496863917 built the full baseline successfully but used
+          # 7420 s including setup; the old 7200 s guard stopped before
+          # either trial. Allow 135 min of the 355-min job budget while
+          # preserving 210 min for comparison and 10 min for sample/cleanup.
           elapsed=$(( $(date +%s) - $(cat "$RUNNER_TEMP/tg4163-start") ))
           echo "Setup elapsed seconds: $elapsed"
-          test "$elapsed" -le 7200
+          if (( elapsed > 8100 )); then
+            echo "Setup exceeded 135 min; cannot reserve 210 min for comparison and 10 min for sample/cleanup" >&2
+            exit 1
+          fi
           /usr/bin/python3 -B -u probe/experiments/4163/linux-memory/cold_pressure.py \
             "$PWD/client" "$RUNNER_TEMP/telegram-engine" "$RUNNER_TEMP/cold4163"
           git -C client diff --exit-code --ignore-submodules=all
