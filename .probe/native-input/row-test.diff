@@ -1,0 +1,66 @@
+diff --git a/Tests/LoomUITests/RowMotionTests.swift b/Tests/LoomUITests/RowMotionTests.swift
+index 755be923640d29c0ab64ac0bd1a5d3817405f1f7..7f708160ac42ac392e67cb703f9576807545e19c 100644
+--- a/Tests/LoomUITests/RowMotionTests.swift
++++ b/Tests/LoomUITests/RowMotionTests.swift
+@@ -221,6 +221,61 @@ final class RowMotionTests: XCTestCase {
+         XCTAssertIdentical(mask.animation(forKey: LoomRowMotion.clipKey), clip)
+     }
+ 
++    func testRemovingAResizingRowUsesThePresentedClipForTheImageAndItsFrame() throws {
++        let previous = LoomLayerPresentation.evaluatesAnimations
++        LoomLayerPresentation.evaluatesAnimations = true
++        defer { LoomLayerPresentation.evaluatesAnimations = previous }
++        let document = try LoomCompiler.compile("""
++        state rows = [1, 2]
++        state rowHeight = 40
++        ScrollView {
++            List(spacing: 0) {
++                for row in rows key row {
++                    Rect().frame(height: row == 2 ? rowHeight : 40).fillWidth().background("#3366ff").id("r\\(row)")
++                }
++            }
++        }.fillWidth().fillHeight()
++        """)
++        for initial in [4, 40] {
++            let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
++                                initialState: ["rowHeight": .int(initial)],
++                                frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
++            view.structuralAnimation = 0
++            view.updateNow()
++            let root = try XCTUnwrap(view.layer)
++            let motion = LoomRowMotion(policy: try policy(clips: "true"))
++            motion.scheduleRestore = { _, work in work() }
++            change(["rowHeight": 20], in: view, motion, LoomRowMotionPlan(slides: true, resizes: true))
++            let row = try layer("r2", in: view)
++            let mask = try XCTUnwrap(row.mask)
++            let key = LoomRowMotion.clipKey
++            let frozen = try XCTUnwrap(mask.animation(forKey: key)?.copy() as? CAAnimationGroup)
++            frozen.speed = 0
++            frozen.timeOffset = frozen.duration / 2
++            mask.add(frozen, forKey: key)
++
++            let settled = try XCTUnwrap(targets(view, root: root, presented: false)[2]).frame
++            let shown = try XCTUnwrap(targets(view, root: root, presented: true)[2])
++            let height = CGFloat(initial + 20) / 2
++            XCTAssertTrue(shown.isClipping)
++            XCTAssertEqual(settled.height, 20)
++            XCTAssertEqual(shown.frame.origin, settled.origin)
++            XCTAssertEqual(shown.frame.width, settled.width)
++            XCTAssertEqual(shown.frame.height, height, accuracy: 0.01)
++            motion.begin(view: view, removing: [2], rows: { self.rows(view) })
++            view.runtime.set("rows", .list([.int(1)]))
++            view.updateNow()
++            motion.end(LoomRowMotionPlan(fadeOut: [2]), view: view, rows: { self.rows(view) })
++
++            let ghost = try XCTUnwrap(root.sublayers?.last)
++            let image = try XCTUnwrap(ghost.contents as! CGImage?)
++            XCTAssertEqual(ghost.frame, shown.frame)
++            XCTAssertEqual(image.height, Int((height * root.contentsScale).rounded(.up)))
++            XCTAssertEqual(image.width, Int((settled.width * root.contentsScale).rounded(.up)))
++            XCTAssertNotNil(ghost.animation(forKey: "opacity"))
++        }
++    }
++
+     func testARemovedRowFadesOutAsAGhost() throws {
+         let view = try makeList([1, 2, 3])
+         let root = try XCTUnwrap(view.layer)

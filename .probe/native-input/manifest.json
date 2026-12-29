@@ -1,0 +1,405 @@
+{
+  "base": "e08154612f30baf95aafe4a9b257198328b0c63b",
+  "branch": "verify/appkit-input-motion-e081-29",
+  "extras": {
+    "VerticalCaretHostTests.swift": "b3b1cc63fbbaedd8f055e5ec442607d2603b5b62",
+    "VetoReflowTests.swift": "48a20f03dc201100e55ae3e51bd3de3861d5250c",
+    "VirtualButtonResponderTests.swift": "4ec19122bb029f1da34f43bede2ea8da7db60ba4"
+  },
+  "fixturePairs": {
+    "Tests/LoomUITests/FocusableOptOutTests.swift": "focus-reentrant.diff",
+    "Tests/LoomUITests/RowMotionTests.swift": "row-test.diff"
+  },
+  "fixtures": [
+    "VirtualButtonResponderTests.swift",
+    "VetoReflowTests.swift",
+    "VerticalCaretHostTests.swift"
+  ],
+  "groups": {
+    "edit_bidi": [
+      "LoomUITests.TextKitEditorBidiTests/testLeftArrowAdvancesLogicallyInRightToLeftText",
+      "LoomUITests.TextKitEditorBidiTests/testRightArrowMovesVisuallyThroughMixedText",
+      "LoomUITests.TextKitEditorBidiTests/testDeleteToBeginningOfLineUsesTheVisibleSideOfASoftWrap",
+      "LoomUITests.TextKitEditorBidiTests/testCaretAtTheEndOfASoftWrappedLineStaysOnThatLine",
+      "LoomUITests.TextKitEditorBidiTests/testClickPastASoftWrappedLineInsideTheSelectionKeepsTheCaretOnThatLine",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testDetectionResolvesTheParagraphDirectionLikeCoreText",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testParagraphsAlignByTheirWritingDirectionAndTheInterface",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testAnEmptyRightAlignedLineKeepsTheCaretAtTheRightEdge",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testAWrappedRightToLeftSelectionLeavesTheStartOfTheLineUnselected",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testASelectionAcrossParagraphsExtendsEachLineInItsWritingDirection",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testClicksAndDragsOverMixedDirectionTextSelectTheLettersUnderThePointer",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testTheCaretOfAnEmptyLineStandsWhereTheContainerPutsTheLine",
+      "LoomUITests.TextKitEditorWritingDirectionTests/testDraggingAnywhereOverMixedDirectionTextYieldsValidSelections"
+    ],
+    "edit_boundaries": [
+      "LoomUITests.VerticalCaretHostTests/testUpThenRightAtHebrewBoundary",
+      "LoomUITests.VerticalCaretHostTests/testDownThenRightAtHebrewBoundary",
+      "LoomUITests.VerticalCaretHostTests/testShiftUpKeepsTheWholeLineBreak",
+      "LoomUITests.VerticalCaretHostTests/testWrappedHebrewLineEndsOnItsLeftEdge"
+    ],
+    "edit_drag": [
+      "LoomUITests.TextKitEditorDragTests/testDropFromAnotherSourceInsertsAndSelectsTheText",
+      "LoomUITests.TextKitEditorDragTests/testATextChangeDuringADragKeepsTheMoveOnTheDraggedText",
+      "LoomUITests.TextKitEditorDragTests/testDraggingTheSelectionWithinTheEditorMovesItAsOneUndoStep",
+      "LoomUITests.TextKitEditorDragTests/testCopyWithinTheEditorKeepsTheOriginalAttributes",
+      "LoomUITests.TextKitEditorDragTests/testAMoveTheHostRefusesKeepsTheDraggedText",
+      "LoomUITests.TextKitEditorDragTests/testMovingTheDragElsewhereRemovesTheSourceText",
+      "LoomUITests.TextKitEditorDragTests/testScrolledSelectionIncludesTheTrailingLineUntilItShrinks",
+      "LoomUITests.TextKitEditorDragTests/testClickInsideTheSelectionWaitsForADragAndCollapsesOnRelease",
+      "LoomUITests.TextKitEditorDragTests/testDragSelectingBelowTheVisibleAreaAutoscrolls"
+    ],
+    "edit_layouts": [
+      "LoomUITests.TextEditorLayoutsTests/testBothLayoutsFindTheSameWordsInTextsWithoutSpaces",
+      "LoomUITests.TextEditorLayoutsTests/testBothLayoutsGiveTheSameEditing",
+      "LoomUITests.TextEditorLayoutsTests/testBothLayoutsGiveTheSameEditingInBothDirections"
+    ],
+    "edit_search": [
+      "LoomUITests.SearchTests/testVisualSearchSelectionAndComposedCharacters",
+      "LoomUITests.SearchTests/testIdleCentresThePlaceholderAndFocusSlidesTheEditorWithIt",
+      "LoomUITests.SearchTests/testLoadingShowsTheSpinnerInPlaceOfClearOnlyWhileFocused",
+      "LoomUITests.SearchTests/testClickingTheMagnifierRefocusesANonemptyField",
+      "LoomUITests.SearchTests/testSettingTheValueOnAnUnfocusedInputRunsTheSearch",
+      "LoomUITests.SearchTests/testAccessibilityFocusOpensAnIdleField",
+      "LoomUITests.SearchTests/testPasteTurnsNewlinesIntoSpacesAtTheSelection",
+      "LoomUITests.SearchTests/testPressingADocumentFieldFocusesItAndItsClearButtonEmptiesTheQuery",
+      "LoomUITests.SearchTests/testDisablingSearchEndsEditingAndPreservesTheQueryUntilReenabled",
+      "LoomUITests.SearchTests/testVoiceOverSeesAnIdleDocumentFieldAsASearchFieldAndTheTextViewOnceFocused"
+    ],
+    "edit_text": [
+      "LoomUITests.TextKitEditorTests/testInsertTextUsesTypingAttributesAndReplacementRange",
+      "LoomUITests.TextKitEditorTests/testMarkedTextSelectionAndUnmark",
+      "LoomUITests.TextKitEditorTests/testInsertTextCommitsMarkedText",
+      "LoomUITests.TextKitEditorTests/testReplacingTheTextDuringACompositionEndsIt",
+      "LoomUITests.TextKitEditorTests/testEditingOutsideTheMarkedTextKeepsTheComposition",
+      "LoomUITests.TextKitEditorTests/testEmptyMarkedTextCancelsCompositionAndRestoresSelection",
+      "LoomUITests.TextKitEditorTests/testAttributedSubstringClampsAndReportsActualRange",
+      "LoomUITests.TextKitEditorTests/testFirstRectIsClippedToTheFirstLineInScreenCoordinates",
+      "LoomUITests.TextKitEditorTests/testFirstRectForMarkedTextAndEmptyLines",
+      "LoomUITests.TextKitEditorTests/testCharacterIndexForScreenPoint",
+      "LoomUITests.TextKitEditorTests/testUndoAfterCommittedCompositionRestoresTheOriginalText",
+      "LoomUITests.TextKitEditorTests/testCompositionUndoPreservesAnIdenticalCharacterWithDifferentAttributes",
+      "LoomUITests.TextKitEditorTests/testCompositionUndoRestoresFormattingForAnExplicitReplacement",
+      "LoomUITests.TextKitEditorTests/testRejectedCompositionPreservesFormattingOutsideTheReplacement",
+      "LoomUITests.TextKitEditorTests/testRevertedMarkDoesNotExpandALaterExplicitReplacement",
+      "LoomUITests.TextKitEditorTests/testMovingTheMarkAcrossRepeatedCharactersUndoesTheOriginalInsertion",
+      "LoomUITests.TextKitEditorTests/testRejectingADisjointCommitRestoresTheEarlierMark",
+      "LoomUITests.TextKitEditorTests/testCutDuringACompositionCommitsItFirst",
+      "LoomUITests.TextKitEditorTests/testDeletingToTheEndOfAParagraphCommitsTheCompositionFirst",
+      "LoomUITests.TextKitEditorTests/testRejectingACompositionDoesNotDeleteTheRestoredSelection",
+      "LoomUITests.TextKitEditorTests/testBackspaceErasesAsMuchAsNSTextView",
+      "LoomUITests.TextKitEditorTests/testTypingCoalescesUntilTheSelectionMoves",
+      "LoomUITests.TextKitEditorTests/testDirectUndoManagerCallsKeepGroupingBalanced",
+      "LoomUITests.TextKitEditorTests/testDeletionAndMovementCommands",
+      "LoomUITests.TextKitEditorTests/testParagraphSelectionMovesPastTheCurrentBoundary",
+      "LoomUITests.TextKitEditorTests/testParagraphSelectionTreatsCRLFAsOneBreak",
+      "LoomUITests.TextKitEditorTests/testVerticalMovementKeepsTheColumn",
+      "LoomUITests.TextKitEditorTests/testCopyAndPasteAttributedText",
+      "LoomUITests.TextKitEditorTests/testShouldChangeTextRejectsEdits",
+      "LoomUITests.TextKitEditorTests/testReplacedTextDropsTheOldTypingAttributes",
+      "LoomUITests.TextKitEditorTests/testShouldChangeTextSeesTheTextBeforeACommittedComposition",
+      "LoomUITests.TextKitEditorTests/testCommandHandlerRunsFirst",
+      "LoomUITests.TextKitEditorTests/testAccessibilityExposesTheEditableText",
+      "LoomUITests.TextKitEditorTests/testPaintDrawsTextSelectionAndCaret",
+      "LoomUITests.TextKitEditorTests/testPointerClicksFocusPlaceTheCaretAndSelectWords",
+      "LoomUITests.TextKitEditorTests/testADragSelectionTypesInTheStyleBeforeItsStart",
+      "LoomUITests.TextKitEditorTests/testDoubleClickOnTheRightHalfOfTheLastLetterSelectsItsWord",
+      "LoomUITests.TextKitEditorTests/testHostedViewDrawsTheEditorPaint"
+    ],
+    "focus_core": [
+      "LoomTests.FocusTraversalTests/testAButtonInAPinnedHeaderHasItsRingWhereTheHeaderIsDrawnAndNeedsNoScrolling",
+      "LoomTests.FocusTraversalTests/testAHiddenOrRemovedViewHasNoRing",
+      "LoomTests.FocusTraversalTests/testAlternativeSelectionAndTabOptOutAreIndependent",
+      "LoomTests.FocusTraversalTests/testControlsInsideATappableRowFollowTheRow",
+      "LoomTests.FocusTraversalTests/testFocusedFieldUsesItsOwnIdOrTheNearestNamedAncestor",
+      "LoomTests.FocusTraversalTests/testPagerUsesTheSelectedPageEvenThroughARepeatingGroup",
+      "LoomTests.FocusTraversalTests/testRevealUsesTheUpdatedInnerOffsetBeforeScrollingTheParent",
+      "LoomTests.FocusTraversalTests/testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated",
+      "LoomTests.FocusTraversalTests/testShiftTabVisitsTheRowsAndTheirControlsInReverse",
+      "LoomTests.FocusTraversalTests/testTabEntersTheUnbuiltEndsOfAButtonList",
+      "LoomTests.FocusTraversalTests/testTheRingFollowsTheFramesAHostDraws",
+      "LoomTests.FocusTraversalTests/testViewsHiddenFromScreenReadersAreNotTabStops"
+    ],
+    "focus_detached": [
+      "LoomUITests.FocusTests/testTabCyclesControlsAndSpaceActivates",
+      "LoomUITests.KeyRoutingTests/testDismissingTheFocusedButtonReleasesFocus",
+      "LoomUITests.KeyRoutingTests/testHidingTheFocusedButtonReleasesFocus",
+      "LoomUITests.KeyRoutingTests/testResizingReleasesFocusOnlyWhenTheAlternativeChanges",
+      "LoomUITests.KeyRoutingTests/testTabActivatesOnlyTheChosenViewThatFitsAlternative"
+    ],
+    "focus_reflow": [
+      "LoomUITests.VetoReflowTests/testVetoDuringForcedUpdateKeepsTheRingOnTheOriginalButton",
+      "LoomUITests.VetoReflowTests/testVetoRemovingTheOriginalButtonClearsFocusAndHidesTheRing"
+    ],
+    "focus_veto": [
+      "LoomUITests.VirtualButtonResponderTests/testRefusedResponderTransferDoesNotMoveFocusOrScrollToRow199"
+    ],
+    "focus_virtual": [
+      "LoomUITests.VirtualButtonResponderTests/testAnUpdateThatHandsOffTheResponderCancelsThePendingReveal",
+      "LoomUITests.VirtualButtonResponderTests/testLayoutAloneDoesNotInstallARingAndClearingFocusKeepsItHidden",
+      "LoomUITests.VirtualButtonResponderTests/testLogicalFocusChangeDuringLayoutWinsWithTheSameResponder",
+      "LoomUITests.VirtualButtonResponderTests/testRefreshingTheContextRestoresTheVisibleVirtualFocusRing",
+      "LoomUITests.VirtualButtonResponderTests/testTabAndBacktabRevealBothVirtualEndsInsideTheInsets"
+    ],
+    "focus_window": [
+      "LoomUITests.FloatingLayoutTests/testPreviewLeavesKeysFocusAndHitsWithTheWindow",
+      "LoomUITests.FocusableOptOutTests/testAScreenReaderIsToldAboutEachFocusChange",
+      "LoomUITests.FocusableOptOutTests/testClearingFocusOnKeyboardEntryWinsOverThePendingButton",
+      "LoomUITests.FocusableOptOutTests/testEnteringAFieldInsideARowIsNotAnnouncedAsTheRow",
+      "LoomUITests.FocusableOptOutTests/testFocusChangesNameTheRowsThatScrollingCreated",
+      "LoomUITests.FocusableOptOutTests/testKeysRunTheRowAndEachControlInsideItSeparately",
+      "LoomUITests.FocusableOptOutTests/testTabSkipsDisabledViewsAndMovesOnFromOneThatBecameDisabled",
+      "LoomUITests.FocusableOptOutTests/testTabSkipsOptedOutControls",
+      "LoomUITests.InteractionTests/testFocusRingFollowsTheFocusedButtonThroughScrollingAndReflow",
+      "LoomUITests.InteractionTests/testTabRevealsTheFocusedButtonThroughNestedScrollViews",
+      "LoomUITests.ListScrollTests/testARowInUseStaysWhenItsListScrollsAway",
+      "LoomUITests.PagerTests/testKeyboardFocusStaysOnTheSelectedPage",
+      "LoomUITests.ScrollTargetsTests/testAFocusedButtonIsRevealedBetweenTheContentInsets",
+      "LoomUITests.TextInputResponderTests/testAutofocusAndTabSkipDisabledTextInputs",
+      "LoomUITests.TextInputResponderTests/testContextRefreshLeavesFocusAndScrollWhereTheUserPutThem"
+    ],
+    "row_clip": [
+      "LoomUITests.RowMotionTests/testRemovingAResizingRowUsesThePresentedClipForTheImageAndItsFrame"
+    ],
+    "row_layers": [
+      "LoomUITests.LayerMotionTests/testAReusedLayerMovesFromItsNewPlaceNotFromItsPreviousElement",
+      "LoomUITests.LayerMotionTests/testALiteralBackgroundChangeRecolorsTheLayerWithoutTheFullRender",
+      "LoomUITests.LayerMotionTests/testColorAnimationFadesTheShadowWhileTheFrameSnaps",
+      "LoomUITests.LayerMotionTests/testColorAnimationOnATextAddsNoOtherAnimationWhenItsTextChanges",
+      "LoomUITests.LayerMotionTests/testAThemedBackgroundChangeStillTakesTheFullRender",
+      "LoomUITests.LayerMotionTests/testAMatrixAndOpacityChangeMovesAWholeContainerWithoutTheFullRender",
+      "LoomUITests.LayerMotionTests/testClearingAMatrixMovesTheContainerBackToIdentityOnTheMotionPath",
+      "LoomUITests.LayerMotionTests/testAContainerHoldingAListStillTakesTheFullRender",
+      "LoomUITests.LayerMotionTests/testAnUpdateWithNothingChangedAfterAMotionRenderSkipsTheFullRender",
+      "LoomUITests.LayerMotionTests/testAPendingTouchStillGetsTheFullRenderAfterAMotionRender",
+      "LoomUITests.HostedMotionTests/testHostedClipFollowsTheDocumentAndCancelsOnSnap",
+      "LoomUITests.HostedMotionTests/testHostedClipKeepsAProportionalCornerThatIsLargerThanHalfTheSide",
+      "LoomUITests.HostedMotionTests/testHostedMediaAndGradientTracks",
+      "LoomUITests.HostedMotionTests/testAbsoluteHostedGeometryUsesLayerCoordinatesAndTheSameClock",
+      "LoomUITests.HostedMotionTests/testGlideKeyframesInsertKinkCrossingsAndHoldWhereThePositionIsUndefined",
+      "LoomUITests.HostedMotionTests/testFollowerInstallsKeepsShiftsAndStops",
+      "LoomUITests.HostedMotionTests/testHostedKeyframesRunADocumentTimelineOnAHostLayer",
+      "LoomUITests.HostedMotionTests/testHostedStrokeMaskDrawsThePathAtTheLayerScaleAndKeepsAnOwnMask",
+      "LoomUITests.HostedMotionTests/testHostedStrokeRunsAgainWhileItsMaskIsStillOnTheLayer",
+      "LoomUITests.HostedMotionTests/testKeptHostedStrokeStaysPartlyDrawnAfterItsRun",
+      "LoomUITests.HostedMotionTests/testPresentationEvaluatesUncommittedAndPausedAnimations",
+      "LoomUITests.HostedMotionTests/testCubeTurnRemovesStaleFadeWhenOpacityDoesNotChange",
+      "LoomUITests.HostedMotionLayerTests/testTheSublayersTakeTheElementsSpring",
+      "LoomUITests.HostedMotionLayerTests/testShownFollowsTheWindowNotTheKeyWindow",
+      "LoomUITests.HostedMotionLayerTests/testShownInALayerHostFollowsPlaysMedia"
+    ],
+    "row_plans": [
+      "LoomUIPortableTests.RowMotionLayersTests/testAnAnchorHoldsByItsRowOrByItsFirstKnownLayer",
+      "LoomUIPortableTests.RowMotionLayersTests/testADrawnPartSlidesByItsMiddleWhereSizesChange",
+      "LoomUIPortableTests.RowMotionLayersTests/testOnlyAbsentRowsFadeAtTheirCapturedFrameAfterTheOutermostChange",
+      "LoomUIPortableTests.RowMotionLayersTests/testAClipCoversTheRowFromItsTopEdge",
+      "LoomUIPortableTests.RowMotionLayersTests/testInnerLayersStayWhereTheyWereOnScreen",
+      "LoomUIPortableTests.RowMotionLayersTests/testCaptureStopsAtItsDepthAndItsCount",
+      "LoomUIPortableTests.RowMotionLayersTests/testOnlyPositionTransformAndBoundsMoveALayer",
+      "LoomUIPortableTests.RowMotionLayersTests/testARowCollectsItsTopmostLayersAndTheHostedOnesOutsideThem",
+      "LoomUIPortableTests.RowMotionLayersTests/testANativeStartsWhereItWasUnlessItsRowEnters",
+      "LoomUIPortableTests.RowMotionLayersTests/testAFollowKeepsShiftsOrReplacesItsTrack",
+      "LoomUIPortableTests.RowMotionPlanTests/testMergingKeepsTheFirstAnchorAndTheLastOffset",
+      "LoomUIPortableTests.RowMotionPlanTests/testAPolicyWithoutADocumentOrWithShortTablesDoesNothing",
+      "LoomUIPortableTests.RowMotionPlanTests/testEveryFactOfARowPicksItsOwnDirective",
+      "LoomUIPortableTests.RowMotionPlanTests/testARowStartsFromItsOldFrameOrItsOffset",
+      "LoomUIPortableTests.RowMotionPlanTests/testAStepStartsClipsAndHoldsPartsOnlyWhenThePlanAndTheSizeAskForIt",
+      "LoomUIPortableTests.RowMotionPlanTests/testCurveNamesOfDocumentsAreNamesCoreAnimationKnows",
+      "LoomUIPortableTests.RowMotionPlanTests/testTheKeepMarginIsRaisedOnceAndRestoredByTheLastMotion",
+      "LoomUIPortableTests.RowMotionPlanTests/testAKeepMarginTheHostSetsDuringAMotionIsKept",
+      "LoomUIPortableTests.RowMotionPlanTests/testAMarginRaisedAgainWhileARestoreWaitsStillComesDown",
+      "LoomUIPortableTests.RowMotionRuntimePlanTests/testKeysAndGuards"
+    ],
+    "row_rows": [
+      "LoomUITests.RowMotionTests/testThePolicyIsReadFromTheDocument",
+      "LoomUITests.RowMotionTests/testAKeyedInsertSlidesTheSurvivorsAndFadesTheNewRow",
+      "LoomUITests.RowMotionTests/testAHostedViewSlidesFromItsPlaceAndFadesInWithItsRow",
+      "LoomUITests.RowMotionTests/testThePartsOfARowThatChangesItsHeightSlideFromWhereTheyWere",
+      "LoomUITests.RowMotionTests/testARunningFadeAndClipOfARowGoOnInTheNextChange",
+      "LoomUITests.RowMotionTests/testARemovedRowFadesOutAsAGhost",
+      "LoomUITests.RowMotionTests/testViewportSlidesReachEveryFollowerWithTheSameStart",
+      "LoomUITests.DeclaredRowSlideTests/testARowThatOnlyFollowsItsListStartsNoSlide",
+      "LoomUITests.DeclaredRowSlideTests/testARunningSlideContinuesWhileTheListShifts",
+      "LoomUITests.DeclaredRowSlideTests/testARowThatMovesInItsListSlidesFromWhereItWasShown"
+    ],
+    "row_window": [
+      "LoomUITests.FlightTests/testGhostImageNameDrawsTheSnapshot",
+      "LoomUITests.FlightTests/testARowThatDrawsNothingItselfCatchesTheFlight",
+      "LoomUITests.FlightTests/testALiftedRowDropsItsEntranceAndIsNotClipped",
+      "LoomUITests.FlightTests/testARowScrolledIntoViewCatchesTheFlightWithItsWholeSnapshot",
+      "LoomUITests.InterfaceScaleTests/testScaleCommitsNewLayoutWithoutReplayingTransitions"
+    ]
+  },
+  "inputs": {
+    "3428.diff": "77d889799deedfdb50f38e108880d54d5aa6068f84e8f6a46a4c6b90a4cdb0ea",
+    "3433.diff": "233298583329748061d5dd66d631c80b7614413fa707a3c58a1c1fee90e5b9b2",
+    "3435.diff": "580f1ab07ad32a5f9b6c2f345a2b1fc82f526a5754de5ae1c891b1bf2164aad6",
+    "VerticalCaretHostTests.swift": "7619e353afefc1be31854ff11efea757011b94e7af7a512880220d1f3245b8b2",
+    "VetoReflowTests.swift": "50c921624f0eba3be7ffa80e400f13b4cd6521ed77cc4d4fab8b54c0e677d36a",
+    "VirtualButtonResponderTests.swift": "204010d091a6f35f1170ce206a7861d7bb468f86f418bf7e4b72f2c55bf9c39f",
+    "focus-reentrant.diff": "4754a5d783163f2ab40160c970beba9cadee2a82b02b1bb6c41da1590b4c44e4",
+    "package.diff": "711f54b6c6d6d0712bd7f9cf0ac56018b7eb17f3e85544f847ee43f2f3fcf729",
+    "row-test.diff": "7320d47196b762b659b78cf2d351c3e990ca0a3ff782ac2b2ea3437835cf9967"
+  },
+  "overlays": {
+    "Package.swift": [
+      "3999647d30cdfef785317ffadb70c85ea42a6f9e",
+      "0b11d351f67d8ece65cdbd4b9a6919f402a2d19f"
+    ],
+    "Tests/LoomUITests/FocusableOptOutTests.swift": [
+      "dce6226bb4c9b91e42753745bb33aa348b5f1887",
+      "98a47dcf3c7b25eb6c46cb7e41e0e8916b674f7b"
+    ],
+    "Tests/LoomUITests/RowMotionTests.swift": [
+      "755be923640d29c0ab64ac0bd1a5d3817405f1f7",
+      "7f708160ac42ac392e67cb703f9576807545e19c"
+    ]
+  },
+  "package": "3999647d30cdfef785317ffadb70c85ea42a6f9e",
+  "packageTests": [
+    "Loom2DPortableTests",
+    "Loom2DTests",
+    "Loom3DPhysicsTests",
+    "Loom3DPortableTests",
+    "Loom3DTests",
+    "LoomAsepriteImportTests",
+    "LoomAssetTests",
+    "LoomAudioMixerTests",
+    "LoomAudioPayloadTests",
+    "LoomAudioTests",
+    "LoomFuzzTests",
+    "LoomGLTFTests",
+    "LoomGameTests",
+    "LoomLanguageServerTests",
+    "LoomLayoutBenchTests",
+    "LoomNavigationTests",
+    "LoomSpellingTests",
+    "LoomTests",
+    "LoomToolsPortableTests",
+    "LoomUIPortableTests",
+    "LoomUITests"
+  ],
+  "portable": [
+    "RowMotionLayersTests.swift",
+    "RowMotionPlanTests.swift",
+    "RowMotionRuntimePlanTests.swift"
+  ],
+  "product": {
+    "3428": {
+      "Sources/LoomUI/Mac/TextKitLayout.swift": [
+        "29ae748b0a00915b33e66118065e846793d82c14",
+        "c30dd90c6baf957243212c1ae9755ec9eb96f00b"
+      ],
+      "Sources/LoomUI/Portable/TextEditorPointer.swift": [
+        "a5b2bccba695e1a4b49d453ab55d8fa1a0b5d933",
+        "833833512d17351a576beca57b785aad485436f0"
+      ],
+      "Sources/LoomUI/Portable/TextEditorSelection.swift": [
+        "3d199dcb6a41dd0b306306ee7741613b1d2c5b73",
+        "f374373d0450a3f62a12342051edb03cd632256a"
+      ],
+      "Tests/LoomUIPortableTests/PortableTextEditorTests.swift": [
+        "d96208323b32ef794ff985de0772f8e2550e87ef",
+        "6454941b25529200380b5aecdcdedbbbb107cef8"
+      ]
+    },
+    "3433": {
+      "Devkit/desktop/Tests/LoomDesktopTests/DesktopStageTests.swift": [
+        "47eff46dd8795a6a820d661b6278368082bc26af",
+        "de962a8df848cfb612f06f8e5996da76aac0bc6d"
+      ],
+      "Devkit/desktop/Tests/LoomDesktopTests/KeyboardFocusTests.swift": [
+        "232b86d78c58c5cfc0fc32c80dab6844b9db546e",
+        "bb734b024322ead30e0f5863ae77dbd052f4f144"
+      ],
+      "Sources/LoomCore/FocusTraversal.swift": [
+        "6363cc0b236ebf77225937e002e06112b23ff492",
+        "1a28e7a4615b175bdcd2209316e391677daf07ca"
+      ],
+      "Sources/LoomCore/Runtime.swift": [
+        "3baa900002d38bfb382c96db8cf7de3a2aa80f5f",
+        "21395ff1bd8ccee2393cee263440e0873b4b8669"
+      ],
+      "Sources/LoomUI/Focus.swift": [
+        "af1357762487939938e620646a05667967f1ba2a",
+        "a5afac12899c8d432541a738be88d624e67f9ede"
+      ],
+      "Sources/LoomUI/Mac/LoomView.swift": [
+        "6a8e2a119ececb3c9e1dd52b2c0dd473e880136d",
+        "c236558ad21bbb231e5796299816781f35b6bb26"
+      ],
+      "Sources/LoomUI/Renderer/DesktopStage.swift": [
+        "6e633972be55a02c60b77d73d35ccf94c7b946b5",
+        "9a31f59deb8380c056565545cc133ca94813d009"
+      ],
+      "Sources/LoomUI/Renderer/KeyboardFocus.swift": [
+        "dcb85a2b2c08046b2a3cbaee0c70ab7d0fceac7d",
+        "7c82f9d0f8d75b6f42b009432bbc91c5500eb799"
+      ],
+      "Sources/LoomUI/Renderer/Screen.swift": [
+        "817ebff49da5332639e49f2eab117333bde34370",
+        "e7a0fa6279029b443f259586ba414a05dba5a351"
+      ],
+      "Tests/LoomTests/FocusTraversalTests.swift": [
+        "d5291e33d3c391ff92cb87c8f6abef7d707405cc",
+        "b3c7cdcc8293243cd7123b825f7a6f4d1f22de04"
+      ]
+    },
+    "3435": {
+      "Devkit/desktop/Tests/LoomDesktopTests/RowMotionStageTests.swift": [
+        "ba476e92cd5d00284f2dd9262be878ccffb78304",
+        "ef7e13e8cd4395fabb29e3903a6cbfccabd44288"
+      ],
+      "Sources/LoomCore/RowMotionLayers.swift": [
+        "07e989b8da0fdc808695d043532b035e2db3df8b",
+        "a1ea783763254c739d201afda244101eb1bd4823"
+      ],
+      "Sources/LoomCoreAnimationCA/HostedKeyframes.swift": [
+        "b31aee805483ed053fe49de0c68466b917ef90e6",
+        "7c3922998ebb476908746c22449a3a666b882daa"
+      ],
+      "Sources/LoomUI/Portable/PortableRowMotion.swift": [
+        "4f875f1cd6534849cf4331b60f70076865c29a14",
+        "1b754ab08299af65aac7272a58ae37c75205ed9e"
+      ],
+      "Sources/LoomUI/Renderer/Flights.swift": [
+        "24df92e6d2cca58afff46b75559257de251433fa",
+        "7af9e2072ca378b43d362a13226054203aedcefa"
+      ],
+      "Sources/LoomUI/Renderer/RowMoves.swift": [
+        "b41471771f8a93d222e1d9ea977ac22bd1e92b5e",
+        "89a663e3e0dd08681388ae63788819d8fef2d2b7"
+      ],
+      "Tests/LoomUIPortableTests/RowMotionLayersTests.swift": [
+        "847c7f1c065242fc5f1f5465f2805b7021cce681",
+        "1ecafdab31595bbdd21f5aba3298b224b7903710"
+      ]
+    }
+  },
+  "sourceTests": {
+    "Tests/LoomUIPortableTests/RowMotionPlanTests.swift": "7cd7f28598b28fea533529090dc90513716f1abb",
+    "Tests/LoomUIPortableTests/RowMotionRuntimePlanTests.swift": "0a08130bf00a81334729ab8e478c450f9b0a1462",
+    "Tests/LoomUITests/DeclaredRowSlideTests.swift": "84aa25152c380ed5efa8b96e5ed4c1fb660ff84d",
+    "Tests/LoomUITests/FlightTests.swift": "e5542dda589be3f48de9c766663d6e0e1c4cb863",
+    "Tests/LoomUITests/FloatingLayoutTests.swift": "e84ea768fc8bd7a65e416b9b3f79ea1ef9ee09d8",
+    "Tests/LoomUITests/HostedMotionLayerTests.swift": "b430631b16e17a23ace2c04dc235c17fd533d451",
+    "Tests/LoomUITests/HostedMotionTests.swift": "1b5e1f232c871c8ada79b44652a5cb9745bfb926",
+    "Tests/LoomUITests/InteractionTests.swift": "13692dabc505d71e6a1a43fdaa23b17a814b348c",
+    "Tests/LoomUITests/InterfaceScaleTests.swift": "22a27f464aa63880b547ab13a035c8f9f10e3146",
+    "Tests/LoomUITests/KeyRoutingTests.swift": "4c1d879382ed8e28bb6e07990978d4b6177556d3",
+    "Tests/LoomUITests/LayerMotionTests.swift": "0ecd886ab6284590b790b97037103aa51bbdc094",
+    "Tests/LoomUITests/ListScrollTests.swift": "470393901be6da1d457775bd292172f9c1b4c787",
+    "Tests/LoomUITests/PagerTests.swift": "a468040cbd0106be2cf16cc6c51d099035bddd63",
+    "Tests/LoomUITests/RendererTests.swift": "b9a778aa81d7437ec25466f2a639acbcb4a684d8",
+    "Tests/LoomUITests/ScrollTargetsTests.swift": "2ebe2b9c09d188fd63e2fadbaaaa555d2c53b7e6",
+    "Tests/LoomUITests/SearchTests.swift": "d54feb1b7282db7f8cdc5e54bd78ead890dd658c",
+    "Tests/LoomUITests/TestSupport.swift": "1140e106c29db3f1079e7d8a2baede688a3390bf",
+    "Tests/LoomUITests/TextEditorLayoutsTests.swift": "809c69ac940255ef1e894c8f03f2a3df5ae082f3",
+    "Tests/LoomUITests/TextInputResponderTests.swift": "8fb65a94735c86e4a21838528cd586f90d96eae2",
+    "Tests/LoomUITests/TextKitEditorBidiTests.swift": "ba225d277fca74f0b7b0f002a3e041ef44665797",
+    "Tests/LoomUITests/TextKitEditorDragTests.swift": "0cc1e3079ceac268bf7971e15c3453a83225f25c",
+    "Tests/LoomUITests/TextKitEditorTests.swift": "291cc66baebbf4676e185128f2019bac0accb09d",
+    "Tests/LoomUITests/TextKitEditorWritingDirectionTests.swift": "de91cb4f5f2ff356d5bd41c84cef12471f7fcc6c"
+  },
+  "tree": "24bcdbd555700e8b2b5053d776678abcae7a1419",
+  "version": 1
+}

@@ -1,0 +1,96 @@
+name: Compare native editor, keyboard focus and row motion on one Mac
+
+'on':
+  push:
+    branches: [verify/appkit-input-motion-e081-29]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appkit-input-motion-e081-29
+  cancel-in-progress: false
+
+jobs:
+  once:
+    if: >-
+      github.repository == 'Kapuletti27/Loom' &&
+      github.actor == 'Kapuletti27' && github.triggering_actor == 'Kapuletti27' &&
+      github.event.repository.fork == true && github.event.repository.private == false &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/verify/appkit-input-motion-e081-29' &&
+      github.run_attempt == 1 && github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.deleted == false && github.event.forced == false
+    runs-on: macos-26
+    timeout-minutes: 175
+    env:
+      BASE: e08154612f30baf95aafe4a9b257198328b0c63b
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_NO_REPLACE_OBJECTS: '1'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Read only the reviewed revision and its parent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the additional files and prepare the clean base
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == ARM64 && "$RUNNER_OS" == macOS ]]
+          [[ "$GITHUB_ACTOR" == Kapuletti27 && "$GITHUB_TRIGGERING_ACTOR" == Kapuletti27 ]]
+          [[ "$GITHUB_REF" == refs/heads/verify/appkit-input-motion-e081-29 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$(git rev-list --parents -n 1 HEAD)" == "$GITHUB_SHA $BASE" ]]
+          [[ "$(git rev-parse "$BASE^{tree}")" == 24bcdbd555700e8b2b5053d776678abcae7a1419 ]]
+          [[ -z "$(git status --porcelain)" ]]
+          files=(.github/workflows/native-input.yml
+                 .probe/native-input/3428.diff
+                 .probe/native-input/3433.diff
+                 .probe/native-input/3435.diff
+                 .probe/native-input/VerticalCaretHostTests.swift
+                 .probe/native-input/VetoReflowTests.swift
+                 .probe/native-input/VirtualButtonResponderTests.swift
+                 .probe/native-input/focus-reentrant.diff
+                 .probe/native-input/manifest.json
+                 .probe/native-input/package.diff
+                 .probe/native-input/row-test.diff
+                 .probe/native-input/run.py)
+          diff -u <(printf 'A\t%s\n' "${files[@]}") <(git diff --no-renames --name-status "$BASE" HEAD)
+          for name in "${files[@]}"; do
+            [[ -f "$name" && ! -L "$name" && "$(git ls-tree HEAD -- "$name" | cut -f1 -d' ')" == 100644 ]]
+          done
+          shasum -a 256 -c <<'SUMS'
+          77d889799deedfdb50f38e108880d54d5aa6068f84e8f6a46a4c6b90a4cdb0ea  .probe/native-input/3428.diff
+          233298583329748061d5dd66d631c80b7614413fa707a3c58a1c1fee90e5b9b2  .probe/native-input/3433.diff
+          580f1ab07ad32a5f9b6c2f345a2b1fc82f526a5754de5ae1c891b1bf2164aad6  .probe/native-input/3435.diff
+          7619e353afefc1be31854ff11efea757011b94e7af7a512880220d1f3245b8b2  .probe/native-input/VerticalCaretHostTests.swift
+          50c921624f0eba3be7ffa80e400f13b4cd6521ed77cc4d4fab8b54c0e677d36a  .probe/native-input/VetoReflowTests.swift
+          204010d091a6f35f1170ce206a7861d7bb468f86f418bf7e4b72f2c55bf9c39f  .probe/native-input/VirtualButtonResponderTests.swift
+          4754a5d783163f2ab40160c970beba9cadee2a82b02b1bb6c41da1590b4c44e4  .probe/native-input/focus-reentrant.diff
+          dba1c318cbddbe5282061d3cfe7cc2129104bcb0a05e4b9c3ae4d00badd2f9d6  .probe/native-input/manifest.json
+          711f54b6c6d6d0712bd7f9cf0ac56018b7eb17f3e85544f847ee43f2f3fcf729  .probe/native-input/package.diff
+          7320d47196b762b659b78cf2d351c3e990ca0a3ff782ac2b2ea3437835cf9967  .probe/native-input/row-test.diff
+          633f2b040f2159faf978a7580ce7949ebd365860238d6c1a5ad5d6f6521f3c16  .probe/native-input/run.py
+          SUMS
+          target="$RUNNER_TEMP/one-loom-check"
+          mkdir "$target"
+          git worktree add --quiet --detach "$target/product" "$BASE"
+          [[ "$(git -C "$target/product" rev-parse HEAD)" == "$BASE" ]]
+
+      - name: Compare AppKit and TextKit on the base and on each isolated change
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset LOOM_PORTABLE LOOM_ANDROID LOOM_ANDROID_HOST LOOM_BENCH LOOM_OPTIMIZED_DEBUG
+          unset LOOM_HOST_CAPTURE SWIFTPM_TESTS_SKIP _SWIFTPM_SKIP_TESTS_LIST
+          export LC_ALL=en_US.UTF-8
+          cd "$RUNNER_TEMP/one-loom-check/product"
+          python3 -I -B "$GITHUB_WORKSPACE/.probe/native-input/run.py"
