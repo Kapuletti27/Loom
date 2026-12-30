@@ -12,7 +12,7 @@ env:
   SOURCE: 6884dfa840d54df5a4e3afb10adeebb278990d31
   GITLINK: 0632493b11fe8f18b3ade96536981f67b4f494f7
   IOS: ab2c2ee06f717e6dbec69c5429e68085cc60f389
-  TOOL: 91a2a2de9246e0685a83c486406c4575c9930fa3
+  TOOL: 2a6dd9f0243f04af078febebbc43964049d0f58d
   GIT_TERMINAL_PROMPT: '0'
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: 'url.https://github.com/.insteadOf'
@@ -58,7 +58,7 @@ jobs:
           path: probe
           persist-credentials: false
           sparse-checkout: experiments/4163/linux-memory
-      - name: Recheck 56 tests and qualify the actual 8 GiB max / 3 GiB high policy
+      - name: Recheck 60 tests, 8 GiB max / 3 GiB high policy and deadline cleanup
         working-directory: probe
         timeout-minutes: 5
         run: |
@@ -72,7 +72,7 @@ jobs:
           from pathlib import Path
           import sys
           sys.path.insert(0, str(Path("experiments/4163/linux-memory").resolve()))
-          from cold_pressure import MAX, checked, emit, environment, measure, PYTHON as PY
+          from cold_pressure import MAX, checked, emit, environment, measure, qualify_cleanup, PYTHON as PY
           from qualify import CHILD, PAYLOAD
           for parent in (Path("/sys/fs/cgroup"), Path("/sys/fs/cgroup/system.slice")):
               checked(parent.is_dir(), "unified system slice missing")
@@ -94,6 +94,7 @@ jobs:
           checked(report["peak_bytes"] >= PAYLOAD, "allocation not observed")
           checked(report["controls"][1] == sorted(os.sched_getaffinity(0)), "unexpected affinity")
           emit("cold_policy_qualified", **report)
+          qualify_cleanup(Path.cwd(), folder)
           PYTHON
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
