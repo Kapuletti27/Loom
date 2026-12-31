@@ -6,7 +6,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+
+if __package__:
+    from . import editor_reference
+else:
+    import editor_reference
 
 
 SCRIPT = Path(__file__).with_name("code_editor.py").resolve()
@@ -17,12 +23,16 @@ class CodeEditorCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             destination = Path(folder).resolve()
             argv = [str(SCRIPT), str(destination), "--built", "--scripts", "1", "--steps", str(steps)]
+            settings = SimpleNamespace(out=destination, built=False)
+            binary = editor_reference.swift_program("code_editor", settings, lambda _, file: file.write_bytes(b"test"))
+            if swift_mode == "replaced":
+                binary.write_bytes(b"changed")
             if strict:
                 argv.append("--strict-search")
 
             def driver(args, **kwargs):
-                mode = swift_mode if Path(args[0]).name == "swift-reference" else rust_mode
                 commands = kwargs["input"].splitlines()
+                mode = swift_mode if Path(args[0]).stem == "swift-code-editor" else rust_mode
                 rows = ["-" if command.startswith("P caret ") else
                         "" if command.startswith("P lines ") else
                         "0-0 " if command.startswith("P json ") else
@@ -36,6 +46,8 @@ class CodeEditorCoverageTests(unittest.TestCase):
                     rows.append("-")
                 elif mode == "blank":
                     rows[0] = ""
+                elif mode == "unknown":
+                    rows[-1] = "?"
                 elif mode == "search":
                     rows[0] = "text=- mi=1 mw=0"
                 elif mode == "mixed":
@@ -51,10 +63,19 @@ class CodeEditorCoverageTests(unittest.TestCase):
                     output = output.removesuffix("\n")
                 return subprocess.CompletedProcess(args, 7 if mode == "error_after_end" else 0, output, "")
 
-            with patch.object(sys, "argv", argv), patch.object(subprocess, "run", side_effect=driver), contextlib.redirect_stdout(io.StringIO()) as output:
+            with (
+                patch.object(sys, "argv", argv),
+                patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]),
+                patch.object(subprocess, "run", side_effect=driver),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
                 with self.assertRaises(SystemExit) as stopped:
                     runpy.run_path(str(SCRIPT), run_name="__main__")
             return stopped.exception.code, output.getvalue()
+
+    def test_replaced_program_is_rejected(self):
+        code, _ = self.run_comparison(swift_mode="replaced")
+        self.assertIn("Unverified Swift program", code)
 
     def test_complete_equal_outputs_allow_empty_line_change_answers(self):
         code, output = self.run_comparison()
@@ -62,7 +83,7 @@ class CodeEditorCoverageTests(unittest.TestCase):
         self.assertIn("0 differ", output)
 
     def test_matching_incomplete_outputs_fail(self):
-        for mode in ("short", "empty", "extra", "unterminated", "blank"):
+        for mode in ("short", "empty", "extra", "unterminated", "blank", "unknown"):
             with self.subTest(mode=mode):
                 code, output = self.run_comparison(mode, mode)
                 self.assertNotEqual(code, 0)
