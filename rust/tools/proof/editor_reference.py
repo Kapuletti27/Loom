@@ -85,7 +85,7 @@ def run(program, out, answer):
         subprocess.run([program], stdin=source, stdout=target, check=True)
 
 
-def recording_key(name, commands, sheet):
+def recording_key(name, commands, sheet=b""):
     if name == "preview":
         if commands.count(sheet) != 1:
             sys.exit("Expected one sheet output command")
@@ -103,7 +103,7 @@ def record(out, key, sheet, replies, png):
     (out / "recording.xz").write_bytes(lzma.compress(payload))
 
 
-def replay(name, out, key, sheet):
+def replay(name, out, key, sheet=b""):
     fixture = Path(__file__).with_name(f"{name}.xz")
     stored, png, replies = lzma.decompress(fixture.read_bytes()).split(b"\n", 2)
     if stored != key:

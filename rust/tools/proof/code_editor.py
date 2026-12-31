@@ -11,14 +11,19 @@ else:
     import editor_reference
 
 NAME = "code_editor"
-parser = argparse.ArgumentParser(description="Compare the Rust code editor with the original Swift editor from local Git history.")
+SCRIPTS, STEPS = 400, 120
+parser = argparse.ArgumentParser(description="Check the Rust code editor against recorded Swift replies. Other inputs use the original Swift editor from local Git history.")
 parser.add_argument("out", type=Path, help="directory for the build products and the two answers")
-parser.add_argument("--scripts", type=int, default=400, help="edit scripts, each on a text of its own")
-parser.add_argument("--steps", type=int, default=120, help="edits in a script")
+parser.add_argument("--scripts", type=int, default=SCRIPTS, help="edit scripts, each on a text of its own")
+parser.add_argument("--steps", type=int, default=STEPS, help="edits in a script")
 parser.add_argument("--seed", type=int, default=editor_reference.SEED)
 parser.add_argument("--strict-search", action="store_true", help="count the matches of a search among the failures")
 parser.add_argument("--built", action="store_true", help="reuse the programs of an earlier run")
+parser.add_argument("--record", action="store_true", help="rebuild Swift and save its default replies under out")
 args = parser.parse_args()
+default = (args.seed, args.scripts, args.steps) == (editor_reference.SEED, SCRIPTS, STEPS)
+if args.record and (args.built or not default):
+    parser.error("--record requires a fresh build and the default seed, scripts and steps")
 args.out = args.out.resolve()
 out = args.out
 out.mkdir(parents=True, exist_ok=True)
@@ -165,9 +170,9 @@ def checked_replies(name, output):
     if len(replies) != len(lines):
         sys.exit(f"{name} returned {len(replies)} replies for {len(lines)} commands")
     for index, (command, reply) in enumerate(zip(lines, replies)):
-        if reply == "?":
+        if reply in ("?", "unknown"):
             sys.exit(f"{name} did not recognize command {index + 1}: {command[:300]}")
-        if not reply.strip() and not command.startswith("P lines "):
+        if not reply.strip() and not (reply == "" and command.startswith("P lines ")):
             sys.exit(f"{name} returned an empty reply for command {index + 1}: {command[:300]}")
     return replies
 
@@ -177,14 +182,21 @@ for index in range(args.scripts):
     lines += script(["loom", "loom", "json", "plain"][index % 4])
 lines += pure_cases()
 text = "\n".join(lines) + "\n"
-(out / "script.txt").write_bytes(text.encode("utf-8"))
-output = run_program("swift", editor_reference.swift_program(NAME, args, build))
+commands = text.encode("utf-8")
+(out / "script.txt").write_bytes(commands)
+key = editor_reference.recording_key(NAME, commands)
+recorded = default and not args.record
+if recorded:
+    editor_reference.replay(NAME, out, key)
+    output = (out / "swift.txt").read_bytes().decode("utf-8")
+else:
+    output = run_program("swift", editor_reference.swift_program(NAME, args, build))
 swift = checked_replies("swift", output)
 if not args.built:
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", repo / "rust/code-editor/Cargo.toml", "--example", "dump"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 rust = checked_replies("rust", run_program("rust", rust_program))
-print(f"Live Swift {editor_reference.revision(NAME)}, seed {args.seed}")
+print("Recorded" if recorded else "Live", f"Swift {editor_reference.revision(NAME)}, seed {args.seed}")
 SEARCH = ("mi=", "mw=")
 
 
@@ -207,4 +219,7 @@ for index in sorted(set(differences[:8]).union(search_examples)):
     print(f"\nstep {index + 1}: {lines[index][:200]}")
     for a, b in differing(*pairs[index], None if index in search_examples else False):
         print(f"  swift {a[:300]}\n  rust  {b[:300]}")
-sys.exit(1 if differences or (args.strict_search and searches) else 0)
+failed = bool(differences or (args.strict_search and searches))
+if args.record and not failed:
+    editor_reference.record(out, key, sheet=b"", replies=output.encode("utf-8"), png=b"")
+sys.exit(1 if failed else 0)
